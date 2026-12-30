@@ -19,8 +19,11 @@ pub enum Choice {
     OpenSettings { tab: Option<SettingsTab> }
     AskHotKey
     RemoveHotKey
-    /// A new trigger, or with a name another condition for that one.
+    /// Opens the inline trigger builder for a new trigger (`""`) or a new condition on `name`.
     AskTrigger { name: str }
+    SelectTriggerKind { index: i64 }
+    SubmitTriggerBuilder
+    CancelTriggerBuilder
     AskDrive
     /// Plays the current sound (`start` = On, `!start` = Off) without changing settings.
     PreviewSound { start: bool }

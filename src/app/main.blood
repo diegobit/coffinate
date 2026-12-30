@@ -38,7 +38,6 @@ priv fn answer(h: u64, a: Ask) needs { Mac } {
             let .Some(path) = mac.ask_file("Choose the unfinished download. The Mac stays awake until it stops growing or goes away.", "Keep Awake", folder) else { return }
             deliver(h, .Start { until: .File { path, name: file_name(path), size: file_state(path).size, since: now() } })
         }
-        .Trigger { name } => ask_trigger(h, name)
         .Drive => {
             let there = mac.volumes()
             if there.is_empty() { return mac.warn("No other volume is mounted", "Connect the drive first.") }
@@ -111,41 +110,6 @@ priv fn prepare_settings(h: u64, tab: Option<core.SettingsTab>) -> Option<(mac.O
     }
     std.hot.box_put<App>(h, move app)
     out
-}
-
-/// Asks for a kind of condition, then for its details.
-priv fn ask_trigger(h: u64, name: str) needs { Mac } {
-    let kinds = core.kinds()
-    let title = if name.is_empty() { "Keep awake while…" } else { "“$name” also needs that…" }
-    let .Some(i) = mac.ask_choice(title, "", "Next", [k.1.clone() for k in kinds]) else { return }
-    if i >= kinds.len() { return }
-    let kind = kinds[i].0
-    let there = present(kind)
-    let form = core.criterion_form(kind, there)
-    let missing = core.nothing_there(kind)
-    if there.is_empty() && !missing.is_empty() { return mac.warn(missing, "") }
-    let answers: Vec<str> = []
-    if form.len() > 0 {
-        let .Some(given) = mac.ask_form(kinds[i].1, "", if name.is_empty() { "Add Trigger" } else { "Add Condition" }, form) else { return }
-        answers = given
-    }
-    match try core.read_criterion(kind, there, answers) {
-        .Ok(c) => deliver(h, .AddCriterion { name: name.clone(), c })
-        .Err(bad) => mac.warn(bad.why, "")
-    }
-}
-
-/// What a condition of this kind can be about, now.
-priv fn present(kind: core.CriterionKind) -> Vec<core.Named> needs { Mac } {
-    match kind {
-        .App => [core.Named { id: a.id.clone(), name: a.name.clone() } for a in mac.running_apps(true)]
-        .Usb => [core.Named { id: n.clone(), name: n.clone() } for n in mac.usb_devices()]
-        .Bluetooth => mac.bluetooth_devices(false)
-        .Wifi => [core.Named { id: "", name: n.clone() } for n in [mac.wifi_name()] if !n.is_empty()]
-        .Audio => mac.audio_outputs()
-        .Volume => [core.Named { id: n.clone(), name: n.clone() } for n in mac.volumes()]
-        _ => []
-    }
 }
 
 priv fn now() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000_000 }

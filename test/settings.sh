@@ -67,11 +67,14 @@ has "T3 status Not found when on" "$($d do 'control t3_status')" "text=Not found
 $d do "click copy_hook_codex" >/dev/null
 has "Codex prompt copied inline" "$($d do 'control hook_copied_label')" "Copied Codex setup prompt"
 
-# 6. Capture screenshots of all 5 tabs in Light and Dark mode for visual inspection
+# 6. Capture screenshots of all 5 tabs in Light and Dark mode (plus inline trigger builder)
 for tab in General Sessions "AI Agents" Triggers Drives; do
   slug=$(printf '%s' "$tab" | tr ' A-Z' '-a-z')
   $d do "tab $tab" "settingspng $shots/${slug}-light.png light" "settingspng $shots/${slug}-dark.png dark" >/dev/null
 done
+$d do "tab Triggers" "click add_trigger" "select trigger_kind_pop The battery is at a level" \
+  "settingspng $shots/triggers-builder-dark.png dark" "settingspng $shots/triggers-builder-light.png light" \
+  "click trigger_builder_cancel" "tab Drives" >/dev/null
 
 # 7. Esc (cancelOperation:) closes window; reopening remembers last tab (Drives)
 $d do cancel-settings >/dev/null

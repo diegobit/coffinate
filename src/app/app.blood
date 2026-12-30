@@ -71,6 +71,8 @@ pub struct App {
     socket_problem: str = ""
     /// Singleton native Settings window, created lazily on first open.
     settings_win: Option<mac.SettingsWindow> = .None
+    /// Inline trigger builder open inside the Triggers tab, if any.
+    trigger_builder: Option<mac.TriggerBuilder> = .None
     /// Inline feedback shown in the AI Agents tab after copying a hook prompt.
     hook_copied_note: str = ""
 }
@@ -107,7 +109,7 @@ pub enum Event {
 }
 
 /// A dialog or window action to run once the app is back in its box.
-pub enum Ask { Length, Clock, App, File, Trigger { name: str }, Drive, HotKey, LidSetup, CopyHookPrompt { agent: str }, OpenSettings { tab: Option<core.SettingsTab> }, Quit }
+pub enum Ask { Length, Clock, App, File, Drive, HotKey, LidSetup, CopyHookPrompt { agent: str }, OpenSettings { tab: Option<core.SettingsTab> }, Quit }
 
 /// The services the app runs on.
 pub layer Mac = { mac.Rt, mac.Kit, mac.Power, mac.Carbon, mac.Dispatch, mac.Sock, mac.Proc, mac.Sqlite, mac.Sense, mac.Act, mac.Devices, mac.Notices, mac.Disk, mac.Me, Callbacks, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemStdio }
@@ -224,7 +226,15 @@ priv fn choose(mut app: App, move c: core.Choice) -> Option<Ask> needs { Mac } {
         .AskClock => return .Some(.Clock)
         .AskApp => return .Some(.App)
         .AskFile => return .Some(.File)
-        .AskTrigger { name } => return .Some(.Trigger { name })
+        .AskTrigger { name } => open_trigger_builder(mut app, name, 0)
+        .SelectTriggerKind { index } => {
+            if index >= 0 {
+                let target_name = if app.trigger_builder is .Some(b) { b.target_name.clone() } else { "" }
+                open_trigger_builder(mut app, target_name, index.to_u64())
+            }
+        }
+        .CancelTriggerBuilder => { app.trigger_builder = .None }
+        .SubmitTriggerBuilder => submit_trigger_builder(mut app)
         .AskDrive => return .Some(.Drive)
         .CopyHookPrompt { agent } => return .Some(.CopyHookPrompt { agent })
         .AskHotKey => return .Some(.HotKey)
@@ -512,9 +522,55 @@ pub fn sync_window(mut app: App) needs { Mac } {
             lid_ready: app.lid.ready(),
             key_problem: app.key_problem.clone(),
             lid_problem: app.lid_problem.clone(),
-            hook_copied_note: app.hook_copied_note.clone()
+            hook_copied_note: app.hook_copied_note.clone(),
+            builder: app.trigger_builder.clone()
         })
         app.settings_win = .Some(w)
+    }
+}
+
+priv fn open_trigger_builder(mut app: App, target_name: str, kind_index: u64) needs { Mac } {
+    let kinds = core.kinds()
+    let idx = if kind_index < kinds.len() { kind_index } else { 0 }
+    let kind = kinds[idx].0
+    let there = present(kind)
+    let fields = core.criterion_form(kind, there)
+    let missing = core.nothing_there(kind)
+    app.trigger_builder = .Some(mac.TriggerBuilder { target_name: target_name.clone(), kind_index: idx, there, fields, missing, error: "" })
+}
+
+priv fn submit_trigger_builder(mut app: App) needs { Mac } {
+    let .Some(b) = app.trigger_builder else { return }
+    let .Some(win) = app.settings_win else { return }
+    let kinds = core.kinds()
+    if b.kind_index >= kinds.len() { return }
+    let kind = kinds[b.kind_index].0
+    let answers = mac.read_builder_answers(win)
+    match try core.read_criterion(kind, b.there, answers) {
+        .Ok(c) => {
+            if c is .Wifi { .. } { if !app.dry && !mac.may_see_wifi() { mac.ask_location() } }
+            let to = if b.target_name.is_empty() { core.add_trigger(app.set, c) } else { core.add_criterion(app.set, b.target_name, c) }
+            app.trigger_builder = .None
+            change(mut app, move to)
+        }
+        .Err(bad) => {
+            let next = b.clone()
+            next.error = bad.why
+            app.trigger_builder = .Some(next)
+        }
+    }
+}
+
+/// What a condition of this kind can be about, now.
+priv fn present(kind: core.CriterionKind) -> Vec<core.Named> needs { Mac } {
+    match kind {
+        .App => [core.Named { id: a.id.clone(), name: a.name.clone() } for a in mac.running_apps(true)]
+        .Usb => [core.Named { id: n.clone(), name: n.clone() } for n in mac.usb_devices()]
+        .Bluetooth => mac.bluetooth_devices(false)
+        .Wifi => [core.Named { id: "", name: n.clone() } for n in [mac.wifi_name()] if !n.is_empty()]
+        .Audio => mac.audio_outputs()
+        .Volume => [core.Named { id: n.clone(), name: n.clone() } for n in mac.volumes()]
+        _ => []
     }
 }
 

@@ -251,6 +251,7 @@ pub extern service Kit {
     @objc_class("NSButton") fn ns_button() -> Obj
     @objc("setButtonType:") fn set_button_type(b: Obj, kind: u64)
     @objc("setBezelStyle:") fn set_bezel_style(b: Obj, style: u64)
+    @objc("setKeyEquivalent:") fn set_key_equivalent(b: Obj, key: Obj)
     @objc("state") fn state(b: Obj) -> i64
     @objc_class("NSOpenPanel") fn ns_open_panel() -> Obj
     @objc("openPanel") fn open_panel(c: Obj) -> Obj

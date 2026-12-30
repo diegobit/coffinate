@@ -33,12 +33,28 @@ priv const TAG_HOOK_CLAUDE: i64 = 23
 priv const TAG_HOOK_CODEX: i64 = 24
 priv const TAG_TRIGGERS_ON: i64 = 30
 priv const TAG_ADD_TRIGGER: i64 = 31
+priv const TAG_BUILDER_KIND: i64 = 32
+priv const TAG_BUILDER_SUBMIT: i64 = 33
+priv const TAG_BUILDER_CANCEL: i64 = 34
 priv const TAG_DRIVES_ON: i64 = 40
 priv const TAG_DRIVE_EVERY: i64 = 41
 priv const TAG_ADD_DRIVE: i64 = 42
 
 priv const TAG_TRIGGER_BASE: i64 = 1000
 priv const TAG_DRIVE_BASE: i64 = 10000
+
+/// Inline trigger/condition editor state rendered inside the Triggers tab.
+@derive(Eq, Show)
+pub struct TriggerBuilder {
+    /// Empty for a new trigger, or the trigger's name when adding a condition.
+    pub target_name: str = ""
+    /// Index into `core.kinds()`.
+    pub kind_index: u64 = 0
+    pub there: Vec<core.Named> = []
+    pub fields: Vec<core.Field> = []
+    pub missing: str = ""
+    pub error: str = ""
+}
 
 /// Values rendered into the Settings window by `sync_settings`.
 pub struct SettingsView {
@@ -50,6 +66,7 @@ pub struct SettingsView {
     pub key_problem: str
     pub lid_problem: str
     pub hook_copied_note: str
+    pub builder: Option<TriggerBuilder> = .None
 }
 
 /// The singleton native Settings window and handles to its controls for live in-place updates.
@@ -92,8 +109,15 @@ pub struct SettingsWindow {
     codex_status: Obj
     hook_copied_lbl: Obj
     // Triggers tab
+    t_root: Obj
     triggers_on_chk: Obj
     triggers_scroll: Obj
+    triggers_scroll_h: f64 = 384.0
+    builder_box: Option<Obj> = .None
+    builder_error_lbl: Option<Obj> = .None
+    builder_controls: Vec<Obj> = []
+    builder_fields: Vec<core.Field> = []
+    builder_sig: Option<(str, u64)> = .None
     // Drives tab
     drives_on_chk: Obj
     drive_every_pop: Obj
@@ -291,8 +315,8 @@ pub fn create_settings_window(target: Obj) -> SettingsWindow needs { Rt, Kit } {
     add_section_header(g_root, WIN_H, 152.0, "Keyboard Shortcut")
     let g_c2 = add_card(g_root, WIN_H, 176.0, 78.0)
     let _ = add_label(g_c2, top_rect(14.0, 16.0, 220.0, 18.0, 78.0), "Toggle default session:", 13.0, false, 0, "")
-    let hotkey_btn = add_button(g_c2, top_rect(256.0, 11.0, 156.0, 28.0, 78.0), "Record Shortcut…", target, TAG_HOTKEY_SET, "shortcut_btn")
-    let hotkey_remove_btn = add_button(g_c2, top_rect(420.0, 11.0, 84.0, 28.0, 78.0), "Remove", target, TAG_HOTKEY_REMOVE, "shortcut_remove")
+    let hotkey_btn = add_button(g_c2, top_rect(244.0, 11.0, 166.0, 28.0, 78.0), "Record Shortcut…", target, TAG_HOTKEY_SET, "shortcut_btn")
+    let hotkey_remove_btn = add_button(g_c2, top_rect(418.0, 11.0, 88.0, 28.0, 78.0), "Remove", target, TAG_HOTKEY_REMOVE, "shortcut_remove")
     let hotkey_note = add_label(g_c2, top_rect(14.0, 48.0, 488.0, 18.0, 78.0), "Starts or ends a session from any app.", 11.5, true, 0, "shortcut_note")
 
     add_section_header(g_root, WIN_H, 270.0, "Notifications & Sound")
@@ -333,8 +357,8 @@ pub fn create_settings_window(target: Obj) -> SettingsWindow needs { Rt, Kit } {
     let forced_sleep_chk = add_checkbox(s_c3, top_rect(14.0, 68.0, 488.0, 20.0, 148.0), "End session when the Mac is put to sleep", target, TAG_FORCED_SLEEP, "end_forced_sleep")
     add_divider(s_c3, 148.0, 94.0)
     let lid_chk = add_checkbox(s_c3, top_rect(14.0, 100.0, 360.0, 22.0, 148.0), "Stay awake with lid closed", target, TAG_LID, "lid")
-    let lid_setup_btn = add_button(s_c3, top_rect(414.0, 98.0, 90.0, 26.0, 148.0), "Set Up…", target, TAG_LID_SETUP, "lid_setup")
-    let lid_ready_lbl = add_label(s_c3, top_rect(414.0, 102.0, 90.0, 18.0, 148.0), "Ready", 12.0, true, 2, "lid_ready_label")
+    let lid_setup_btn = add_button(s_c3, top_rect(408.0, 98.0, 98.0, 26.0, 148.0), "Set Up…", target, TAG_LID_SETUP, "lid_setup")
+    let lid_ready_lbl = add_label(s_c3, top_rect(408.0, 102.0, 98.0, 18.0, 148.0), "Ready", 12.0, true, 2, "lid_ready_label")
     let lid_note = add_label(s_c3, top_rect(14.0, 126.0, 488.0, 16.0, 148.0), "Sleeps anyway below 20% battery or when the Mac gets hot.", 11.5, true, 0, "lid_note")
 
     // Tab 2: AI Agents
@@ -367,10 +391,10 @@ pub fn create_settings_window(target: Obj) -> SettingsWindow needs { Rt, Kit } {
 
     // Tab 3: Triggers
     let t_root = add_tab(tvc, "Triggers", "bolt")
-    let triggers_on_chk = add_checkbox(t_root, top_rect(MARGIN + 4.0, 18.0, 340.0, 22.0, WIN_H), "Use triggers", target, TAG_TRIGGERS_ON, "triggers_on")
-    let _ = add_button(t_root, top_rect(WIN_W - MARGIN - 134.0, 15.0, 134.0, 28.0, WIN_H), "+ Add Trigger…", target, TAG_ADD_TRIGGER, "add_trigger")
+    let triggers_on_chk = add_checkbox(t_root, top_rect(MARGIN + 4.0, 18.0, 330.0, 22.0, WIN_H), "Use triggers", target, TAG_TRIGGERS_ON, "triggers_on")
+    let _ = add_button(t_root, top_rect(WIN_W - MARGIN - 142.0, 14.0, 142.0, 28.0, WIN_H), "+ Add Trigger", target, TAG_ADD_TRIGGER, "add_trigger")
     let _ = add_label(t_root, top_rect(MARGIN + 4.0, 46.0, CARD_W - 8.0, 16.0, WIN_H), "Keep your Mac awake automatically while all conditions of a trigger match.", 11.5, true, 0, "")
-    let triggers_scroll = Kit.init_frame(Kit.alloc(Kit.ns_scroll_view()), top_rect(MARGIN, 70.0, CARD_W + 16.0, 380.0, WIN_H))
+    let triggers_scroll = Kit.init_frame(Kit.alloc(Kit.ns_scroll_view()), top_rect(MARGIN, 68.0, CARD_W + 16.0, 384.0, WIN_H))
     Kit.set_has_vscroller(triggers_scroll, true)
     Kit.set_draws_bg(triggers_scroll, false)
     Kit.set_border_type(triggers_scroll, 0)
@@ -381,8 +405,8 @@ pub fn create_settings_window(target: Obj) -> SettingsWindow needs { Rt, Kit } {
     let d_root = add_tab(tvc, "Drives", "externaldrive")
     add_section_header(d_root, WIN_H, 16.0, "Drive Alive")
     let d_c1 = add_card(d_root, WIN_H, 40.0, 84.0)
-    let drives_on_chk = add_checkbox(d_c1, top_rect(14.0, 12.0, 340.0, 22.0, 84.0), "Keep drives spinning", target, TAG_DRIVES_ON, "drives_on")
-    let _ = add_button(d_c1, top_rect(384.0, 9.0, 120.0, 26.0, 84.0), "+ Add Drive…", target, TAG_ADD_DRIVE, "add_drive")
+    let drives_on_chk = add_checkbox(d_c1, top_rect(14.0, 12.0, 330.0, 22.0, 84.0), "Keep drives spinning", target, TAG_DRIVES_ON, "drives_on")
+    let _ = add_button(d_c1, top_rect(374.0, 9.0, 132.0, 26.0, 84.0), "+ Add Drive…", target, TAG_ADD_DRIVE, "add_drive")
     add_divider(d_c1, 84.0, 42.0)
     let _ = add_label(d_c1, top_rect(14.0, 54.0, 220.0, 18.0, 84.0), "Write every:", 13.0, false, 0, "")
     let drive_every_pop = add_popup(d_c1, top_rect(334.0, 49.0, 170.0, 26.0, 84.0), target, TAG_DRIVE_EVERY, "drive_seconds")
@@ -417,7 +441,7 @@ pub fn create_settings_window(target: Obj) -> SettingsWindow needs { Rt, Kit } {
         default_len_pop, display_sleep_chk, saver_pop, lock_pop, pointer_pop, pointer_note,
         battery_pop, user_switch_chk, forced_sleep_chk, lid_chk, lid_setup_btn, lid_ready_lbl, lid_note,
         t3_chk, t3_status, opencode_chk, opencode_status, grace_pop, claude_status, codex_status, hook_copied_lbl,
-        triggers_on_chk, triggers_scroll,
+        t_root, triggers_on_chk, triggers_scroll,
         drives_on_chk, drive_every_pop, drives_scroll
     }
 }
@@ -524,9 +548,10 @@ pub fn sync_settings(mut win: SettingsWindow, view: SettingsView) needs { Rt, Ki
     Kit.set_text(win.codex_status, ns(hook_status(view.st, "codex")))
     Kit.set_text(win.hook_copied_lbl, ns(view.hook_copied_note))
 
-    // Triggers
+    // Triggers + inline trigger builder
     Kit.set_state(win.triggers_on_chk, if set.triggers_on { 1 } else { 0 })
-    if !win.triggers_built || win.shown_triggers != set.triggers || win.shown_active != view.st.active {
+    let scroll_changed = sync_trigger_builder(mut win, view.builder)
+    if scroll_changed || !win.triggers_built || win.shown_triggers != set.triggers || win.shown_active != view.st.active {
         rebuild_triggers(win, set.triggers, view.st.active)
         win.shown_triggers = set.triggers.clone()
         win.shown_active = view.st.active.clone()
@@ -609,18 +634,172 @@ priv fn sync_exact_int_popup(pop: Obj, prev: Vec<i64>, current: i64, want: Vec<i
     want.clone()
 }
 
+priv fn sync_trigger_builder(mut win: SettingsWindow, builder: Option<TriggerBuilder>) -> bool needs { Rt, Kit } {
+    let want_sig: Option<(str, u64)> = match builder {
+        .Some(b) => .Some((b.target_name.clone(), b.kind_index))
+        .None => .None
+    }
+    if want_sig == win.builder_sig {
+        if builder is .Some(b) {
+            if win.builder_error_lbl is .Some(lbl) { Kit.set_text(lbl, ns(b.error)) }
+        }
+        return false
+    }
+    // Remove previous inline builder card, if any.
+    if win.builder_box is .Some(old) { Kit.remove_from_superview(old) }
+    win.builder_box = .None
+    win.builder_error_lbl = .None
+    win.builder_controls = []
+    win.builder_fields = []
+    win.builder_sig = want_sig
+
+    let .Some(b) = builder else {
+        win.triggers_scroll_h = 384.0
+        Kit.set_frame(win.triggers_scroll, top_rect(MARGIN, 68.0, CARD_W + 16.0, 384.0, WIN_H))
+        return true
+    }
+
+    let missing_empty = b.there.is_empty() && !b.missing.is_empty()
+    let body_rows: f64 = if missing_empty || b.fields.is_empty() { 1.0 } else { b.fields.len().to_f64() }
+    let card_h = 74.0 + body_rows * 30.0 + 48.0
+    let box = Kit.init_frame(Kit.alloc(Kit.ns_box()), top_rect(MARGIN, 68.0, CARD_W, card_h, WIN_H))
+    Kit.set_box_type(box, 0)
+    Kit.set_title_position(box, 0)
+    Kit.set_box_margins(box, Size { width: 0.0, height: 0.0 })
+    Kit.set_identifier(box, ns("trigger_builder_card"))
+    Kit.add_subview(win.t_root, box)
+    let c = Kit.content_view(box)
+
+    let heading = if b.target_name.is_empty() { "New Trigger" } else { "Add condition to “${b.target_name}”" }
+    let title_lbl = Kit.label(Kit.ns_text_field(), ns(heading))
+    Kit.set_font(title_lbl, Kit.system_font_weight(Kit.ns_font(), 13.0, 0.30))
+    Kit.set_text_color(title_lbl, Kit.label_color(Kit.ns_color()))
+    Kit.set_frame(title_lbl, top_rect(14.0, 10.0, CARD_W - 28.0, 18.0, card_h))
+    Kit.set_identifier(title_lbl, ns("trigger_builder_title"))
+    Kit.add_subview(c, title_lbl)
+    add_divider(c, card_h, 34.0)
+
+    // Kind selector ("When:")
+    let _ = add_label(c, top_rect(14.0, 46.0, 96.0, 18.0, card_h), "When:", 13.0, false, 2, "")
+    let kind_pop = add_popup(c, top_rect(118.0, 41.0, 386.0, 26.0, card_h), win.target, TAG_BUILDER_KIND, "trigger_kind_pop")
+    let kind_menu = Kit.menu_of(kind_pop)
+    for k in core.kinds() {
+        let item = Kit.init_item(Kit.alloc(Kit.ns_menu_item()), ns(k.1), .None, ns(""))
+        Kit.add_item(kind_menu, item)
+        Rt.release(item)
+    }
+    Kit.select_item(kind_pop, b.kind_index.to_i64())
+
+    // Dynamic parameter fields
+    let fy = 75.0
+    let controls: Vec<Obj> = []
+    if missing_empty {
+        let _ = add_label(c, top_rect(118.0, fy + 4.0, 386.0, 18.0, card_h), b.missing, 12.0, true, 0, "trigger_builder_missing")
+    } else if b.fields.is_empty() {
+        let _ = add_label(c, top_rect(118.0, fy + 4.0, 386.0, 18.0, card_h), "Keeps the Mac awake whenever displays are mirrored.", 12.0, true, 0, "")
+    } else {
+        for i in 0..b.fields.len() {
+            let f = b.fields[i]
+            let lbl_text = match f { .Text { label, .. } => label.clone(), .Choice { label, .. } => label.clone(), .Check { .. } => "" }
+            if !lbl_text.is_empty() {
+                let _ = add_label(c, top_rect(14.0, fy + 4.0, 96.0, 18.0, card_h), "$lbl_text:", 13.0, false, 2, "")
+            }
+            let frame = top_rect(118.0, fy, 386.0, 24.0, card_h)
+            let fid = "trigger_field_$i"
+            let ctrl = match f {
+                .Text { initial, .. } => {
+                    let tf = Kit.init_frame(Kit.alloc(Kit.ns_text_field()), frame)
+                    Kit.set_font(tf, Kit.system_font(Kit.ns_font(), 13.0))
+                    Kit.set_text(tf, ns(initial))
+                    Kit.set_identifier(tf, ns(fid))
+                    Kit.add_subview(c, tf)
+                    Rt.release(tf)
+                    tf
+                }
+                .Choice { options, at, .. } => {
+                    let pop = Kit.init_pop_up(Kit.alloc(Kit.ns_pop_up()), top_rect(118.0, fy - 1.0, 386.0, 26.0, card_h), false)
+                    Kit.set_font(pop, Kit.system_font(Kit.ns_font(), 13.0))
+                    Kit.set_identifier(pop, ns(fid))
+                    let m = Kit.menu_of(pop)
+                    for o in options {
+                        let item = Kit.init_item(Kit.alloc(Kit.ns_menu_item()), ns(o), .None, ns(""))
+                        Kit.add_item(m, item)
+                        Rt.release(item)
+                    }
+                    Kit.select_item(pop, at)
+                    Kit.add_subview(c, pop)
+                    Rt.release(pop)
+                    pop
+                }
+                .Check { title, on } => {
+                    let chk = Kit.init_frame(Kit.alloc(Kit.ns_button()), frame)
+                    Kit.set_button_type(chk, 3)
+                    Kit.set_title(chk, ns(title))
+                    Kit.set_font(chk, Kit.system_font(Kit.ns_font(), 13.0))
+                    Kit.set_state(chk, if on { 1 } else { 0 })
+                    Kit.set_identifier(chk, ns(fid))
+                    Kit.add_subview(c, chk)
+                    Rt.release(chk)
+                    chk
+                }
+            }
+            controls.push(ctrl)
+            fy += 30.0
+        }
+    }
+
+    // Bottom bar: inline validation error on left, Cancel + primary Add button on right
+    let div_y = card_h - 44.0
+    add_divider(c, card_h, div_y)
+    let err_lbl = add_label(c, top_rect(14.0, div_y + 12.0, 264.0, 18.0, card_h), b.error, 11.5, false, 0, "trigger_builder_error")
+    Kit.set_text_color(err_lbl, Kit.red_color(Kit.ns_color()))
+    let _ = add_button(c, top_rect(284.0, div_y + 8.0, 88.0, 26.0, card_h), "Cancel", win.target, TAG_BUILDER_CANCEL, "trigger_builder_cancel")
+    let submit_title = if b.target_name.is_empty() { "Add Trigger" } else { "Add Condition" }
+    let submit_btn = add_button(c, top_rect(378.0, div_y + 8.0, 128.0, 26.0, card_h), submit_title, win.target, TAG_BUILDER_SUBMIT, "trigger_builder_submit")
+    Kit.set_key_equivalent(submit_btn, ns("\r"))
+    Kit.set_enabled(submit_btn, !missing_empty)
+
+    Rt.release(box)
+    win.builder_box = .Some(box)
+    win.builder_error_lbl = .Some(err_lbl)
+    win.builder_controls = controls
+    win.builder_fields = b.fields.clone()
+
+    let scroll_top = 68.0 + card_h + 12.0
+    let scroll_h = std.num.max(80.0, WIN_H - scroll_top - 16.0)
+    win.triggers_scroll_h = scroll_h
+    Kit.set_frame(win.triggers_scroll, top_rect(MARGIN, scroll_top, CARD_W + 16.0, scroll_h, WIN_H))
+    true
+}
+
+/// Reads the current field values from the inline trigger builder.
+pub fn read_builder_answers(win: SettingsWindow) -> Vec<str> needs { Kit } {
+    let out: Vec<str> = []
+    for i in 0..win.builder_fields.len() {
+        if i >= win.builder_controls.len() { break }
+        let ctrl = win.builder_controls[i]
+        out.push(match win.builder_fields[i] {
+            .Text { .. } => text_of(.Some(Kit.text(ctrl))).trim()
+            .Choice { .. } => "${Kit.selected_item(ctrl)}"
+            .Check { .. } => "${Kit.state(ctrl)}"
+        })
+    }
+    out
+}
+
 priv fn rebuild_triggers(win: SettingsWindow, triggers: Vec<core.Trigger>, active: Vec<str>) needs { Rt, Kit } {
-    let scroll_h = 380.0
+    let scroll_h = win.triggers_scroll_h
     if triggers.is_empty() {
         let doc = Kit.init_frame(Kit.alloc(Kit.ns_view()), Rect { x: 0.0, y: 0.0, width: CARD_W, height: scroll_h })
-        let box = Kit.init_frame(Kit.alloc(Kit.ns_box()), top_rect(0.0, 0.0, CARD_W, 110.0, scroll_h))
+        let box_h = std.num.min(110.0, scroll_h)
+        let box = Kit.init_frame(Kit.alloc(Kit.ns_box()), top_rect(0.0, 0.0, CARD_W, box_h, scroll_h))
         Kit.set_box_type(box, 0)
         Kit.set_title_position(box, 0)
         Kit.set_box_margins(box, Size { width: 0.0, height: 0.0 })
         Kit.add_subview(doc, box)
         let c = Kit.content_view(box)
-        let _ = add_label(c, top_rect(16.0, 32.0, CARD_W - 32.0, 20.0, 110.0), "No triggers configured", 13.0, false, 1, "triggers_empty")
-        let _ = add_label(c, top_rect(16.0, 56.0, CARD_W - 32.0, 18.0, 110.0), "Click “+ Add Trigger…” above to create an automatic keep-awake rule.", 11.5, true, 1, "")
+        let _ = add_label(c, top_rect(16.0, 28.0, CARD_W - 32.0, 20.0, box_h), "No triggers configured", 13.0, false, 1, "triggers_empty")
+        let _ = add_label(c, top_rect(16.0, 52.0, CARD_W - 32.0, 18.0, box_h), "Click “+ Add Trigger” above to create an automatic keep-awake rule.", 11.5, true, 1, "")
         Rt.release(box)
         Kit.set_document_view(win.triggers_scroll, doc)
         Rt.release(doc)
@@ -649,12 +828,12 @@ priv fn rebuild_triggers(win: SettingsWindow, triggers: Vec<core.Trigger>, activ
         Kit.add_subview(doc, box)
         let c = Kit.content_view(box)
         let base = TAG_TRIGGER_BASE + i.to_i64() * 4
-        let on_chk = add_checkbox(c, top_rect(12.0, 10.0, doc_w - 170.0, 22.0, h), t.name, win.target, base, "trigger_on_$i")
+        let on_chk = add_checkbox(c, top_rect(12.0, 10.0, doc_w - 180.0, 22.0, h), t.name, win.target, base, "trigger_on_$i")
         Kit.set_state(on_chk, if t.on { 1 } else { 0 })
         if active.contains(t.name) {
-            let _ = add_label(c, top_rect(doc_w - 156.0, 12.0, 62.0, 18.0, h), "Active", 11.5, true, 2, "trigger_active_$i")
+            let _ = add_label(c, top_rect(doc_w - 166.0, 12.0, 62.0, 18.0, h), "Active", 11.5, true, 2, "trigger_active_$i")
         }
-        let _ = add_button(c, top_rect(doc_w - 88.0, 8.0, 74.0, 24.0, h), "Remove", win.target, base + 3, "trigger_remove_$i")
+        let _ = add_button(c, top_rect(doc_w - 96.0, 8.0, 82.0, 24.0, h), "Remove", win.target, base + 3, "trigger_remove_$i")
         let cy = 36.0
         for cond in t.all {
             let _ = add_label(c, top_rect(32.0, cy, doc_w - 48.0, 16.0, h), "• ${core.describe_criterion(cond)}", 11.5, true, 0, "")
@@ -662,7 +841,7 @@ priv fn rebuild_triggers(win: SettingsWindow, triggers: Vec<core.Trigger>, activ
         }
         let disp_chk = add_checkbox(c, top_rect(12.0, h - 30.0, 220.0, 20.0, h), "Allow display sleep", win.target, base + 1, "trigger_display_$i")
         Kit.set_state(disp_chk, if t.display_sleep { 1 } else { 0 })
-        let _ = add_button(c, top_rect(doc_w - 146.0, h - 32.0, 132.0, 24.0, h), "+ Add Condition…", win.target, base + 2, "trigger_add_cond_$i")
+        let _ = add_button(c, top_rect(doc_w - 160.0, h - 32.0, 146.0, 24.0, h), "+ Add Condition", win.target, base + 2, "trigger_add_cond_$i")
         Rt.release(box)
         y += h + gap
     }
@@ -709,9 +888,9 @@ priv fn rebuild_drives(win: SettingsWindow, drives: Vec<core.Drive>) needs { Rt,
         let _ = add_label(c, top_rect(14.0, 10.0, doc_w - 204.0, 18.0, row_h), name, 13.0, false, 0, "drive_name_$i")
         let _ = add_label(c, top_rect(14.0, 31.0, doc_w - 204.0, 16.0, row_h), d.path, 11.0, true, 0, "")
         let base = TAG_DRIVE_BASE + i.to_i64() * 2
-        let alw = add_checkbox(c, top_rect(doc_w - 180.0, 18.0, 82.0, 22.0, row_h), "Always", win.target, base, "drive_always_$i")
+        let alw = add_checkbox(c, top_rect(doc_w - 188.0, 18.0, 82.0, 22.0, row_h), "Always", win.target, base, "drive_always_$i")
         Kit.set_state(alw, if d.always { 1 } else { 0 })
-        let _ = add_button(c, top_rect(doc_w - 88.0, 16.0, 74.0, 24.0, row_h), "Remove", win.target, base + 1, "drive_remove_$i")
+        let _ = add_button(c, top_rect(doc_w - 96.0, 16.0, 82.0, 24.0, row_h), "Remove", win.target, base + 1, "drive_remove_$i")
         Rt.release(box)
         y += row_h + gap
     }
@@ -785,6 +964,9 @@ pub fn choice_for_control(win: SettingsWindow, sender: Obj) -> Option<core.Choic
         TAG_HOOK_CODEX => .Some(.CopyHookPrompt { agent: "codex" })
         TAG_TRIGGERS_ON => .Some(.Edit { pref: .TriggersOn { on: Kit.state(sender) == 1 } })
         TAG_ADD_TRIGGER => .Some(.AskTrigger { name: "" })
+        TAG_BUILDER_KIND => .Some(.SelectTriggerKind { index: Kit.selected_item(sender) })
+        TAG_BUILDER_SUBMIT => .Some(.SubmitTriggerBuilder)
+        TAG_BUILDER_CANCEL => .Some(.CancelTriggerBuilder)
         TAG_DRIVES_ON => .Some(.Edit { pref: .DrivesOn { on: Kit.state(sender) == 1 } })
         TAG_DRIVE_EVERY => if popup_i64(sender, win.every_values) is .Some(seconds) { .Some(.Edit { pref: .DriveSeconds { seconds } }) } else { .None }
         TAG_ADD_DRIVE => .Some(.AskDrive)

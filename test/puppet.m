@@ -246,6 +246,14 @@ static void perform(NSString *line) {
       if (p.indexOfSelectedItem < 0) [said appendFormat:@"NO CHOICE %@\n", choice];
       else [NSApp sendAction:p.action to:p.target from:p];
     }
+  } else if ([cmd isEqual:@"type"]) {
+    NSRange sp = [arg rangeOfString:@" "];
+    NSString *ident = sp.length ? [arg substringToIndex:sp.location] : arg;
+    NSString *val = sp.length ? [arg substringFromIndex:sp.location + 1] : @"";
+    NSWindow *w = settingsWindow();
+    NSView *v = findView(w.contentView, ident);
+    if (!v || ![v isKindOfClass:NSTextField.class]) [said appendFormat:@"NO TEXT %@\n", ident];
+    else ((NSTextField *)v).stringValue = val;
   } else if ([cmd isEqual:@"close-settings"]) {
     NSWindow *w = settingsWindow();
     if (w) [w performClose:nil];

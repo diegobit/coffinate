@@ -7,25 +7,44 @@ begin() { d stop; mkdir -p $root/$part/home; echo "$1" >$root/$part/home/setting
 line() { d cli status | head -1; }
 none='held: none'; both='held: PreventUserIdleDisplaySleep PreventUserIdleSystemSleep'
 
-# Each kind that is already true here holds; removing it lets go.
-make() { d do "pick Settings…" "tab Triggers" "answer $1" "answer $2" "click add_trigger" >$root/$part/said; }
+# Inline trigger builder inside Settings -> Triggers (zero modal popups).
+open_new() { d do "pick Settings…" "tab Triggers" "click add_trigger" "select trigger_kind_pop $1" >/dev/null; }
 kinds() { part=kinds; begin '{"t3":false}'
-  make "A number of displays is in use" "At least;1"; is displays "$(line)" "Awake: trigger At least 1 display"
+  open_new "A number of displays is in use"
+  d do "select trigger_field_0 At least" "type trigger_field_1 1" "click trigger_builder_submit" >/dev/null
+  is displays "$(line)" "Awake: trigger At least 1 display"
   d do "click trigger_on_0" >/dev/null; is "turned off" "$(d held)" "$none"
   d do "click trigger_remove_0" >/dev/null; is removed "$(grep -c '"triggers": \[\]' $root/kinds/home/settings.json)" 1
-  make "The battery is at a level" "At least;0"; is battery "$(line)" "Awake: trigger Battery at least 0%"; d do "click trigger_display_0" >/dev/null
-  is "display may sleep" "$(d held)" "held: PreventUserIdleSystemSleep"; d do "click trigger_remove_0" >/dev/null
-  make "It is a certain time" "Every day;0:00;0:00"; is time "$(line)" "Awake: trigger Every day"
-  d do "answer The battery is at a level" "answer Less than;0" "click trigger_add_cond_0" >/dev/null; is "both must hold" "$(d held)" "$none"
+
+  open_new "The battery is at a level"
+  d do "select trigger_field_0 At least" "type trigger_field_1 0" "click trigger_builder_submit" >/dev/null
+  is battery "$(line)" "Awake: trigger Battery at least 0%"
+  d do "click trigger_display_0" >/dev/null
+  is "display may sleep" "$(d held)" "held: PreventUserIdleSystemSleep"
   d do "click trigger_remove_0" >/dev/null
-  make "The battery is at a level" "Exactly;200"; is "a wrong number" "$(tail -1 $root/kinds/said)" "DIALOG The battery goes from 0 to 100 | "
+
+  open_new "It is a certain time"
+  d do "select trigger_field_0 Every day" "type trigger_field_1 0:00" "type trigger_field_2 0:00" "click trigger_builder_submit" >/dev/null
+  is time "$(line)" "Awake: trigger Every day"
+  d do "click trigger_add_cond_0" "select trigger_kind_pop The battery is at a level" "select trigger_field_0 Less than" "type trigger_field_1 0" "click trigger_builder_submit" >/dev/null
+  is "both must hold" "$(d held)" "$none"
+  d do "click trigger_remove_0" >/dev/null
+
+  open_new "The battery is at a level"
+  local err; err=$(d do "select trigger_field_0 Exactly" "type trigger_field_1 200" "click trigger_builder_submit" "control trigger_builder_error" | grep '^LABEL trigger_builder_error')
+  is "a wrong number inline" "$err" "LABEL trigger_builder_error text=The battery goes from 0 to 100 hidden=0"
+  d do "click trigger_builder_cancel" >/dev/null
   d stop; }
 things() { part=things; begin '{"t3":false}'
-  local usb; make "A USB device is connected" "" ; usb=$(sed -n 's/.*CHOICES \([^;]*\) ;.*/\1/p' $root/things/said | tail -1)
+  open_new "A USB device is connected"
+  local usb; usb=$(d do "control trigger_field_0" | sed -n 's/.*selected=\([^ ]*.*\) enabled=.*/\1/p')
+  d do "click trigger_builder_submit" >/dev/null
   is "usb ($usb)" "$(line)" "Awake: trigger $usb on USB"; d do "click trigger_remove_0" >/dev/null
-  # The dialog offers every output; try the one in use.
+  # The builder offers every output; try the one in use.
   local out; out=$(system_profiler SPAudioDataType 2>/dev/null | awk '/^        [^ ].*:$/{n=$0} /Default Output Device: Yes/{gsub(/^ +|:$/,"",n); print n; exit}')
-  make "Sound plays through an output" "$out"; is "audio" "$(line)" "Awake: trigger Sound on $out"
+  open_new "Sound plays through an output"
+  d do "select trigger_field_0 $out" "click trigger_builder_submit" >/dev/null
+  is "audio" "$(line)" "Awake: trigger Sound on $out"
   is "its announcement" "$(d do audio)" "audio announced"; is "survives it" "$(line)" "Awake: trigger Sound on $out"; d stop; }
 volume() { part=volume; local img=$root/volume/v.dmg; mkdir -p $root/volume; [ -e $img ] || hdiutil create -quiet -size 2m -fs HFS+ -volname CoffinateTest $img
   begin '{"t3":false,"triggers":[{"name":"disk","all":[{"Volume":{"name":"CoffinateTest"}}]}]}'
