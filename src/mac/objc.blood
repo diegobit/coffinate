@@ -42,6 +42,10 @@ pub extern service Kit {
     @objc("objectForKey:") fn value(o: Obj, key: Obj) -> Option<Obj>
     @objc("longLongValue") fn integer(o: Obj) -> i64
     @objc("name") fn name(o: Obj) -> Obj
+    @objc_class("NSNumber") fn ns_number() -> Obj
+    @objc("numberWithBool:") fn number(c: Obj, on: bool) -> Obj
+    @objc_class("NSDictionary") fn ns_dictionary() -> Obj
+    @objc("dictionaryWithObject:forKey:") fn dictionary(c: Obj, value: Obj, key: Obj) -> Obj
     @objc_class("NSData") fn ns_data() -> Obj
     @objc("dataWithBytes:length:") fn data(c: Obj, bytes: [u8]) -> Obj
     @objc_class("NSTimeZone") fn ns_time_zone() -> Obj
@@ -68,6 +72,15 @@ pub extern service Kit {
     @objc("openURL:") fn open_url(w: Obj, url: Obj) -> bool
     @objc_class("NSURL") fn ns_url() -> Obj
     @objc("fileURLWithPath:") fn file_url(c: Obj, path: Obj) -> Obj
+
+    @objc("runningApplications") fn running_apps(w: Obj) -> Obj
+    @objc("frontmostApplication") fn front_app(w: Obj) -> Option<Obj>
+    @objc("bundleIdentifier") fn bundle_id(a: Obj) -> Option<Obj>
+    @objc("localizedName") fn app_name(a: Obj) -> Option<Obj>
+    @objc("activationPolicy") fn activation_policy(a: Obj) -> i64
+    @objc_class("NSProcessInfo") fn ns_process_info() -> Obj
+    @objc("processInfo") fn process_info(c: Obj) -> Obj
+    @objc("thermalState") fn thermal_state(p: Obj) -> i64
 
     // The app and its menu
     @objc_class("NSApplication") fn ns_application() -> Obj
@@ -134,6 +147,28 @@ pub extern service Kit {
     @objc("initWithFrame:") fn init_frame(v: Obj, move frame: Rect) -> Obj
     @objc("setStringValue:") fn set_text(v: Obj, text: Obj)
     @objc("stringValue") fn text(v: Obj) -> Obj
+
+    @objc_class("NSView") fn ns_view() -> Obj
+    @objc("addSubview:") fn add_subview(v: Obj, sub: Obj)
+    @objc("labelWithString:") fn label(c: Obj, text: Obj) -> Obj
+    @objc("setFrame:") fn set_frame(v: Obj, move frame: Rect)
+    @objc("setAlignment:") fn set_alignment(v: Obj, alignment: i64)
+    @objc_class("NSPopUpButton") fn ns_pop_up() -> Obj
+    @objc("initWithFrame:pullsDown:") fn init_pop_up(v: Obj, move frame: Rect, pulls: bool) -> Obj
+    @objc("selectItemAtIndex:") fn select_item(p: Obj, i: i64)
+    @objc("indexOfSelectedItem") fn selected_item(p: Obj) -> i64
+    @objc("menu") fn menu_of(p: Obj) -> Obj
+    @objc_class("NSButton") fn ns_button() -> Obj
+    @objc("setButtonType:") fn set_button_type(b: Obj, kind: u64)
+    @objc("state") fn state(b: Obj) -> i64
+    @objc_class("NSOpenPanel") fn ns_open_panel() -> Obj
+    @objc("openPanel") fn open_panel(c: Obj) -> Obj
+    @objc("setMessage:") fn set_panel_message(p: Obj, text: Obj)
+    @objc("setPrompt:") fn set_prompt(p: Obj, text: Obj)
+    @objc("setDirectoryURL:") fn set_folder(p: Obj, url: Obj)
+    @objc("setTreatsFilePackagesAsDirectories:") fn set_opens_packages(p: Obj, on: bool)
+    @objc("URL") fn url(p: Obj) -> Option<Obj>
+    @objc("path") fn path(url: Obj) -> Option<Obj>
 
     // Opening at login
     @objc_class("SMAppService") fn sm_app_service() -> Obj

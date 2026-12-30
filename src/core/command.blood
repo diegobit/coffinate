@@ -22,6 +22,8 @@ pub enum Request {
 pub enum Cli {
     Ask { request: Request, json: bool }
     Run { argv: Vec<str> }
+    /// The guard of the closed lid, started by launchd.
+    LidGuard
     Help
     Version
     Wrong { why: str }
@@ -64,6 +66,7 @@ pub fn parse_cli(args: Vec<str>) -> Cli {
             ask(.Hold { name: args[1].clone(), seconds })
         }
         "release" => if n == 2 { ask(.Release { name: args[1].clone() }) } else { wrong("`release` needs one name") }
+        "lid-guard" => if n == 1 { .LidGuard } else { wrong("`lid-guard` takes nothing else") }
         "help" | "--help" | "-h" => .Help
         "version" | "--version" | "-V" => .Version
         _ => wrong("there's no command “${args[0]}”")
@@ -94,6 +97,8 @@ pub struct Status {
     pub display_awake: bool = false
     pub until: Option<i64> = .None
     pub reasons: Vec<StatusReason> = []
+    /// It would stay awake with its lid closed too.
+    pub lid: bool = false
     /// Why nothing may keep the Mac awake now.
     pub held_back: Option<str> = .None
     pub problems: Vec<str> = []
@@ -110,6 +115,7 @@ pub fn status(st: State, set: Settings, w: World, problems: Vec<str>) -> Status 
         display_awake: want.display
         until: if want.system { latest_end(st, set, w, false) } else { Option<i64>.None }
         reasons: [StatusReason { kind: kind_name(r.kind), name: r.name.clone(), until: r.until, display: r.display } for r in reasons(st, set, w)]
+        lid: st.lid
         held_back: held_back(set, w)
         problems: problems.clone()
     }

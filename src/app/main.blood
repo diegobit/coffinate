@@ -28,6 +28,17 @@ priv fn answer(h: u64, a: Ask) needs { Mac } {
             if minute < 0 { return mac.warn("“$text” isn't a time", detail) }
             deliver(h, .Start { until: .At { time: core.next_clock(minute, now(), mac.zone_offset()) } })
         }
+        .App => {
+            let apps = mac.running_apps(true)
+            let .Some(i) = mac.ask_choice("Keep awake while which app is open?", "", "Keep Awake", [a.name.clone() for a in apps]) else { return }
+            if i < apps.len() { deliver(h, .Start { until: .App { id: apps[i].id.clone(), name: apps[i].name.clone() } }) }
+        }
+        .File => {
+            let folder = std.path.join(std.sys.home_dir() ?? "/", "Downloads")
+            let .Some(path) = mac.ask_file("Choose the unfinished download. The Mac stays awake until it stops growing or goes away.", "Keep Awake", folder) else { return }
+            deliver(h, .Start { until: .File { path, name: file_name(path), size: file_state(path).size, since: now() } })
+        }
+        .LidSetup => mac.warn("Staying awake with the lid closed needs a one-time setup", "Run setup.sh, in Coffinate.app/Contents/Resources, in Terminal. It says what it changes and asks for an administrator's password. Then turn this on again.")
         .HotKey => {
             match mac.ask_key("Press the new shortcut", "It starts a session of the default length, or turns it off, from any app. Delete removes the shortcut and Esc keeps the old one.") {
                 .Cancelled => {}
@@ -70,6 +81,7 @@ pub fn on_note(this: mac.Obj, cmd: mac.Sel, note: Option<mac.Obj>) {
         deliver(handle_of(this), match mac.text_of(.Some(mac.Kit.name(n))) {
             "NSWorkspaceWillSleepNotification" => .ForcedSleep
             "NSWorkspaceSessionDidResignActiveNotification" => .UserSwitched
+            "NSApplicationWillTerminateNotification" => .Quitting
             _ => .Tick
         })
     }
@@ -126,7 +138,7 @@ priv fn make_target() -> Option<mac.Obj> needs { mac.Rt, Callbacks } {
     if ok { mac.Rt.create(cls, 8) } else { .None }
 }
 
-priv fn run_app() -> u8 needs { std.Unsafe, Mac, std.sys.Env } {
+priv fn run_app() -> u8 needs { std.Unsafe, Mac } {
     let folder = home()
     if mac.dial(socket_path(folder)) is .Some(fd) {
         let _ = mac.Sock.close(fd)
@@ -149,7 +161,7 @@ priv fn run_app() -> u8 needs { std.Unsafe, Mac, std.sys.Env } {
 
     let (set, file_problem) = load_settings(folder)
     let app = App { st: core.State {}, set, w: core.World {}, home: folder.clone(), dry: std.sys.Env.var("COFFINATE_DRY_RUN").is_some(),
-        target, item, menu, open_icon, closed_icon, file_problem, t3_home: t3_home() }
+        target, item, menu, open_icon, closed_icon, file_problem, t3_home: t3_home(), lid: lid(folder) }
     bind_key(mut app)
     let _ = try std.sys.Fs.make_dir_all(folder)
     let _ = try std.sys.Fs.remove(socket_path(folder))
@@ -171,9 +183,11 @@ priv fn run_app() -> u8 needs { std.Unsafe, Mac, std.sys.Env } {
         mac.Kit.observe(workspace, target, mac.Rt.sel(c"note:"), mac.ns(name), .None)
     }
     let center = mac.Kit.default_center(mac.Kit.ns_notification_center())
-    for name in ["NSSystemClockDidChangeNotification", "NSSystemTimeZoneDidChangeNotification"] {
+    for name in ["NSSystemClockDidChangeNotification", "NSSystemTimeZoneDidChangeNotification", "NSApplicationWillTerminateNotification"] {
         mac.Kit.observe(center, target, mac.Rt.sel(c"note:"), mac.ns(name), .None)
     }
+    // Left behind by a crash or a power cut.
+    let _ = lid(folder).restore()
     deliver(h, .Tick)
     mac.Kit.run(nsapp)
     0
@@ -193,5 +207,5 @@ priv fn broken(why: str) -> u8 needs { std.sys.Stdio } {
 
 pub fn main() -> u8 {
     provide { Terminal } { if is_command() { return run_command() } }
-    provide { std.Unsafe, std.sys.SystemEnv, Mac } { run_app() }
+    provide { std.Unsafe, Mac } { run_app() }
 }

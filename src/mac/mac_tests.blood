@@ -1,0 +1,29 @@
+/// What this Mac answers. These only look: nothing is locked, moved or put to sleep.
+namespace mac
+
+test "this macOS can lock the screen" {
+    provide { Act, Dispatch } { assert screen_locker() != 0 }
+}
+
+test "the pointer's place can be read" {
+    provide { Rt, Act } {
+        let .Some(at) = pointer_at() else { return assert false }
+        assert at.x > -20000.0 && at.x < 20000.0 && at.y > -20000.0 && at.y < 20000.0
+    }
+}
+
+test "a process has a start, and none once it is gone" {
+    provide { Proc, std.sys.SystemProcess, std.sys.Clock.Live } {
+        let at = started_at(std.sys.Process.pid().to_u64()) ?? 0
+        let now = std.sys.Clock.wall().ns / 1_000_000_000
+        assert at > now - 3600 && at <= now
+        assert started_at(99_999_999).is_none()
+    }
+}
+
+test "the running apps include the Finder" {
+    provide { Rt, Kit } {
+        let finder = [a.id.clone() for a in running_apps(true) if a.id == "com.apple.finder"]
+        assert finder.len() == 1
+    }
+}

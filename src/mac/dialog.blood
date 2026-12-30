@@ -18,19 +18,116 @@ pub fn warn(title: str, detail: str) needs { Rt, Kit } {
     Rt.release(a)
 }
 
-/// Asks for a line of text; `.None` when cancelled.
-pub fn ask_text(title: str, detail: str, button: str, initial: str) -> Option<str> needs { Rt, Kit } {
+/// One line of a form. An empty label leaves its place to the control.
+pub enum Field {
+    Text { label: str, initial: str }
+    /// Answers the index of the choice.
+    Choice { label: str, options: Vec<str>, at: i64 }
+    /// Answers 1 or 0.
+    Check { title: str, on: bool }
+}
+
+priv const ROW: f64 = 32.0
+priv const LABEL: f64 = 110.0
+priv const FORM: f64 = 340.0
+
+/// Asks for several things at once, an answer each; `.None` when cancelled.
+pub fn ask_form(title: str, detail: str, button: str, fields: Vec<Field>) -> Option<Vec<str>> needs { Rt, Kit } {
     let a = alert(title, detail)
     let _ = Kit.add_button(a, ns(button))
     let _ = Kit.add_button(a, ns("Cancel"))
-    let field = Kit.init_frame(Kit.alloc(Kit.ns_text_field()), Rect { x: 0.0, y: 0.0, width: 230.0, height: 24.0 })
-    Kit.set_text(field, ns(initial))
-    Kit.set_accessory(a, field)
-    Kit.set_first_responder(Kit.window(a), field)
-    let answer: Option<str> = if Kit.run_modal(a) == OK { .Some(text_of(.Some(Kit.text(field))).trim()) } else { .None }
-    Rt.release(field)
+    let height = ROW * fields.len().to_f64()
+    let view = Kit.init_frame(Kit.alloc(Kit.ns_view()), Rect { x: 0.0, y: 0.0, width: FORM, height })
+    let controls: Vec<Obj> = []
+    let y = height
+    for f in fields {
+        y -= ROW
+        let label = match f { .Text { label, .. } => label.clone(), .Choice { label, .. } => label.clone(), .Check { .. } => "" }
+        let x = 0.0
+        if !label.is_empty() {
+            let l = Kit.label(Kit.ns_text_field(), ns(label))
+            // Right.
+            Kit.set_alignment(l, 1)
+            Kit.set_frame(l, Rect { x: 0.0, y: y + 5.0, width: LABEL, height: 18.0 })
+            Kit.add_subview(view, l)
+            x = LABEL + 8.0
+        }
+        let frame = Rect { x, y: y + 2.0, width: FORM - x, height: 24.0 }
+        let c = match f {
+            .Text { initial, .. } => {
+                let t = Kit.init_frame(Kit.alloc(Kit.ns_text_field()), frame)
+                Kit.set_text(t, ns(initial))
+                t
+            }
+            .Choice { options, at, .. } => {
+                let p = Kit.init_pop_up(Kit.alloc(Kit.ns_pop_up()), frame, false)
+                // Through the menu, since `addItemWithTitle:` would drop equal titles.
+                for o in options {
+                    let item = Kit.init_item(Kit.alloc(Kit.ns_menu_item()), ns(o), .None, ns(""))
+                    Kit.add_item(Kit.menu_of(p), item)
+                    Rt.release(item)
+                }
+                Kit.select_item(p, at)
+                p
+            }
+            .Check { title, on } => {
+                let b = Kit.init_frame(Kit.alloc(Kit.ns_button()), frame)
+                // A checkbox.
+                Kit.set_button_type(b, 3)
+                Kit.set_title(b, ns(title))
+                Kit.set_state(b, if on { 1 } else { 0 })
+                b
+            }
+        }
+        Kit.add_subview(view, c)
+        controls.push(c)
+    }
+    Kit.set_accessory(a, view)
+    if controls.len() > 0 { Kit.set_first_responder(Kit.window(a), controls[0]) }
+    let answers: Option<Vec<str>> = .None
+    if Kit.run_modal(a) == OK {
+        let all: Vec<str> = []
+        for i in 0..fields.len() {
+            all.push(match fields[i] {
+                .Text { .. } => text_of(.Some(Kit.text(controls[i]))).trim()
+                .Choice { .. } => "${Kit.selected_item(controls[i])}"
+                .Check { .. } => "${Kit.state(controls[i])}"
+            })
+        }
+        answers = .Some(all)
+    }
+    for c in controls { Rt.release(c) }
+    Rt.release(view)
     Rt.release(a)
-    answer
+    answers
+}
+
+/// Asks for a line of text; `.None` when cancelled.
+pub fn ask_text(title: str, detail: str, button: str, initial: str) -> Option<str> needs { Rt, Kit } {
+    let .Some(all) = ask_form(title, detail, button, [.Text { label: "", initial: initial.clone() }]) else { return .None }
+    .Some(all[0].clone())
+}
+
+/// Asks which of `options`; `.None` when cancelled.
+pub fn ask_choice(title: str, detail: str, button: str, options: Vec<str>) -> Option<u64> needs { Rt, Kit } {
+    let .Some(all) = ask_form(title, detail, button, [.Choice { label: "", options: options.clone(), at: 0 }]) else { return .None }
+    number(all[0])
+}
+
+/// What a `Choice` or a `Check` answered.
+pub fn number(answer: str) -> Option<u64> { try { Option.Some(std.num.parse_u64(answer)?) } catch { _ => .None } }
+
+/// Asks for a file, starting in `folder`.
+pub fn ask_file(detail: str, button: str, folder: str) -> Option<str> needs { Kit } {
+    Kit.activate(Kit.shared_application(Kit.ns_application()), true)
+    let p = Kit.open_panel(Kit.ns_open_panel())
+    Kit.set_panel_message(p, ns(detail))
+    Kit.set_prompt(p, ns(button))
+    Kit.set_folder(p, Kit.file_url(Kit.ns_url(), ns(folder)))
+    // NSModalResponseOK
+    if Kit.run_modal(p) != 1 { return .None }
+    let .Some(url) = Kit.url(p) else { return .None }
+    .Some(text_of(Kit.path(url)))
 }
 
 pub enum KeyAnswer { Cancelled, Removed, Pressed { code: i64, flags: u64, text: str } }

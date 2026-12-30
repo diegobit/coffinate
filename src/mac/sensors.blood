@@ -1,0 +1,78 @@
+/// What the Mac is doing: apps, displays, heat, the lid, the lock screen.
+namespace mac
+
+pub extern service Sense {
+    fn matching(name: std.ffi.CStr) -> u64 = "IOServiceMatching"
+    /// Consumes `matching`.
+    fn service(port: u32, matching: u64) -> u32 = "IOServiceGetMatchingService"
+    fn property(entry: u32, key: Obj, allocator: u64, options: u32) -> Option<Obj> = "IORegistryEntryCreateCFProperty"
+    fn drop_entry(entry: u32) -> i32 = "IOObjectRelease"
+    fn displays(max: u32, @ptr mut ids: [u32], mut count: u32) -> i32 = "CGGetActiveDisplayList"
+    fn builtin(display: u32) -> u32 = "CGDisplayIsBuiltin"
+    fn vendor(display: u32) -> u32 = "CGDisplayVendorNumber"
+    fn session() -> Option<Obj> = "CGSessionCopyCurrentDictionary"
+}
+
+/// An app that is running.
+@derive(Eq, Show)
+pub struct AppInfo { pub id: str, pub name: str }
+
+/// The running apps that have a bundle identifier; `visible`: only those in the Dock, by name.
+pub fn running_apps(visible: bool) -> Vec<AppInfo> needs { Kit } {
+    let out: Vec<AppInfo> = []
+    let list = Kit.running_apps(Kit.shared_workspace(Kit.ns_workspace()))
+    for i in 0..Kit.count(list) {
+        let a = Kit.at(list, i)
+        let id = text_of(Kit.bundle_id(a))
+        if !id.is_empty() && (!visible || Kit.activation_policy(a) == 0) { out.push(AppInfo { id, name: text_of(Kit.app_name(a)) }) }
+    }
+    if visible { out.sort_by_key { a => std.text.ascii_lower_str(a.name) } }
+    out
+}
+
+pub fn front_app() -> str needs { Kit } {
+    match Kit.front_app(Kit.shared_workspace(Kit.ns_workspace())) { .Some(a) => text_of(Kit.bundle_id(a)), .None => "" }
+}
+
+/// Serious or critical thermal pressure.
+pub fn is_hot() -> bool needs { Kit } { Kit.thermal_state(Kit.process_info(Kit.ns_process_info())) >= 2 }
+
+/// A yes-or-no property of the power management root.
+priv fn power_flag(key: str) -> bool needs { Rt, Kit, Sense } {
+    let root = Sense.service(0, Sense.matching(std.ffi.cstr_static("IOPMrootDomain")))
+    if root == 0 { return false }
+    let out = false
+    if Sense.property(root, ns(key), 0, 0) is .Some(v) {
+        out = Kit.integer(v) != 0
+        Rt.release(v)
+    }
+    let _ = Sense.drop_entry(root)
+    out
+}
+
+/// Whether something turned all sleep off, as `pmset disablesleep 1` does.
+pub fn sleep_disabled() -> bool needs { Rt, Kit, Sense } { power_flag("SleepDisabled") }
+
+/// The lid is closed and no external display is in use.
+pub fn lid_shut() -> bool needs { Rt, Kit, Sense } {
+    if !power_flag("AppleClamshellState") { return false }
+    for d in active_displays() {
+        // 'unkn': the stand-in that macOS keeps when no real display is left.
+        if Sense.builtin(d) == 0 && Sense.vendor(d) != 0x756E_6B6E { return false }
+    }
+    true
+}
+
+pub fn active_displays() -> Vec<u32> needs { Sense } {
+    let ids: [u32; 32] = [0u32; 32]
+    let n: u32 = 0
+    if Sense.displays(32, mut ids, mut n) != 0 { return [] }
+    ids[0..std.num.min(n.to_u64(), 32)].to_vec()
+}
+
+pub fn screen_locked() -> bool needs { Rt, Kit, Sense } {
+    let .Some(d) = Sense.session() else { return false }
+    let out = match Kit.value(d, ns("CGSSessionScreenIsLocked")) { .Some(v) => Kit.integer(v) != 0, .None => false }
+    Rt.release(d)
+    out
+}

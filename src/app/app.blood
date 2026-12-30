@@ -36,6 +36,13 @@ pub struct App {
     /// It has written since.
     t3_wrote: bool = false
     t3_wake: Option<mac.Wake> = .None
+    lid: mac.Lid
+    lid_problem: str = ""
+    act_problem: str = ""
+    /// What `w` was read for.
+    read_for: core.Watches = core.Watches {}
+    /// What macOS was asked to announce.
+    heard: core.Watches = core.Watches {}
     key_problem: str = ""
     file_problem: str = ""
     socket_problem: str = ""
@@ -53,16 +60,17 @@ pub enum Event {
     HotKey
     ForcedSleep
     UserSwitched
+    Quitting
     /// Answers to an `Ask`.
     Start { until: core.Until }
     SetHotKey { key: Option<core.HotKey> }
 }
 
 /// A dialog to run once the app is back in its box.
-pub enum Ask { Length, Clock, HotKey, Quit }
+pub enum Ask { Length, Clock, App, File, HotKey, LidSetup, Quit }
 
 /// The services the app runs on.
-pub layer Mac = { mac.Rt, mac.Kit, mac.Power, mac.Carbon, mac.Dispatch, mac.Sock, mac.Proc, mac.Sqlite, Callbacks, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio }
+pub layer Mac = { mac.Rt, mac.Kit, mac.Power, mac.Carbon, mac.Dispatch, mac.Sock, mac.Proc, mac.Sqlite, mac.Sense, mac.Act, mac.Me, Callbacks, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemStdio }
 
 priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
     if e is .T3Wrote {
@@ -90,6 +98,10 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
         }
         .ForcedSleep => perform_all(mut app, core.forced_sleep(mut app.st, app.set))
         .UserSwitched => perform_all(mut app, core.user_switched(mut app.st, app.set))
+        .Quitting => {
+            let _ = app.lid.restore()
+            return .None
+        }
         .Start { until } => core.start(mut app.st, app.set, app.w, move until)
         .SetHotKey { key } => {
             let to = app.set.clone()
@@ -109,10 +121,17 @@ priv fn choose(mut app: App, move c: core.Choice) -> Option<Ask> needs { Mac } {
         }
         .Extend { minutes } => { let _ = core.extend(mut app.st, minutes * core.MINUTE, app.w.now) }
         .TurnOff => core.turn_off(mut app.st, app.w)
-        .Change { to } => change(mut app, move to)
+        .Change { to } => {
+            if to.lid && !app.set.lid && !app.lid.ready() { return .Some(.LidSetup) }
+            let moves = to.pointer_minutes > 0 && app.set.pointer_minutes == 0
+            change(mut app, move to)
+            if moves && !app.dry { mac.ask_trust() }
+        }
         .ToggleLogin => mac.set_login(!mac.opens_at_login())
         .AskLength => return .Some(.Length)
         .AskClock => return .Some(.Clock)
+        .AskApp => return .Some(.App)
+        .AskFile => return .Some(.File)
         .AskHotKey => return .Some(.HotKey)
         .Quit => return .Some(.Quit)
     }
@@ -134,6 +153,7 @@ priv fn serve(mut app: App) needs { Mac } {
         } catch { _ => core.Reply { text: "Coffinate doesn't know that command; are the app and the command the same version?" } }
         // The assertion exists before the command hears that it does.
         refresh(mut app)
+        reply.status.lid = app.st.lid && app.lid.marked()
         mac.send_line(fd, std.json.encode(reply))
     }
     let _ = mac.Sock.close(fd)
@@ -180,6 +200,7 @@ priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
     let now = std.sys.Clock.wall().ns / 1_000_000_000
     let supply = mac.supply()
     let watch = core.watches(app.st, app.set)
+    app.read_for = watch
     if watch.t3 { read_t3(mut app, now, fresh) } else { forget_t3(mut app) }
     core.World {
         now
@@ -189,6 +210,52 @@ priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
         idle: if watch.idle { mac.idle_seconds() } else { 0 }
         t3: if watch.t3 { app.w.t3.clone() } else { .Absent }
         t3_due: if watch.t3 { t3_due(app) } else { Option<i64>.None }
+        apps: if watch.apps { [a.id.clone() for a in mac.running_apps(false)] } else { [] }
+        front: if watch.front { mac.front_app() } else { "" }
+        locked: watch.idle && mac.screen_locked()
+        hot: watch.lid && mac.is_hot()
+        lid_shut: watch.lid && mac.lid_shut()
+        file: watched_file(app.st)
+    }
+}
+
+/// The state of the file that the session waits for, if it does.
+priv fn watched_file(st: core.State) -> core.FileState needs { std.sys.Fs } {
+    if st.session is .Some(s) { if s.until is .File { path, .. } { return file_state(path) } }
+    core.FileState { exists: false, size: 0 }
+}
+
+/// Safari's downloads are folders, so a folder counts as the files in it.
+pub fn file_state(path: str) -> core.FileState needs { std.sys.Fs } {
+    let gone = core.FileState { exists: false, size: 0 }
+    try {
+        let st = std.sys.Fs.stat(path)?
+        let size = st.len
+        if st.kind is .Dir { for f in std.sys.Fs.list(path)? { size += std.sys.Fs.stat(std.path.join(path, f.name))?.len } }
+        core.FileState { exists: true, size: size.to_i64() }
+    } catch { _ => gone }
+}
+
+/// Has macOS announce what the rules watch, and nothing else.
+priv fn listen(mut app: App) needs { mac.Rt, mac.Kit } {
+    let want = core.watches(app.st, app.set)
+    let space = mac.Kit.workspace_center(mac.Kit.shared_workspace(mac.Kit.ns_workspace()))
+    let center = mac.Kit.default_center(mac.Kit.ns_notification_center())
+    let had = app.heard
+    hear(app, space, had.apps, want.apps, ["NSWorkspaceDidLaunchApplicationNotification", "NSWorkspaceDidTerminateApplicationNotification"])
+    hear(app, space, had.front, want.front, ["NSWorkspaceDidActivateApplicationNotification"])
+    hear(app, center, had.lid, want.lid, ["NSProcessInfoThermalStateDidChangeNotification"])
+    app.heard = want
+}
+
+priv fn hear(app: App, center: mac.Obj, had: bool, want: bool, names: Vec<str>) needs { mac.Rt, mac.Kit } {
+    if had == want { return }
+    for name in names {
+        if want {
+            mac.Kit.observe(center, app.target, mac.Rt.sel(c"note:"), mac.ns(name), .None)
+        } else {
+            mac.Kit.unobserve(center, app.target, mac.ns(name), .None)
+        }
     }
 }
 
@@ -214,7 +281,10 @@ priv fn forget_t3(mut app: App) needs { mac.Dispatch, Callbacks } {
 }
 
 /// Steps the rules and makes the assertions, the menu bar and the timer match.
-priv fn refresh(mut app: App) needs { mac.Rt, mac.Kit, mac.Power, std.sys.Clock, std.sys.Stdio } {
+priv fn refresh(mut app: App) needs { Mac } {
+    listen(mut app)
+    // The event asked for facts that nobody needed before it.
+    if core.watches(app.st, app.set) != app.read_for { app.w = read_world(mut app, false) }
     let actions = core.step(mut app.st, app.set, app.w)
     perform_all(mut app, move actions)
     let want = core.wanted(app.st, app.set, app.w)
@@ -259,21 +329,32 @@ priv fn schedule(mut app: App) needs { mac.Rt, mac.Kit, std.sys.Clock } {
     }
 }
 
-priv fn perform_all(mut app: App, move actions: Vec<core.Action>) needs { mac.Kit, std.sys.Stdio } {
-    for a in actions { if app.dry { std.sys.Stdio.eprintln("action: ${std.text.show(a)}") } else { perform(mut app, a) } }
+priv fn perform_all(mut app: App, move actions: Vec<core.Action>) needs { Mac } {
+    for a in actions {
+        if app.dry { std.sys.Stdio.eprintln("action: ${std.text.show(a)}") }
+        // A made-up lid is safe to work.
+        let lid = a is .KeepLidAwake { .. } | .SleepNow
+        if !app.dry || (lid && !app.lid.fake.is_empty()) { perform(mut app, a) }
+    }
 }
 
-priv fn perform(mut app: App, a: core.Action) needs { mac.Kit } {
+priv fn perform(mut app: App, a: core.Action) needs { Mac } {
     match a {
         .StartScreenSaver => mac.start_screen_saver()
-        // Later stages.
-        .Notify { .. } | .LockScreen | .MovePointer | .KeepLidAwake { .. } | .SleepNow => {}
+        .LockScreen => { app.act_problem = if mac.lock_screen() { "" } else { "The screen couldn't be locked" } }
+        .MovePointer => { app.act_problem = if mac.move_pointer() { "" } else { "Moving the pointer needs the Accessibility permission" } }
+        .KeepLidAwake { on } => {
+            app.lid_problem = if on { app.lid.awake() } else if app.lid.restore() { "" } else { "Sleep couldn't be turned back on: run `sudo pmset -a disablesleep 0`" }
+        }
+        .SleepNow => { if app.lid_problem.is_empty() { app.lid.sleep_if_shut() } }
+        // A later stage.
+        .Notify { .. } => {}
     }
 }
 
 pub fn problems(app: App) -> Vec<str> {
     let t3 = if app.w.t3 is .Unreadable { why } { "T3 Code's state can't be read: $why" } else { "" }
-    [p.clone() for p in [app.key_problem.clone(), app.file_problem.clone(), app.socket_problem.clone(), t3] if !p.is_empty()]
+    [p.clone() for p in [app.key_problem.clone(), app.file_problem.clone(), app.socket_problem.clone(), t3, app.lid_problem.clone(), app.act_problem.clone()] if !p.is_empty()]
 }
 
 priv fn fill(mut app: App) needs { mac.Rt, mac.Kit } {
@@ -289,6 +370,10 @@ priv fn fill(mut app: App) needs { mac.Rt, mac.Kit } {
 pub fn home() -> str needs { std.sys.Env } {
     if std.sys.Env.var("COFFINATE_HOME") is .Some(dir) { return dir }
     std.path.join(std.sys.home_dir() ?? "/", "Library/Application Support/Coffinate")
+}
+
+pub fn lid(home: str) -> mac.Lid needs { std.sys.Env } {
+    mac.Lid { fake: std.sys.Env.var("COFFINATE_LID_TOOL") ?? "", home: home.clone(), user: std.sys.home_dir() ?? "/" }
 }
 
 /// T3 Code's data folder, `$COFFINATE_T3` in tests.

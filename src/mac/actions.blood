@@ -1,7 +1,66 @@
 /// What Coffinate does to the Mac once, besides holding assertions.
 namespace mac
 
+@derive(Copy)
+@repr(C) pub struct Point { pub x: f64, pub y: f64 }
+
+pub extern service Act {
+    fn dlopen(path: std.ffi.CStr, mode: i32) -> u64 = "dlopen"
+    fn soon(queue: u64, context: u64, f: u64) = "dispatch_async_f"
+    fn trusted() -> bool = "AXIsProcessTrusted"
+    fn ask_trust(options: Obj) -> bool = "AXIsProcessTrustedWithOptions"
+    fn event(source: u64) -> Option<Obj> = "CGEventCreate"
+    fn mouse_event(source: u64, kind: u32, move at: Point, button: u32) -> Option<Obj> = "CGEventCreateMouseEvent"
+    fn location(event: Obj) -> Point = "CGEventGetLocation"
+    fn post(tap: u32, event: Obj) = "CGEventPost"
+    fn find_power() -> u32 = "IOPMFindPowerManagement"
+    fn sleep(connection: u32) -> i32 = "IOPMSleepSystem"
+}
+
 pub fn start_screen_saver() needs { Kit } {
     let engine = Kit.file_url(Kit.ns_url(), ns("/System/Library/CoreServices/ScreenSaverEngine.app"))
     let _ = Kit.open_url(Kit.shared_workspace(Kit.ns_workspace()), engine)
 }
+
+/// macOS has no public call to lock the screen; this private one is what the Apple menu uses. 0
+/// when this macOS doesn't have it.
+pub fn screen_locker() -> u64 needs { Act, Dispatch } {
+    let image = Act.dlopen(std.ffi.cstr_static("/System/Library/PrivateFrameworks/login.framework/Versions/Current/login"), 1)
+    if image == 0 { 0 } else { Dispatch.symbol(image.to_i64(), std.ffi.cstr_static("SACLockScreenImmediate")) }
+}
+
+pub fn lock_screen() -> bool needs { Act, Dispatch } {
+    let locker = screen_locker()
+    if locker == 0 { return false }
+    Act.soon(Dispatch.symbol(ANY_IMAGE, std.ffi.cstr_static("_dispatch_main_q")), 0, locker)
+    true
+}
+
+pub fn pointer_at() -> Option<Point> needs { Rt, Act } {
+    let .Some(now) = Act.event(0) else { return .None }
+    let at = Act.location(now)
+    Rt.release(now)
+    .Some(at)
+}
+
+/// Moves the pointer by a point and back, as if by hand. Needs the Accessibility permission.
+pub fn move_pointer() -> bool needs { Rt, Act } {
+    if !Act.trusted() { return false }
+    let .Some(at) = pointer_at() else { return false }
+    for x in [if at.x >= 1.0 { at.x - 1.0 } else { at.x + 1.0 }, at.x] {
+        if Act.mouse_event(0, 5, Point { x, y: at.y }, 0) is .Some(e) {
+            Act.post(0, e)
+            Rt.release(e)
+        }
+    }
+    true
+}
+
+/// Has macOS ask for the Accessibility permission, unless it is there.
+pub fn ask_trust() needs { Kit, Act } {
+    let yes = Kit.number(Kit.ns_number(), true)
+    let _ = Act.ask_trust(Kit.dictionary(Kit.ns_dictionary(), yes, ns("AXTrustedCheckOptionPrompt")))
+}
+
+/// Puts the Mac to sleep at once.
+pub fn sleep_now() needs { Act } { let _ = Act.sleep(Act.find_power()) }

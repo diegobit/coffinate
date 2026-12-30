@@ -9,6 +9,8 @@ pub enum Choice {
     Start { minutes: i64 }
     AskLength
     AskClock
+    AskApp
+    AskFile
     Extend { minutes: i64 }
     TurnOff
     /// Replaces the settings; the item says what differs.
@@ -114,6 +116,8 @@ priv fn start_items(set: Settings) -> Vec<Item> {
     out.push(line())
     out.push(pick("Other Length…", .AskLength))
     out.push(pick("Until a Time…", .AskClock))
+    out.push(pick("While an App Is Open…", .AskApp))
+    out.push(pick("While a File Downloads…", .AskFile))
     out
 }
 
@@ -126,12 +130,23 @@ priv fn settings_items(set: Settings, extras: Extras) -> Vec<Item> {
     for p in FLOORS { floors.push(choose("$p%", set.battery_floor == p, Settings { battery_floor: p, ..set.clone() })) }
     let saver: Vec<Item> = [choose("Never", set.saver_minutes == 0, Settings { saver_minutes: 0, ..set.clone() })]
     for m in DELAYS { saver.push(choose(after(m), set.saver_minutes == m, Settings { saver_minutes: m, ..set.clone() })) }
+    let lock: Vec<Item> = [choose("Never", set.lock_minutes == 0, Settings { lock_minutes: 0, ..set.clone() })]
+    for m in DELAYS { lock.push(choose(after(m), set.lock_minutes == m, Settings { lock_minutes: m, ..set.clone() })) }
+    let pointer: Vec<Item> = [choose("Never", set.pointer_minutes == 0, Settings { pointer_minutes: 0, ..set.clone() })]
+    for m in DELAYS { pointer.push(choose(after(m), set.pointer_minutes == m, Settings { pointer_minutes: m, ..set.clone() })) }
     let key = if set.hot_key is .Some(k) { "Shortcut: ${k.label}…" } else { "Shortcut…" }
     [
         submenu("Default Length", lengths),
+        line(),
         submenu("Start Screen Saver", saver),
+        submenu("Lock Screen", lock),
+        submenu("Move Pointer", pointer),
+        choose("Stay Awake with Lid Closed", set.lid, Settings { lid: !set.lid, ..set.clone() }),
+        line(),
         submenu("End on Battery Below", floors),
         choose("End When Unplugged", set.end_when_unplugged, Settings { end_when_unplugged: !set.end_when_unplugged, ..set.clone() }),
+        choose("End on User Switch", set.end_on_user_switch, Settings { end_on_user_switch: !set.end_on_user_switch, ..set.clone() }),
+        choose("End When Put to Sleep", set.end_on_forced_sleep, Settings { end_on_forced_sleep: !set.end_on_forced_sleep, ..set.clone() }),
         line(),
         choose("Show Time Left", set.show_time, Settings { show_time: !set.show_time, ..set.clone() }),
         pick(key, .AskHotKey),

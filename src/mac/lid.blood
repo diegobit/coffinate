@@ -1,0 +1,81 @@
+/// Staying awake with the lid closed. macOS allows it only by turning all sleep off with
+/// `pmset -a disablesleep 1`, which needs an administrator's rule (`lid/setup.sh`) and outlives
+/// whoever set it. So a second process, the guard, watches the app and turns sleep back on.
+namespace mac
+
+pub const LID_RULE: str = "/etc/sudoers.d/coffinate"
+pub const LID_AGENT: str = "com.diegobit.coffinate.lid"
+
+pub extern service Me { fn uid() -> u32 = "getuid" }
+
+/// How sleep is turned off. `fake`, in tests, is a program that gets a word instead; `home` is Coffinate's folder and `user` the user's.
+pub struct Lid { pub fake: str, pub home: str, pub user: str }
+
+/// There while sleep is off because of Coffinate.
+priv fn mark(l: Lid) -> str { std.path.join(l.home, "lid-awake") }
+
+pub fn Lid.marked(l: Lid) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(mark(l)) ?? false }
+
+/// Whether `lid/setup.sh` was run.
+pub fn Lid.ready(l: Lid) -> bool needs { std.sys.Fs } {
+    if !l.fake.is_empty() { return true }
+    let agent = std.path.join(l.user, "Library/LaunchAgents/$LID_AGENT.plist")
+    (std.sys.Fs.exists(LID_RULE) ?? false) && (std.sys.Fs.exists(agent) ?? false)
+}
+
+/// Turns sleep off, with the guard at its post first. Answers what went wrong, or nothing.
+pub fn Lid.awake(l: Lid) -> str needs { Rt, Kit, Sense, Proc, Me, std.sys.Fs, std.sys.Process } {
+    // Whoever turned it off decides when it comes back.
+    if !l.marked() && l.sleep_off() { return "Another app already keeps the Mac awake with the lid closed" }
+    if !l.ready() { return "The closed lid needs lid/setup.sh first" }
+    try { std.sys.Fs.write(mark(l), [])? } catch { _ => return "The closed lid's state couldn't be saved" }
+    if !l.post_guard() {
+        let _ = try std.sys.Fs.remove(mark(l))
+        return "The closed lid's guard doesn't start; run lid/setup.sh again"
+    }
+    if l.set(true) { return "" }
+    let _ = l.restore()
+    "Sleep with the lid closed couldn't be turned off; run lid/setup.sh again"
+}
+
+/// Turns sleep back on if Coffinate turned it off; answers whether it is on again.
+pub fn Lid.restore(l: Lid) -> bool needs { Rt, Kit, Sense, std.sys.Fs, std.sys.Process } {
+    if !l.marked() { return true }
+    if !l.set(false) { return false }
+    let _ = try std.sys.Fs.remove(mark(l))
+    true
+}
+
+priv fn Lid.sleep_off(l: Lid) -> bool needs { Rt, Kit, Sense, std.sys.Process } {
+    if l.fake.is_empty() { sleep_disabled() } else { run([l.fake.clone(), "state"]).0 }
+}
+
+priv fn Lid.set(l: Lid, off: bool) -> bool needs { Rt, Kit, Sense, std.sys.Process } {
+    let value = if off { "1" } else { "0" }
+    if !l.fake.is_empty() { return run([l.fake.clone(), value]).0 }
+    run(["/usr/bin/sudo", "-n", "/usr/bin/pmset", "-a", "disablesleep", value]).0 && sleep_disabled() == off
+}
+
+priv fn Lid.post_guard(l: Lid) -> bool needs { Proc, Me, std.sys.Process } {
+    if !l.fake.is_empty() { return run([l.fake.clone(), "guard"]).0 }
+    let (ok, said) = run(["/bin/launchctl", "kickstart", "-p", "gui/${Me.uid()}/$LID_AGENT"])
+    let words = said.trim().split(" ")
+    let pid = number(words[words.len() - 1]) ?? 0
+    ok && started_at(pid).is_some()
+}
+
+/// Puts the Mac to sleep if its lid is closed: macOS decides that only when the lid moves.
+pub fn Lid.sleep_if_shut(l: Lid) needs { Rt, Kit, Sense, Act, std.sys.Process } {
+    if !l.fake.is_empty() {
+        let _ = run([l.fake.clone(), "sleep"])
+    } else if lid_shut() {
+        sleep_now()
+    }
+}
+
+/// Runs a short system tool; whether it succeeded, and its output.
+priv fn run(words: Vec<str>) -> (bool, str) needs { std.sys.Process } {
+    let cmd = std.sys.argv_command(words)
+    std.sys.timeout(mut cmd, 5_000_000_000)
+    try { (true, std.sys.Process.run(cmd)?.stdout) } catch { _ => (false, "") }
+}

@@ -5,7 +5,7 @@ pub const VERSION: str = "0.1.0"
 /// The command failed, as opposed to being wrong (2).
 priv const FAILED: u8 = 1
 
-pub layer Terminal = { mac.Sock, mac.Proc, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.ProcSys }
+pub layer Terminal = { mac.Sock, mac.Proc, mac.Rt, mac.Kit, mac.Sense, mac.Act, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.ProcSys }
 
 /// Whether this start is a command. macOS and Xcode pass words of their own to an app.
 pub fn is_command() -> bool needs { std.sys.Env } {
@@ -26,6 +26,7 @@ pub fn run_command() -> u8 needs { Terminal } {
         .Version => { say("coffinate $VERSION") }
         .Wrong { why } => return complain("$why\nTry `coffinate help`.", 2)
         .Run { argv } => return run_awake(argv)
+        .LidGuard => return guard()
         .Ask { request, json } => return send(request, json)
     }
     0
@@ -111,6 +112,25 @@ priv fn run_awake(argv: Vec<str>) -> u8 needs { Terminal } {
     let words: Vec<str> = ["caffeinate", "-i", path]
     for a in argv[1..argv.len()] { words.push(a.clone()) }
     become("/usr/bin/caffeinate", words)
+}
+
+/// Lives while the closed-lid mode is on. When the app stops answering, or says that the mode is
+/// off and hasn't cleaned up, turns sleep back on.
+priv fn guard() -> u8 needs { Terminal } {
+    let l = lid(home())
+    let misses: u64 = 0
+    while l.marked() {
+        let on = match talk(.Status) { .Some(reply) => reply.status.lid, .None => false }
+        misses = if on { 0 } else { misses + 1 }
+        if misses >= 3 {
+            // launchd starts the guard again after a failure.
+            if !l.restore() { return FAILED }
+            l.sleep_if_shut()
+            return 0
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: if on { 20_000_000_000 } else { 5_000_000_000 } })
+    }
+    0
 }
 
 priv fn become(path: str, argv: Vec<str>) -> u8 needs { Terminal } {
