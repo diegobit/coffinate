@@ -3,7 +3,7 @@
 cd "$(dirname "$0")"; d=./drive.sh; bad=0; dir=${COFFINATE_TEST_DIR:-/tmp/coffinate-test}
 oc=$dir/opencode; af=$dir/assertions.txt
 is() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got «$2», wanted «$3»"; bad=1; fi; }
-says() { $d do menu | awk '/^-$/{exit} {sub(/  \(text\)$/,""); print}'; }
+says() { $d do menu | awk '/^-$/{exit} /^   Watching /{next} {sub(/  \(text\)$/,""); print}'; }
 sql() { sqlite3 "$oc/opencode.db" "$1"; }
 svc() { printf '{"pid":%s,"url":"http://127.0.0.1:49374","password":"secret"}\n' "$1" >"$oc/service.json"; }
 begin() { $d start COFFINATE_T3="$dir/no-t3" COFFINATE_OPENCODE="$oc" COFFINATE_ASSERTIONS="$af"; for _ in $(seq 40); do $d cli status >/dev/null && break; sleep 0.05; done; }
@@ -27,9 +27,9 @@ exec 3< <(sqlite3 "$oc/opencode.db" "SELECT 1; SELECT 1 FROM (WITH RECURSIVE x(n
 begin; is "opencode two active (archived excluded)" "$(says)" "Awake: OpenCode, 2 sessions"; is "opencode held" "$($d held)" "held: PreventUserIdleSystemSleep"
 
 # Toggle off then on without restarting: must re-read immediately
-$d do "pick Quick Settings/OpenCode" >/dev/null
+$d do "pick Keep Awake/While OpenCode Works" >/dev/null
 is "opencode toggled off" "$(says)" "Sleeping normally"
-$d do "pick Quick Settings/OpenCode" >/dev/null
+$d do "pick Keep Awake/While OpenCode Works" >/dev/null
 is "opencode toggled back on" "$(says)" "Awake: OpenCode, 2 sessions"
 
 # Valid 0 from SQLite must NOT be overridden by Desktop assertion

@@ -108,11 +108,15 @@ pub fn menu(st: State, set: Settings, w: World, extras: Extras) -> Vec<Item> {
     let out: Vec<Item> = [note(headline(st, set, w))]
     let all = reasons(st, set, w)
     if all.len() > 1 { for r in all { out.push(note("   ${describe(r, w)}")) } }
+    if all.is_empty() && held_back(set, w).is_none() {
+        let watching = watching_note(set, w)
+        if !watching.is_empty() { out.push(note("   $watching")) }
+    }
     for p in extras.problems { out.push(note("⚠︎ $p")) }
     out.push(line())
     if all.len() > 0 { out.push(pick("Turn Off", .TurnOff)) }
     if st.session.is_none() { out.push(pick(default_title(set), .StartDefault)) }
-    out.push(submenu("Keep Awake", start_items()))
+    out.push(submenu("Keep Awake", start_items(set)))
     let ends = if st.session is .Some(s) { s.until is .At { .. } } else { false }
     if ends { out.push(submenu("Extend by", [pick(long_left(m * MINUTE), .Extend { minutes: m }) for m in LENGTHS])) }
     out.push(line())
@@ -123,14 +127,24 @@ pub fn menu(st: State, set: Settings, w: World, extras: Extras) -> Vec<Item> {
     out
 }
 
+priv fn watching_note(set: Settings, w: World) -> str {
+    let parts: Vec<str> = []
+    if set.t3 && !(w.t3 is .Absent | .Unreadable { .. }) { parts.push("T3 Code") }
+    if set.opencode && !(w.opencode is .Absent | .Unreadable { .. }) { parts.push("OpenCode") }
+    if set.triggers_on {
+        let on_count: i64 = 0
+        for t in set.triggers { if t.on { on_count += 1 } }
+        if on_count == 1 { parts.push("1 trigger") }
+        else if on_count > 1 { parts.push("$on_count triggers") }
+    }
+    if parts.is_empty() { "" } else { "Watching ${std.text.join(parts, ", ")}" }
+}
+
 priv fn quick_items(set: Settings) -> Vec<Item> {
     let out: Vec<Item> = [
         toggle("Allow Display Sleep", set.display_sleep, .DisplaySleep { on: !set.display_sleep }),
         toggle("Show Time Left", set.show_time, .ShowTime { on: !set.show_time }),
         toggle("Stay Awake with Lid Closed", set.lid, .Lid { on: !set.lid }),
-        line(),
-        toggle("T3 Code", set.t3, .T3 { on: !set.t3 }),
-        toggle("OpenCode", set.opencode, .OpenCode { on: !set.opencode }),
         line(),
     ]
     if set.triggers.len() > 0 {
@@ -150,7 +164,7 @@ priv fn default_title(set: Settings) -> str {
     if set.default_minutes <= 0 { "Keep Awake Until Turned Off" } else { "Keep Awake for ${long_left(set.default_minutes * MINUTE)}" }
 }
 
-priv fn start_items() -> Vec<Item> {
+priv fn start_items(set: Settings) -> Vec<Item> {
     let out = [pick("Until Turned Off", .Start { minutes: 0 }), line()]
     for m in LENGTHS { out.push(pick(long_left(m * MINUTE), .Start { minutes: m })) }
     out.push(line())
@@ -158,5 +172,9 @@ priv fn start_items() -> Vec<Item> {
     out.push(pick("Until a Time…", .AskClock))
     out.push(pick("While an App Is Open…", .AskApp))
     out.push(pick("While a File Downloads…", .AskFile))
+    out.push(line())
+    out.push(toggle("While T3 Code Works", set.t3, .T3 { on: !set.t3 }))
+    out.push(toggle("While OpenCode Works", set.opencode, .OpenCode { on: !set.opencode }))
+    out.push(pick("While Claude / Codex Work…", .OpenSettings { tab: .Some(.Agents) }))
     out
 }

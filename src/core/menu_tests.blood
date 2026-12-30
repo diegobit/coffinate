@@ -9,9 +9,22 @@ test "the menu at rest is slim with Quick Settings and Settings" {
     assert items[2].choice == .Some(.StartDefault)
     let quick = [i.clone() for i in items if i.title == "Quick Settings"]
     assert quick.len() == 1
-    assert titles(quick[0].children) == "Allow Display Sleep|Show Time Left|Stay Awake with Lid Closed|-|T3 Code|OpenCode|-|Set Up Triggers…|Set Up Drive Alive…"
+    assert titles(quick[0].children) == "Allow Display Sleep|Show Time Left|Stay Awake with Lid Closed|-|Set Up Triggers…|Set Up Drive Alive…"
+    let keep = [i.clone() for i in items if i.title == "Keep Awake"]
+    assert keep.len() == 1
+    assert keep[0].children.len() >= 3
+    let tail = keep[0].children[keep[0].children.len() - 3..keep[0].children.len()].to_vec()
+    assert titles(tail) == "While T3 Code Works|While OpenCode Works|While Claude / Codex Work…"
+    assert !tail[0].on && tail[1].on && tail[2].choice == .Some(.OpenSettings { tab: .Some(.Agents) })
     let prefs = [i.clone() for i in items if i.title == "Settings…"]
     assert prefs.len() == 1 && prefs[0].key == "," && prefs[0].choice == .Some(.OpenSettings { tab: .None })
+}
+
+test "the menu at rest shows active automatic watchers" {
+    let w = World { now: 1798660800, t3: .Working { threads: 0 }, opencode: .Working { threads: 0 } }
+    let items = menu(State {}, Settings {}, w, Extras {})
+    assert items[0].title == "Sleeping normally"
+    assert items[1].title == "   Watching T3 Code, OpenCode"
 }
 
 test "default title avoids duplicating Keep Awake when infinite" {
@@ -22,7 +35,7 @@ test "default title avoids duplicating Keep Awake when infinite" {
 test "Quick Settings shows toggles once triggers and drives exist" {
     let set = add_trigger(Settings { drives: [Drive { path: "/Volumes/Disk" }] }, .Mirroring)
     let quick = [i.clone() for i in menu(State {}, set, World {}, Extras {}) if i.title == "Quick Settings"]
-    assert titles(quick[0].children) == "Allow Display Sleep|Show Time Left|Stay Awake with Lid Closed|-|T3 Code|OpenCode|-|Use Triggers|Drive Alive"
+    assert titles(quick[0].children) == "Allow Display Sleep|Show Time Left|Stay Awake with Lid Closed|-|Use Triggers|Drive Alive"
 }
 
 test "the menu during a session shows its end and offers more time" {

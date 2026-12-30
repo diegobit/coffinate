@@ -2,7 +2,7 @@
 # The T3 Code sensor against a made-up database and server.
 cd "$(dirname "$0")"; d=./drive.sh; bad=0; dir=${COFFINATE_TEST_DIR:-/tmp/coffinate-test}; t3=$dir/t3
 is() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got «$2», wanted «$3»"; bad=1; fi; }
-says() { $d do menu | sed -n 1,2p | sed 's/  (text)//' | grep -v '^-$'; }
+says() { $d do menu | awk '/^-$/{exit} /^   Watching /{next} {sub(/  \(text\)$/,""); print}'; }
 sql() { sqlite3 "$t3/statev2.sqlite" "$1"; }
 server() { python3 -c "import json,datetime; print(json.dumps({'pid':$1,'startedAt':(datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(seconds=$2)).strftime('%Y-%m-%dT%H:%M:%S.000Z'),'other':1}))" >"$t3/server-runtime.json"; }
 # Settings with no grace, so an end shows at once

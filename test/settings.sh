@@ -16,6 +16,9 @@ for _ in $(seq 60); do $d cli status >/dev/null && break; sleep 0.05; done
 menu=$($d do menu)
 has "slim menu has Quick Settings" "$menu" "Quick Settings"
 has "slim menu has Settings…" "$menu" "Settings…"
+has "Keep Awake lists While T3 Code Works" "$menu" "While T3 Code Works"
+has "Keep Awake lists While OpenCode Works" "$menu" "While OpenCode Works"
+has "Keep Awake lists While Claude / Codex Work…" "$menu" "While Claude / Codex Work…"
 is "slim menu has no old Settings submenu" "$(printf '%s\n' "$menu" | grep -cx 'Settings')" 0
 mm=$($d do mainmenu)
 has "mainMenu has Close Window ⌘W" "$mm" "Close Window [w]"
