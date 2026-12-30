@@ -75,7 +75,7 @@ pub fn headline(st: State, set: Settings, w: World) -> str {
 priv fn describe(r: Reason, w: World) -> str {
     let what = match r.kind {
         .Session => if r.name.is_empty() { "session" } else { r.name.clone() }
-        .Hold | .T3 | .OpenCode | .Claude | .ChatGPT => r.name.clone()
+        .Hold | .T3 | .OpenCode | .Claude | .ChatGPT | .Copilot | .Cursor | .Antigravity => r.name.clone()
         .Trigger => "trigger ${r.name}"
     }
     if r.until is .Some(at) { "$what, ${long_left(at - w.now)} left" } else { what }
@@ -118,6 +118,9 @@ priv fn working_items(set: Settings) -> Vec<Item> {
         choose("OpenCode", set.opencode, Settings { opencode: !set.opencode, ..set.clone() }),
         choose("Claude Desktop", set.claude, Settings { claude: !set.claude, ..set.clone() }),
         choose("ChatGPT", set.chatgpt, Settings { chatgpt: !set.chatgpt, ..set.clone() }),
+        choose("GitHub Copilot", set.copilot, Settings { copilot: !set.copilot, ..set.clone() }),
+        choose("Cursor", set.cursor, Settings { cursor: !set.cursor, ..set.clone() }),
+        choose("Antigravity", set.antigravity, Settings { antigravity: !set.antigravity, ..set.clone() }),
     ]
 }
 

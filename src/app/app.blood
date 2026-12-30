@@ -273,10 +273,22 @@ priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
         wanted_ai.push(mac.CHATGPT_APP.clone())
         wanted_ai.push(mac.CHATGPT_LEGACY_APP.clone())
     }
+    if app.set.copilot {
+        wanted_ai.push(mac.COPILOT_APP.clone())
+        wanted_ai.push(mac.COPILOT_INSIDERS_APP.clone())
+    }
+    if app.set.cursor { wanted_ai.push(mac.CURSOR_APP.clone()) }
+    if app.set.antigravity {
+        wanted_ai.push(mac.ANTIGRAVITY_APP.clone())
+        wanted_ai.push(mac.ANTIGRAVITY_IDE_APP.clone())
+    }
     if app.set.opencode { wanted_ai.push(mac.OPENCODE_APP.clone()) }
     let (running_ai, asserting_ai): (Vec<str>, Vec<str>) = if watch.assertions { mac.app_assertions(wanted_ai, app.assertions_fake) } else { ([], []) }
     let claude = app.set.claude && asserting_ai.contains(mac.CLAUDE_APP)
     let chatgpt = app.set.chatgpt && (asserting_ai.contains(mac.CHATGPT_APP) || asserting_ai.contains(mac.CHATGPT_LEGACY_APP))
+    let copilot = app.set.copilot && (asserting_ai.contains(mac.COPILOT_APP) || asserting_ai.contains(mac.COPILOT_INSIDERS_APP))
+    let cursor = app.set.cursor && asserting_ai.contains(mac.CURSOR_APP)
+    let antigravity = app.set.antigravity && (asserting_ai.contains(mac.ANTIGRAVITY_APP) || asserting_ai.contains(mac.ANTIGRAVITY_IDE_APP))
     let opencode_desk_running = app.set.opencode && running_ai.contains(mac.OPENCODE_APP)
     let opencode_desk_asserting = app.set.opencode && asserting_ai.contains(mac.OPENCODE_APP)
     let assertions_live = running_ai.len() > 0
@@ -317,6 +329,9 @@ priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
         opencode_due: if watch.opencode { opencode_due(app) } else { Option<i64>.None }
         claude
         chatgpt
+        copilot
+        cursor
+        antigravity
         assertions_live
         apps: if watch.apps { [a.id.clone() for a in mac.running_apps(false)] } else { [] }
         front: if watch.front { mac.front_app() } else { "" }

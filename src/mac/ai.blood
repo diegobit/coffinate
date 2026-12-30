@@ -1,11 +1,17 @@
 /// Active-work detection for OpenCode (read-only SQLite + IOKit Desktop fallback), plus bundle IDs
-/// for Claude Desktop and ChatGPT (detected via macOS IOKit `IOPMCopyAssertionsByProcess`).
+/// for Claude Desktop, ChatGPT, GitHub Copilot, Cursor and Antigravity (detected via macOS IOKit
+/// `IOPMCopyAssertionsByProcess`).
 namespace mac
 
 pub const OPENCODE_APP: str = "ai.opencode.desktop"
 pub const CLAUDE_APP: str = "com.anthropic.claudefordesktop"
 pub const CHATGPT_APP: str = "com.openai.codex"
 pub const CHATGPT_LEGACY_APP: str = "com.openai.chat"
+pub const COPILOT_APP: str = "com.microsoft.VSCode"
+pub const COPILOT_INSIDERS_APP: str = "com.microsoft.VSCodeInsiders"
+pub const CURSOR_APP: str = "com.todesktop.230313mzl4w4u92"
+pub const ANTIGRAVITY_APP: str = "com.google.antigravity"
+pub const ANTIGRAVITY_IDE_APP: str = "com.google.antigravity-ide"
 
 /// Active OpenCode sessions: busy more recently than idle, and not suspended.
 priv const OPENCODE_COUNT: str = "SELECT count(*) FROM session_v2 WHERE time_busy IS NOT NULL AND (time_idle IS NULL OR time_busy > time_idle) AND time_suspended IS NULL"

@@ -47,4 +47,18 @@ begin; is "chatgpt legacy bundle id" "$(says)" "Awake: ChatGPT"
 $d do "pick Stay Awake While Working/ChatGPT" >/dev/null
 is "chatgpt toggled off in menu" "$(says)" "Sleeping normally"; is "released after toggle" "$($d held)" "held: none"
 
+# 3. GitHub Copilot (VS Code / Insiders), Cursor and Antigravity (App / IDE)
+printf 'com.microsoft.VSCode 1\ncom.todesktop.230313mzl4w4u92 1\ncom.google.antigravity 1\n' >"$af"
+begin; is "copilot cursor antigravity all" "$(says)" "Awake: GitHub Copilot
+   GitHub Copilot
+   Cursor
+   Antigravity"
+kinds=$($d cli status --json | python3 -c 'import sys,json; print(",".join(r["kind"] for r in json.load(sys.stdin)["reasons"]))')
+is "status json new kinds" "$kinds" "copilot,cursor,antigravity"
+printf 'com.microsoft.VSCodeInsiders 1\ncom.google.antigravity-ide 1\n' >"$af"
+begin; kinds=$($d cli status --json | python3 -c 'import sys,json; print(",".join(r["kind"] for r in json.load(sys.stdin)["reasons"]))')
+is "insiders and antigravity-ide" "$kinds" "copilot,antigravity"
+$d do "pick Stay Awake While Working/GitHub Copilot" "pick Stay Awake While Working/Antigravity" >/dev/null
+is "toggled off copilot and antigravity" "$(says)" "Sleeping normally"; is "released after toggles" "$($d held)" "held: none"
+
 kill $alive; exec 3<&-; $d stop; exit $bad

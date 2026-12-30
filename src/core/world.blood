@@ -69,6 +69,12 @@ pub struct World {
     pub claude: bool = false
     /// Whether ChatGPT app holds a macOS sleep assertion.
     pub chatgpt: bool = false
+    /// Whether GitHub Copilot (VS Code) holds a macOS sleep assertion.
+    pub copilot: bool = false
+    /// Whether Cursor holds a macOS sleep assertion.
+    pub cursor: bool = false
+    /// Whether Antigravity holds a macOS sleep assertion.
+    pub antigravity: bool = false
     /// Whether any watched app checked via macOS power assertions is running.
     pub assertions_live: bool = false
     pub file: FileState = FileState { exists: false, size: 0 }

@@ -508,11 +508,14 @@ test "heat or a battery under 20% ends the closed lid, not the session" {
 
 test "only what the rules use is watched" {
     let st = State {}
-    let set = Settings { t3: false, opencode: false, claude: false, chatgpt: false }
+    let set = Settings { t3: false, opencode: false, claude: false, chatgpt: false, copilot: false, cursor: false, antigravity: false }
     assert watches(st, set) == Watches {}
     set.claude = true
     assert watches(st, set).assertions && watches(st, set).apps && !watches(st, set).opencode
     set.claude = false
+    set.cursor = true
+    assert watches(st, set).assertions && watches(st, set).apps
+    set.cursor = false
     set.lock_minutes = 5
     assert !watches(st, set).idle
     start(mut st, set, plugged(), .Forever)
@@ -630,4 +633,35 @@ test "Claude Desktop and ChatGPT keep the Mac awake via assertions, with margin,
     w.chatgpt = true
     let _ = step(mut st, set, w)
     assert awake(st, set, w)
+}
+
+test "GitHub Copilot, Cursor and Antigravity keep the Mac awake with margin and mute" {
+    let st = State {}
+    let set = Settings { t3: false, opencode: false, claude: false, chatgpt: false }
+    let w = plugged()
+    w.assertions_live = true
+    w.copilot = true
+    w.cursor = true
+    w.antigravity = true
+    let _ = step(mut st, set, w)
+    let r = reasons(st, set, w)
+    assert r.len() == 3 && r[0].name == "GitHub Copilot" && r[1].name == "Cursor" && r[2].name == "Antigravity"
+    turn_off(mut st, w)
+    let _ = step(mut st, set, w)
+    assert !awake(st, set, w)
+    w.copilot = false
+    w.cursor = false
+    w.antigravity = false
+    let _ = step(mut st, set, w)
+    w.antigravity = true
+    let _ = step(mut st, set, w)
+    assert awake(st, set, w) && reasons(st, set, w)[0].name == "Antigravity"
+    w.antigravity = false
+    w.assertions_live = false
+    w.now = NOW + 299
+    let _ = step(mut st, set, w)
+    assert awake(st, set, w) && reasons(st, set, w)[0].name == "Antigravity just finished"
+    w.now = NOW + 300
+    let _ = step(mut st, set, w)
+    assert !awake(st, set, w) && next_check(st, set, w).is_none()
 }
