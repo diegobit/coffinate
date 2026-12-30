@@ -1,27 +1,18 @@
-/// Active-work detection for OpenCode (read-only SQLite + IOKit Desktop fallback), plus bundle IDs
-/// for Claude Desktop, ChatGPT, GitHub Copilot, Cursor and Antigravity (detected via macOS IOKit
-/// `IOPMCopyAssertionsByProcess`).
+/// Active-work detection for OpenCode: read-only SQLite on `session_v2`, with Desktop IOKit
+/// assertion fallback only when the database is absent or its schema changed.
 namespace mac
 
 pub const OPENCODE_APP: str = "ai.opencode.desktop"
-pub const CLAUDE_APP: str = "com.anthropic.claudefordesktop"
-pub const CHATGPT_APP: str = "com.openai.codex"
-pub const CHATGPT_LEGACY_APP: str = "com.openai.chat"
-pub const COPILOT_APP: str = "com.microsoft.VSCode"
-pub const COPILOT_INSIDERS_APP: str = "com.microsoft.VSCodeInsiders"
-pub const CURSOR_APP: str = "com.todesktop.230313mzl4w4u92"
-pub const ANTIGRAVITY_APP: str = "com.google.antigravity"
-pub const ANTIGRAVITY_IDE_APP: str = "com.google.antigravity-ide"
 
-/// Active OpenCode sessions: busy more recently than idle, and not suspended.
-priv const OPENCODE_COUNT: str = "SELECT count(*) FROM session_v2 WHERE time_busy IS NOT NULL AND (time_idle IS NULL OR time_busy > time_idle) AND time_suspended IS NULL"
+/// Active OpenCode sessions: busy more recently than idle, not suspended, not archived.
+priv const OPENCODE_COUNT: str = "SELECT count(*) FROM session_v2 WHERE time_busy IS NOT NULL AND (time_idle IS NULL OR time_busy > time_idle) AND time_suspended IS NULL AND time_archived IS NULL"
 
 /// Only the PID is read from `service.json`; credentials are ignored.
 @derive(std.Json)
 struct OpenCodeService { pid: i64 }
 
 /// Reads OpenCode's active session count from `opencode.db`, falling back to OpenCode Desktop's
-/// macOS power assertion if the database is absent or its schema changes.
+/// macOS power assertion only if the database is absent or unreadable.
 pub fn opencode_state(data_dir: str, state_dir: str, desktop_running: bool, desktop_asserting: bool, test_mode: bool) -> core.T3 needs { Proc, Sqlite, std.sys.Fs } {
     let db = std.path.join(data_dir, "opencode.db")
     if !(std.sys.Fs.exists(db) ?? false) {
@@ -31,16 +22,21 @@ pub fn opencode_state(data_dir: str, state_dir: str, desktop_running: bool, desk
     let alive = opencode_service_lives(state_dir) || desktop_running || (!test_mode && has_process(["opencode", "opencode-cli"]))
     if !alive { return .Stopped }
     match opencode_count(db) {
-        .Working { threads } => if threads > 0 { .Working { threads } } else if desktop_asserting { .Working { threads: -1 } } else { .Working { threads: 0 } }
+        .Working { threads } => .Working { threads }
         .Unreadable { why } => if desktop_asserting { .Working { threads: -1 } } else { .Unreadable { why } }
         other => other
     }
 }
 
+/// Whether the OpenCode background service that wrote `service.json` is still running. A recycled
+/// PID would have started later than `service.json` was written.
 priv fn opencode_service_lives(state_dir: str) -> bool needs { Proc, std.sys.Fs } {
+    let path = std.path.join(state_dir, "service.json")
     try {
-        let s = std.json.decode<OpenCodeService>(std.sys.Fs.read_text(std.path.join(state_dir, "service.json"))?)?
-        s.pid > 1 && started_at(s.pid.to_u64()).is_some()
+        let s = std.json.decode<OpenCodeService>(std.sys.Fs.read_text(path)?)?
+        if s.pid <= 1 { return false }
+        let .Some(at) = started_at(s.pid.to_u64()) else { return false }
+        match file_mtime(path) { .Some(mtime) => at <= mtime + 5, .None => true }
     } catch { _ => false }
 }
 

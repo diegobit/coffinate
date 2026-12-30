@@ -15,6 +15,8 @@ pub enum Request {
     Release { name: str }
     /// Hold for as long as process `pid` lives.
     Run { name: str, pid: i64 }
+    /// Lifecycle event from an official CLI coding-agent hook.
+    AgentHook { agent: str, label: str, session: str, action: HookAction, pid: i64 }
 }
 
 /// What the words after `coffinate` mean.
@@ -22,6 +24,8 @@ pub enum Request {
 pub enum Cli {
     Ask { request: Request, json: bool }
     Run { argv: Vec<str> }
+    /// Reads one agent hook JSON payload from stdin, notifies Coffinate, and exits 0 silently.
+    Hook { agent: str }
     /// The guard of the closed lid, started by launchd.
     LidGuard
     Help
@@ -36,6 +40,7 @@ pub const USAGE: str = "Keeps this Mac awake.
   coffinate status [--json]
   coffinate hold NAME [--for 2h]                     stay awake for NAME, beside any session
   coffinate release NAME
+  coffinate hook claude | codex                      handle an agent hook event from stdin
   coffinate -- COMMAND [ARG...]                      stay awake until COMMAND ends"
 
 pub fn parse_cli(args: Vec<str>) -> Cli {
@@ -66,6 +71,7 @@ pub fn parse_cli(args: Vec<str>) -> Cli {
             ask(.Hold { name: args[1].clone(), seconds })
         }
         "release" => if n == 2 { ask(.Release { name: args[1].clone() }) } else { wrong("`release` needs one name") }
+        "hook" => if n == 2 && (args[1] == "claude" || args[1] == "codex") { .Hook { agent: args[1].clone() } } else { wrong("`hook` takes `claude` or `codex`") }
         "lid-guard" => if n == 1 { .LidGuard } else { wrong("`lid-guard` takes nothing else") }
         "help" | "--help" | "-h" => .Help
         "version" | "--version" | "-V" => .Version
@@ -122,7 +128,7 @@ pub fn status(st: State, set: Settings, w: World, problems: Vec<str>) -> Status 
 }
 
 priv fn kind_name(k: Kind) -> str {
-    match k { .Session => "session", .Hold => "hold", .T3 => "t3", .OpenCode => "opencode", .Claude => "claude", .ChatGPT => "chatgpt", .Copilot => "copilot", .Cursor => "cursor", .Antigravity => "antigravity", .Trigger => "trigger" }
+    match k { .Session => "session", .Hold => "hold", .T3 => "t3", .OpenCode => "opencode", .Hook => "hook", .Trigger => "trigger" }
 }
 
 /// Does what a command asks. The answer's `text` is what the terminal shows.
@@ -146,6 +152,9 @@ pub fn obey(mut st: State, set: Settings, w: World, move r: Request, problems: V
         .Run { name, pid } => {
             ok = pid > 1
             if ok { hold(mut st, Hold { name, conn: pid.to_u64() }) }
+        }
+        .AgentHook { agent, label, session, action, pid } => {
+            agent_hook(mut st, agent, label, session, action, if pid > 1 { pid.to_u64() } else { 0 }, w.now)
         }
     }
     if said.is_empty() { said = summary(st, set, w, problems) }

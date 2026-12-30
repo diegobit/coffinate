@@ -21,6 +21,8 @@ pub enum Choice {
     AskDrive
     /// Takes the sound and plays it.
     Sound { name: str }
+    /// Copies a ready-to-paste hook setup prompt for a CLI coding agent.
+    CopyHookPrompt { agent: str }
     ToggleLogin
     Quit
 }
@@ -60,25 +62,32 @@ pub fn headline(st: State, set: Settings, w: World) -> str {
         if held_back(set, w) is .Some(why) { return "Sleeping normally: $why" }
         return "Sleeping normally"
     }
-    if latest_end(st, set, w, false) is .Some(at) { return "Awake for ${long_left(at - w.now)}, until ${clock(at, w.offset)}" }
-    // One without an end decides.
+    let has_timed = false
+    for r in all { if r.kind is .Session | .Hold { has_timed = true } }
+    if has_timed {
+        if latest_end(st, set, w, false) is .Some(at) { return "Awake for ${long_left(at - w.now)}, until ${clock(at, w.offset)}" }
+    }
+    // One without an end (or background work in grace) decides.
     for r in all {
         if r.until.is_none() {
             if r.kind is .Session { return if r.name.is_empty() { "Awake until turned off" } else { "Awake ${r.name}" } }
             return "Awake: ${describe(r, w)}"
         }
     }
-    "Awake"
+    "Awake: ${describe(all[0], w)}"
 }
 
 /// `build, 12 min left` or `T3 Code, 2 threads`.
 priv fn describe(r: Reason, w: World) -> str {
     let what = match r.kind {
         .Session => if r.name.is_empty() { "session" } else { r.name.clone() }
-        .Hold | .T3 | .OpenCode | .Claude | .ChatGPT | .Copilot | .Cursor | .Antigravity => r.name.clone()
+        .Hold | .T3 | .OpenCode | .Hook => r.name.clone()
         .Trigger => "trigger ${r.name}"
     }
-    if r.until is .Some(at) { "$what, ${long_left(at - w.now)} left" } else { what }
+    if r.kind is .Session | .Hold {
+        if r.until is .Some(at) { return "$what, ${long_left(at - w.now)} left" }
+    }
+    what
 }
 
 /// The text beside the icon: the session's time left, if it has an end.
@@ -116,11 +125,9 @@ priv fn working_items(set: Settings) -> Vec<Item> {
     [
         choose("T3 Code", set.t3, Settings { t3: !set.t3, ..set.clone() }),
         choose("OpenCode", set.opencode, Settings { opencode: !set.opencode, ..set.clone() }),
-        choose("Claude Desktop", set.claude, Settings { claude: !set.claude, ..set.clone() }),
-        choose("ChatGPT", set.chatgpt, Settings { chatgpt: !set.chatgpt, ..set.clone() }),
-        choose("GitHub Copilot", set.copilot, Settings { copilot: !set.copilot, ..set.clone() }),
-        choose("Cursor", set.cursor, Settings { cursor: !set.cursor, ..set.clone() }),
-        choose("Antigravity", set.antigravity, Settings { antigravity: !set.antigravity, ..set.clone() }),
+        line(),
+        pick("Copy Hook Prompt for Claude Code…", .CopyHookPrompt { agent: "claude" }),
+        pick("Copy Hook Prompt for Codex…", .CopyHookPrompt { agent: "codex" }),
     ]
 }
 

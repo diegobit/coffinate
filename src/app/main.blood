@@ -46,6 +46,13 @@ priv fn answer(h: u64, a: Ask) needs { Mac } {
             if i < there.len() { deliver(h, .AddDrive { path: std.path.join("/Volumes", there[i]) }) }
         }
         .LidSetup => mac.warn("Staying awake with the lid closed needs a one-time setup", "Run setup.sh, in Coffinate.app/Contents/Resources, in Terminal. It says what it changes and asks for an administrator's password. Then turn this on again.")
+        .CopyHookPrompt { agent } => {
+            let bin = std.sys.Process.self_path() catch { _ => "/Applications/Coffinate.app/Contents/MacOS/coffinate" }
+            let (title, prompt) = core.hook_prompt(agent, bin)
+            if !mac.copy_text(prompt) { return mac.warn("Couldn't copy the $title hook prompt", "") }
+            let tip = if bin.contains("/build/") { " Tip: move Coffinate.app to /Applications first so the command path stays permanent." } else { "" }
+            mac.warn("$title hook prompt copied", "Paste it into $title so it configures its official hooks for Coffinate.$tip")
+        }
         .HotKey => {
             match mac.ask_key("Press the new shortcut", "It starts a session of the default length, or turns it off, from any app. Delete removes the shortcut and Esc keeps the old one.") {
                 .Cancelled => {}

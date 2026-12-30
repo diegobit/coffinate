@@ -8,7 +8,7 @@ test "the menu at rest offers the default session" {
     assert titles(items) == "Sleeping normally|-|Keep Awake for 2 h|Keep Awake|-|Allow Display Sleep|Stay Awake While Working|Triggers|Drive Alive|Settings|-|Quit Coffinate"
     assert items[2].choice == .Some(.StartDefault)
     let work = [i.clone() for i in items if i.title == "Stay Awake While Working"]
-    assert work.len() == 1 && titles(work[0].children) == "T3 Code|OpenCode|Claude Desktop|ChatGPT|GitHub Copilot|Cursor|Antigravity"
+    assert work.len() == 1 && titles(work[0].children) == "T3 Code|OpenCode|-|Copy Hook Prompt for Claude Code…|Copy Hook Prompt for Codex…"
 }
 
 test "the menu during a session shows its end and offers more time" {

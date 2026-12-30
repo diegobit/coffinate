@@ -14,9 +14,10 @@ pub extern service Sqlite {
     fn open_events(path: std.ffi.CStr, flags: i32) -> i32 = "open"
 }
 
-/// Threads at work. One that waits for an answer or an approval stays `running` in T3 Code, with
-/// the question pending in the second table: that one lets the Mac sleep.
-priv const COUNT: str = "SELECT count(DISTINCT r.thread_id) FROM orchestration_v2_projection_runs r WHERE r.status IN ('queued','preparing','starting','running') AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests q WHERE q.thread_id = r.thread_id AND q.status = 'pending' AND q.kind <> 'auth_refresh')"
+/// Threads at work. One that waits for a user answer or approval stays `running` in T3 Code, with
+/// the request pending in the second table: that one lets the Mac sleep. Internal requests
+/// (`auth_refresh`, `dynamic_tool_call`) do not wait on the user.
+priv const COUNT: str = "SELECT count(DISTINCT r.thread_id) FROM orchestration_v2_projection_runs r WHERE r.status IN ('queued','preparing','starting','running') AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests q WHERE q.thread_id = r.thread_id AND q.status = 'pending' AND q.kind NOT IN ('auth_refresh','dynamic_tool_call'))"
 
 /// The two facts taken from `server-runtime.json`.
 @derive(std.Json)

@@ -508,14 +508,11 @@ test "heat or a battery under 20% ends the closed lid, not the session" {
 
 test "only what the rules use is watched" {
     let st = State {}
-    let set = Settings { t3: false, opencode: false, claude: false, chatgpt: false, copilot: false, cursor: false, antigravity: false }
+    let set = Settings { t3: false, opencode: false }
     assert watches(st, set) == Watches {}
-    set.claude = true
-    assert watches(st, set).assertions && watches(st, set).apps && !watches(st, set).opencode
-    set.claude = false
-    set.cursor = true
-    assert watches(st, set).assertions && watches(st, set).apps
-    set.cursor = false
+    set.opencode = true
+    assert watches(st, set).opencode && watches(st, set).apps
+    set.opencode = false
     set.lock_minutes = 5
     assert !watches(st, set).idle
     start(mut st, set, plugged(), .Forever)
@@ -560,7 +557,7 @@ test "T3 Code is read again only when something can have changed" {
 
 test "OpenCode keeps the Mac awake while sessions run, plus a margin, and mutes on Turn Off" {
     let st = State {}
-    let set = Settings { t3: false, claude: false, chatgpt: false }
+    let set = Settings { t3: false }
     let w = plugged()
     w.opencode = .Working { threads: 2 }
     let _ = step(mut st, set, w)
@@ -571,6 +568,7 @@ test "OpenCode keeps the Mac awake while sessions run, plus a margin, and mutes 
     let _ = step(mut st, set, w)
     assert awake(st, set, w)
     assert reasons(st, set, w)[0].name == "OpenCode just finished"
+    assert reasons(st, set, w)[0].until == .Some(NOW + 300)
     assert next_check(st, set, w) == .Some(NOW + 300)
     w.now = NOW + 300
     let _ = step(mut st, set, w)
@@ -590,78 +588,65 @@ test "OpenCode keeps the Mac awake while sessions run, plus a margin, and mutes 
     assert awake(st, set, w) && reasons(st, set, w)[0].name == "OpenCode, 1 session"
 }
 
-test "Claude Desktop and ChatGPT keep the Mac awake via assertions, with margin, battery floor and zero polling when closed" {
+test "hook event parsing maps lifecycle events and ignores noise" {
+    let start = parse_hook_event("claude", "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"s1\",\"prompt\":\"secret\"}")
+    assert start == .Some(HookEvent { agent: "claude", label: "Claude Code", session: "s1", action: .Start })
+    let renew = parse_hook_event("claude", "{\"hook_event_name\":\"PostToolUse\",\"session_id\":\"s1\"}")
+    assert renew == .Some(HookEvent { agent: "claude", label: "Claude Code", session: "s1", action: .Renew })
+    let stop = parse_hook_event("codex", "{\"hook_event_name\":\"Stop\",\"session_id\":\"c1\"}")
+    assert stop == .Some(HookEvent { agent: "codex", label: "Codex", session: "c1", action: .End { grace: true } })
+    let wait_perm = parse_hook_event("claude", "{\"hook_event_name\":\"PermissionRequest\",\"session_id\":\"s1\"}")
+    assert wait_perm == .Some(HookEvent { agent: "claude", label: "Claude Code", session: "s1", action: .Pause })
+    let notif = parse_hook_event("claude", "{\"hook_event_name\":\"Notification\",\"notification_type\":\"permission_prompt\",\"session_id\":\"s1\"}")
+    assert notif == .Some(HookEvent { agent: "claude", label: "Claude Code", session: "s1", action: .Pause })
+    assert parse_hook_event("claude", "{\"hook_event_name\":\"Notification\",\"notification_type\":\"info\"}").is_none()
+    assert parse_hook_event("unknown", "{\"hook_event_name\":\"UserPromptSubmit\"}").is_none()
+    assert parse_hook_event("claude", "not json").is_none()
+    let (title, prompt) = hook_prompt("claude", "/Applications/Coffinate.app/Contents/MacOS/coffinate")
+    assert title == "Claude Code" && prompt.contains("hook claude") && prompt.contains("symlink")
+}
+
+test "CLI agent hooks handle concurrent sessions, permission pause/resume, grace, Turn Off mute and crash exit" {
     let st = State {}
     let set = Settings { t3: false, opencode: false }
     let w = plugged()
-    // Closed: no polling.
-    assert !w.assertions_live
-    assert next_check(st, set, w).is_none()
-    // Running and asserting.
-    w.assertions_live = true
-    w.claude = true
-    w.chatgpt = true
+    agent_hook(mut st, "claude", "Claude Code", "s1", .Start, 100, w.now)
+    agent_hook(mut st, "claude", "Claude Code", "s2", .Start, 100, w.now)
     let _ = step(mut st, set, w)
-    let r = reasons(st, set, w)
-    assert r.len() == 2 && r[0].name == "Claude Desktop" && r[1].name == "ChatGPT"
+    assert reasons(st, set, w)[0].name == "Claude Code, 2 sessions"
     assert !wanted(st, set, w).display
-    assert next_check(st, set, w) == .Some(NOW + POLL)
-    // Low battery holds both back.
-    w.plugged = false
-    w.battery = .Some(9)
+    // Ending s1 leaves s2 active.
+    agent_hook(mut st, "claude", "Claude Code", "s1", .End { grace: true }, 100, w.now)
+    let _ = step(mut st, set, w)
+    assert reasons(st, set, w)[0].name == "Claude Code"
+    // PermissionRequest pauses s2 without grace; PostToolUse after approval resumes it.
+    agent_hook(mut st, "claude", "Claude Code", "s2", .Pause, 100, w.now)
+    let _ = step(mut st, set, w)
     assert !awake(st, set, w)
-    w.plugged = true
-    // Release -> grace period, then quiet.
-    w.claude = false
-    w.chatgpt = false
-    w.assertions_live = false
-    w.now = NOW + 299
+    agent_hook(mut st, "claude", "Claude Code", "s2", .Renew, 100, w.now + 5)
     let _ = step(mut st, set, w)
-    assert awake(st, set, w) && next_check(st, set, w) == .Some(NOW + 300)
-    w.now = NOW + 300
+    assert awake(st, set, w) && reasons(st, set, w)[0].name == "Claude Code"
+    // Turn Off mutes s2; tool renewal must NOT unmute it.
+    turn_off(mut st, w)
+    agent_hook(mut st, "claude", "Claude Code", "s2", .Renew, 100, w.now + 10)
     let _ = step(mut st, set, w)
-    assert !awake(st, set, w) && next_check(st, set, w).is_none()
-    // Turn Off mutes until idle and active again.
-    w.chatgpt = true
+    assert !awake(st, set, w)
+    // A fresh prompt starts cleanly again.
+    agent_hook(mut st, "claude", "Claude Code", "s2", .Start, 100, w.now + 20)
     let _ = step(mut st, set, w)
     assert awake(st, set, w)
-    turn_off(mut st, w)
+    // Stop gives 5-minute grace with explicit `until`.
+    w.now = NOW + 30
+    agent_hook(mut st, "claude", "Claude Code", "s2", .End { grace: true }, 100, w.now)
     let _ = step(mut st, set, w)
-    assert !awake(st, set, w)
-    w.chatgpt = false
-    let _ = step(mut st, set, w)
-    w.chatgpt = true
-    let _ = step(mut st, set, w)
-    assert awake(st, set, w)
-}
-
-test "GitHub Copilot, Cursor and Antigravity keep the Mac awake with margin and mute" {
-    let st = State {}
-    let set = Settings { t3: false, opencode: false, claude: false, chatgpt: false }
-    let w = plugged()
-    w.assertions_live = true
-    w.copilot = true
-    w.cursor = true
-    w.antigravity = true
-    let _ = step(mut st, set, w)
-    let r = reasons(st, set, w)
-    assert r.len() == 3 && r[0].name == "GitHub Copilot" && r[1].name == "Cursor" && r[2].name == "Antigravity"
-    turn_off(mut st, w)
-    let _ = step(mut st, set, w)
-    assert !awake(st, set, w)
-    w.copilot = false
-    w.cursor = false
-    w.antigravity = false
-    let _ = step(mut st, set, w)
-    w.antigravity = true
-    let _ = step(mut st, set, w)
-    assert awake(st, set, w) && reasons(st, set, w)[0].name == "Antigravity"
-    w.antigravity = false
-    w.assertions_live = false
-    w.now = NOW + 299
-    let _ = step(mut st, set, w)
-    assert awake(st, set, w) && reasons(st, set, w)[0].name == "Antigravity just finished"
-    w.now = NOW + 300
+    assert awake(st, set, w) && reasons(st, set, w)[0].name == "Claude Code just finished"
+    assert reasons(st, set, w)[0].until == .Some(NOW + 330)
+    w.now = NOW + 330
     let _ = step(mut st, set, w)
     assert !awake(st, set, w) && next_check(st, set, w).is_none()
+    // Crash drops by PID.
+    agent_hook(mut st, "codex", "Codex", "c2", .Start, 200, w.now)
+    agent_exited(mut st, 200)
+    let _ = step(mut st, set, w)
+    assert !awake(st, set, w)
 }

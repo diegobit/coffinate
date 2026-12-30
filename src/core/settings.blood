@@ -62,11 +62,6 @@ pub struct Settings {
     pub hot_key: Option<HotKey> = .None
     pub t3: bool = true
     pub opencode: bool = true
-    pub claude: bool = true
-    pub chatgpt: bool = true
-    pub copilot: bool = true
-    pub cursor: bool = true
-    pub antigravity: bool = true
     pub t3_grace_minutes: i64 = 5
     pub lock_minutes: i64 = 0
     pub pointer_minutes: i64 = 0

@@ -14,7 +14,7 @@ sql "PRAGMA journal_mode=WAL; CREATE TABLE orchestration_v2_projection_runs(thre
 sleep 60 & alive=$!; server $alive 1
 exec 3< <(sqlite3 "$t3/statev2.sqlite" "SELECT 1; SELECT 1 FROM (WITH RECURSIVE x(n) AS (SELECT 1) SELECT n FROM x);" ".shell sleep 25"); sleep 0.2  # keeps the WAL file there, as T3 does
 begin; is "two threads" "$(says)" "Awake: T3 Code, 2 threads"; is "held" "$($d held)" "held: PreventUserIdleSystemSleep"
-sql "INSERT INTO orchestration_v2_projection_runtime_requests VALUES('a','command','pending'),('b','auth_refresh','pending')"
+sql "INSERT INTO orchestration_v2_projection_runtime_requests VALUES('a','command','pending'),('b','auth_refresh','pending'),('b','dynamic_tool_call','pending')"
 begin; is "one waits for an answer" "$(says)" "Awake: T3 Code, 1 thread"
 sql "UPDATE orchestration_v2_projection_runs SET status='completed' WHERE thread_id='b'"
 begin; is "the other finished" "$(says)" "Sleeping normally"; is "let go" "$($d held)" "held: none"

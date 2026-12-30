@@ -43,7 +43,9 @@ pub struct App {
     opencode_read_at: i64 = 0
     opencode_wrote: bool = false
     opencode_wake: Option<mac.Wake> = .None
-    /// Test override for macOS IOKit app assertions; empty in normal use.
+    opencode_desk_running: bool = false
+    opencode_desk_asserting: bool = false
+    /// Test override for OpenCode Desktop assertion fallback; empty in normal use.
     assertions_fake: str = ""
     lid: mac.Lid
     lid_problem: str = ""
@@ -95,7 +97,7 @@ pub enum Event {
 }
 
 /// A dialog to run once the app is back in its box.
-pub enum Ask { Length, Clock, App, File, Trigger { name: str }, Drive, HotKey, LidSetup, Quit }
+pub enum Ask { Length, Clock, App, File, Trigger { name: str }, Drive, HotKey, LidSetup, CopyHookPrompt { agent: str }, Quit }
 
 /// The services the app runs on.
 pub layer Mac = { mac.Rt, mac.Kit, mac.Power, mac.Carbon, mac.Dispatch, mac.Sock, mac.Proc, mac.Sqlite, mac.Sense, mac.Act, mac.Devices, mac.Notices, mac.Disk, mac.Me, Callbacks, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemStdio }
@@ -190,6 +192,7 @@ priv fn choose(mut app: App, move c: core.Choice) -> Option<Ask> needs { Mac } {
             to.sound = name
             change(mut app, move to)
         }
+        .CopyHookPrompt { agent } => return .Some(.CopyHookPrompt { agent })
         .AskHotKey => return .Some(.HotKey)
         .Quit => return .Some(.Quit)
     }
@@ -214,7 +217,11 @@ priv fn serve(mut app: App) needs { Mac } {
     if mac.read_line(fd, 200) is .Some(line) {
         let reply = try {
             let request = std.json.decode<core.Request>(line)?
-            let pid: i64 = if request is .Run { pid, .. } { pid } else { 0 }
+            let pid: i64 = match request {
+                .Run { pid, .. } => pid
+                .AgentHook { pid, .. } => pid
+                _ => 0
+            }
             let answer = core.obey(mut app.st, app.set, app.w, move request, problems(app))
             if pid > 1 { follow(mut app, pid.to_u64()) }
             answer
@@ -228,18 +235,23 @@ priv fn serve(mut app: App) needs { Mac } {
 }
 
 priv fn follow(mut app: App, pid: u64) needs { mac.Dispatch, Callbacks } {
+    for r in app.runs { if r.0 == pid { return } }
     if mac.wake_on_exit(pid, Callbacks.tick_c(), app.me) is .Some(w) { app.runs.push((pid, w)) }
 }
 
-/// Drops the holds of processes that have ended.
+/// Drops holds and agent hook turns whose processes have ended.
 priv fn bury(mut app: App) needs { mac.Proc, mac.Dispatch, Callbacks } {
     for h in app.st.holds.clone() {
         if h.conn != 0 && mac.started_at(h.conn).is_none() { core.hang_up(mut app.st, h.conn) }
+    }
+    for t in app.st.agents.clone() {
+        if t.pid != 0 && mac.started_at(t.pid).is_none() { core.agent_exited(mut app.st, t.pid) }
     }
     let left: Vec<(u64, mac.Wake)> = []
     for r in app.runs {
         let alive = false
         for h in app.st.holds { if h.conn == r.0 { alive = true } }
+        for t in app.st.agents { if t.pid == r.0 { alive = true } }
         if alive { left.push(r) } else { r.1.end(Callbacks.close()) }
     }
     app.runs = left
@@ -270,37 +282,31 @@ priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
     let supply = mac.supply()
     let watch = core.watches(app.st, app.set)
     app.read_for = watch
-    if watch.t3 { read_t3(mut app, now, fresh) } else { forget_t3(mut app) }
-    let wanted_ai: Vec<str> = []
-    if app.set.claude { wanted_ai.push(mac.CLAUDE_APP.clone()) }
-    if app.set.chatgpt {
-        wanted_ai.push(mac.CHATGPT_APP.clone())
-        wanted_ai.push(mac.CHATGPT_LEGACY_APP.clone())
+    if watch.t3 {
+        read_t3(mut app, now, fresh)
+    } else {
+        forget_t3(mut app)
+        app.t3_read_at = 0
+        app.t3_wrote = false
     }
-    if app.set.copilot {
-        wanted_ai.push(mac.COPILOT_APP.clone())
-        wanted_ai.push(mac.COPILOT_INSIDERS_APP.clone())
-    }
-    if app.set.cursor { wanted_ai.push(mac.CURSOR_APP.clone()) }
-    if app.set.antigravity {
-        wanted_ai.push(mac.ANTIGRAVITY_APP.clone())
-        wanted_ai.push(mac.ANTIGRAVITY_IDE_APP.clone())
-    }
-    if app.set.opencode { wanted_ai.push(mac.OPENCODE_APP.clone()) }
-    let (running_ai, asserting_ai): (Vec<str>, Vec<str>) = if watch.assertions { mac.app_assertions(wanted_ai, app.assertions_fake) } else { ([], []) }
-    let claude = app.set.claude && asserting_ai.contains(mac.CLAUDE_APP)
-    let chatgpt = app.set.chatgpt && (asserting_ai.contains(mac.CHATGPT_APP) || asserting_ai.contains(mac.CHATGPT_LEGACY_APP))
-    let copilot = app.set.copilot && (asserting_ai.contains(mac.COPILOT_APP) || asserting_ai.contains(mac.COPILOT_INSIDERS_APP))
-    let cursor = app.set.cursor && asserting_ai.contains(mac.CURSOR_APP)
-    let antigravity = app.set.antigravity && (asserting_ai.contains(mac.ANTIGRAVITY_APP) || asserting_ai.contains(mac.ANTIGRAVITY_IDE_APP))
-    let opencode_desk_running = app.set.opencode && running_ai.contains(mac.OPENCODE_APP)
-    let opencode_desk_asserting = app.set.opencode && asserting_ai.contains(mac.OPENCODE_APP)
-    let assertions_live = running_ai.len() > 0
+    let opencode_fallback_poll = false
     if watch.opencode {
-        let fallback_changed = opencode_desk_asserting != (app.w.opencode == .Working { threads: -1 })
-        read_opencode(mut app, now, fresh, fallback_changed, opencode_desk_running, opencode_desk_asserting)
+        let (running_ai, asserting_ai): (Vec<str>, Vec<str>) = mac.app_assertions([mac.OPENCODE_APP.clone()], app.assertions_fake)
+        let desk_running = running_ai.contains(mac.OPENCODE_APP)
+        let desk_asserting = asserting_ai.contains(mac.OPENCODE_APP)
+        let db_missing = !(std.sys.Fs.exists(std.path.join(app.opencode_data, "opencode.db")) ?? false)
+        let fallback_changed = (desk_running != app.opencode_desk_running)
+            || (desk_asserting != app.opencode_desk_asserting && (db_missing || app.w.opencode is .Unreadable { .. } || app.w.opencode == .Working { threads: -1 }))
+        app.opencode_desk_running = desk_running
+        app.opencode_desk_asserting = desk_asserting
+        read_opencode(mut app, now, fresh, fallback_changed, desk_running, desk_asserting)
+        opencode_fallback_poll = desk_running && (db_missing || app.w.opencode is .Unreadable { .. } || app.w.opencode == .Working { threads: -1 })
     } else {
         forget_opencode(mut app)
+        app.opencode_read_at = 0
+        app.opencode_wrote = false
+        app.opencode_desk_running = false
+        app.opencode_desk_asserting = false
     }
     let (displays, mirroring) = if watch.displays { mac.displays() } else { (1i64, false) }
     if watch.cpu && now - app.load_at >= 10 {
@@ -331,12 +337,7 @@ priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
         t3_due: if watch.t3 { t3_due(app) } else { Option<i64>.None }
         opencode: if watch.opencode { app.w.opencode.clone() } else { .Absent }
         opencode_due: if watch.opencode { opencode_due(app) } else { Option<i64>.None }
-        claude
-        chatgpt
-        copilot
-        cursor
-        antigravity
-        assertions_live
+        opencode_fallback_poll
         apps: if watch.apps { [a.id.clone() for a in mac.running_apps(false)] } else { [] }
         front: if watch.front { mac.front_app() } else { "" }
         locked: watch.idle && mac.screen_locked()

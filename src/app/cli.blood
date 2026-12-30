@@ -26,6 +26,7 @@ pub fn run_command() -> u8 needs { Terminal } {
         .Version => { say("coffinate $VERSION") }
         .Wrong { why } => return complain("$why\nTry `coffinate help`.", 2)
         .Run { argv } => return run_awake(argv)
+        .Hook { agent } => return run_hook(agent)
         .LidGuard => return guard()
         .Ask { request, json } => return send(request, json)
     }
@@ -58,7 +59,7 @@ priv fn send(request: core.Request, json: bool) -> u8 needs { Terminal } {
                 answer = talk(request)
             }
             .Off => {}
-            .Status | .Release { .. } | .Run { .. } => {}
+            .Status | .Release { .. } | .Run { .. } | .AgentHook { .. } => {}
         }
     }
     let .Some(reply) = answer else {
@@ -95,6 +96,42 @@ priv fn open_app() -> bool needs { Terminal } {
         std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
     }
     false
+}
+
+/// Handles one official CLI coding-agent hook event from stdin: fast, silent on stdout, never
+/// opens the app if closed, and always exits 0 so it never blocks the agent.
+priv fn run_hook(agent: str) -> u8 needs { Terminal } {
+    if std.sys.Env.var("T3CODE_THREAD_ID").is_some()
+        || std.sys.Env.var("T3_THREAD_ID").is_some()
+        || std.sys.Env.var("T3_ACP_MCP_NODE").is_some() {
+        return 0
+    }
+    let payload = read_stdin_capped(16 * 1024 * 1024)
+    let .Some(ev) = core.parse_hook_event(agent, payload) else { return 0 }
+    let pid: u64 = match std.sys.Env.var("COFFINATE_HOOK_PID") {
+        .Some(v) => try { v.trim().parse_u64()? } catch { _ => 0 }
+        .None => mac.ancestor_pid(std.sys.Process.pid().to_u64(), [ev.agent.clone()])
+    }
+    let .Some(fd) = mac.dial(socket_path(home())) else { return 0 }
+    let req = core.Request.AgentHook { agent: ev.agent, label: ev.label, session: ev.session, action: ev.action, pid: pid.to_i64() }
+    mac.send_line(fd, std.json.encode(req))
+    let _ = mac.read_line(fd, 300)
+    let _ = mac.Sock.close(fd)
+    0
+}
+
+priv fn read_stdin_capped(limit: u64) -> str needs { std.sys.Stdio } {
+    let all = std.bytes.Bytes.new()
+    let chunk = std.bytes.Bytes.new()
+    while all.len() < limit {
+        chunk.clear()
+        let n = std.sys.Stdio.read_in(mut chunk) catch { _ => 0 }
+        if n == 0 { break }
+        let take = std.num.min(n, limit - all.len())
+        let view = chunk.view_of()
+        for i in 0..take { all.push_byte(view[i]) }
+    }
+    try { all.into_str()? } catch { _ => "" }
 }
 
 /// Becomes the command, so its exit code, signals and terminal are its own. The app stays awake

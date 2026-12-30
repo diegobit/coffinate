@@ -19,7 +19,7 @@ The signature is ad hoc, so macOS asks for the Accessibility, Location and Bluet
 ## What it does
 
 - **Sessions**: until turned off, for a while, until a time, while an app is open, while a file downloads. The usual one is 2 hours with the display on, and it ends below 10% battery.
-- **AI apps (T3 Code, OpenCode, Claude Desktop, ChatGPT, GitHub Copilot, Cursor, Antigravity)**: awake while they are working, and 5 minutes after, with an individual toggle for each under *Stay Awake While Working*. T3 Code and OpenCode are read directly from their local SQLite databases (read-only: counts only, never titles, messages or secrets, with `EVFILT_VNODE` WAL watches for 0% CPU at rest; OpenCode also falls back to its Desktop power assertion). Claude Desktop, ChatGPT, GitHub Copilot (VS Code / Insiders), Cursor and Antigravity (App / IDE) are watched via macOS's public IOKit power assertions (`IOPMCopyAssertionsByProcess`) only while those apps are running (in ChatGPT turn on *Prevent sleep while running* in Settings → General; in Antigravity turn on *Prevent sleep* in Settings → Preferences → General; Claude Desktop and VS Code Copilot enable keep-awake while working by default).
+- **AI coding agents**: awake automatically while **T3 Code** or **OpenCode** has active work on this Mac (and 5 minutes after). T3 Code and OpenCode are read directly from their local SQLite databases in read-only mode (active counts only, never titles or messages, with `EVFILT_VNODE` WAL watches for 0% CPU at rest; OpenCode falls back to its Desktop power assertion only if the database is missing or unreadable). For **Claude Code** (CLI, VS Code, Claude Desktop Code tab) and **Codex** (CLI, ChatGPT/Codex app), *Stay Awake While Working* includes a one-click **Copy Hook Prompt…** item that copies a prompt for the agent to wire its official hooks to `coffinate hook <claude|codex>` — silent, fast, zero polling, automatic crash release, and respects `Turn Off`.
 - **Triggers**: app, displays, USB, Bluetooth, battery, power adapter, Wi-Fi, sound output, volumes, processor, idle time, schedule. A trigger can have several conditions, which must all hold.
 - **While it keeps the Mac awake**: starts the screen saver, locks the screen or moves the pointer after inactivity, if asked.
 - **Drive Alive**: writes a few bytes to the drives you choose so they don't spin down.
@@ -35,9 +35,10 @@ The settings are in `~/Library/Application Support/Coffinate/settings.json`.
 coffinate on            # a session of the usual length; also 2h, 90 (minutes), 18:30, forever
 coffinate off
 coffinate status        # or status --json
-coffinate hold build --for 30m      # beside your session, which it never ends
-coffinate release build
-coffinate -- make       # awake until make ends; the exit code is make's
+coffinate hold NAME [--for 2h]      # beside your session, which it never ends
+coffinate release NAME
+coffinate hook claude | codex       # official CLI agent hook handler (reads stdin, exits 0 silently)
+coffinate -- make                   # awake until make ends; the exit code is make's
 ```
 
 `on` and `hold` open the app if it isn't running. `--` then uses macOS's `caffeinate` instead, so it always works. Holds and commands let the display sleep, and stop counting on a low battery.
@@ -52,9 +53,9 @@ With the lid closed the Mac cools worse. Coffinate lets it sleep when macOS repo
 
 ## How it is made
 
-`src/core` has the rules and touches nothing outside its arguments; `src/mac` talks to macOS; `src/app` joins the two. macOS announces most of what triggers watch, so at rest the app does nothing. It looks for itself only at processor load, idle time, a growing file, T3 Code and OpenCode while they work (once a minute), and macOS power assertions while a watched AI desktop app is running.
+`src/core` has the rules and touches nothing outside its arguments; `src/mac` talks to macOS; `src/app` joins the two. macOS announces most of what triggers watch, so at rest the app does nothing. It looks for itself only at processor load, idle time, a growing file, and T3 Code / OpenCode while they work (once a minute).
 
-T3 Code's and OpenCode's states are read from their own databases, read-only: a count of active threads or sessions, never titles, messages or credentials. Their formats may change; then the menu says that the state can't be read, and Coffinate stops keeping the Mac awake for that database (OpenCode falls back to its Desktop assertion when available). Claude Desktop, ChatGPT, GitHub Copilot, Cursor and Antigravity use only Apple's public `IOPMCopyAssertionsByProcess` API, with no internal files or schemas.
+T3 Code's and OpenCode's states are read from their own databases, read-only: a count of active threads or sessions, never titles or messages. Their formats may change; then the menu says that the state can't be read, and Coffinate stops keeping the Mac awake for that database (OpenCode falls back to its Desktop assertion only when the database is missing or unreadable). Official CLI agent hooks (`coffinate hook`) read only lifecycle event metadata from stdin, bind to the agent's process PID so crashes release immediately, and never store prompts or outputs.
 
 ## Tests
 

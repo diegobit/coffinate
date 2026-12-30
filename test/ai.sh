@@ -1,5 +1,5 @@
 #!/bin/bash
-# OpenCode, Claude Desktop and ChatGPT sensors against made-up databases, services and assertions.
+# OpenCode (SQLite + WAL + PID/archived/fallback fixes) and official CLI agent hooks (`coffinate hook`).
 cd "$(dirname "$0")"; d=./drive.sh; bad=0; dir=${COFFINATE_TEST_DIR:-/tmp/coffinate-test}
 oc=$dir/opencode; af=$dir/assertions.txt
 is() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got «$2», wanted «$3»"; bad=1; fi; }
@@ -7,58 +7,105 @@ says() { $d do menu | awk '/^-$/{exit} {sub(/  \(text\)$/,""); print}'; }
 sql() { sqlite3 "$oc/opencode.db" "$1"; }
 svc() { printf '{"pid":%s,"url":"http://127.0.0.1:49374","password":"secret"}\n' "$1" >"$oc/service.json"; }
 begin() { $d start COFFINATE_T3="$dir/no-t3" COFFINATE_OPENCODE="$oc" COFFINATE_ASSERTIONS="$af"; for _ in $(seq 40); do $d cli status >/dev/null && break; sleep 0.05; done; }
+hook() { printf '%s' "$2" | env -u T3CODE_THREAD_ID -u T3_THREAD_ID -u T3_ACP_MCP_NODE COFFINATE_HOME="$dir/home" COFFINATE_DRY_RUN=1 "${@:3}" "$PWD/../build/test/Coffinate.app/Contents/MacOS/coffinate" hook "$1"; }
 
 mkdir -p "$dir/home" "$oc"; rm -f "$oc"/* "$af"
 echo '{"t3":false,"t3_grace_minutes":0}' >"$dir/home/settings.json"
-$d stop; begin; is "all quiet when absent" "$(says)" "Sleeping normally"
+$d stop
 
-# 1. OpenCode: read-only SQLite + WAL wake + suspended exclusion + dead service + Desktop fallback
-sql "PRAGMA journal_mode=WAL; CREATE TABLE session_v2(id TEXT, time_busy INTEGER, time_idle INTEGER, time_suspended INTEGER);
- INSERT INTO session_v2 VALUES('a',200,100,NULL),('b',200,NULL,NULL),('c',200,300,NULL),('d',200,100,250);" >/dev/null
+# Hook is silent and exits 0 even when Coffinate is stopped
+out=$(hook claude '{"hook_event_name":"UserPromptSubmit","session_id":"s0"}')
+is "hook silent when app stopped" "$?$out" "0"
+
+begin; is "all quiet when absent" "$(says)" "Sleeping normally"
+
+# 1. OpenCode: active sessions, excludes suspended & archived, DB 0 not overridden by Desktop assertion
+sql "PRAGMA journal_mode=WAL; CREATE TABLE session_v2(id TEXT, time_busy INTEGER, time_idle INTEGER, time_suspended INTEGER, time_archived INTEGER);
+ INSERT INTO session_v2 VALUES('a',200,100,NULL,NULL),('b',200,NULL,NULL,NULL),('c',200,300,NULL,NULL),('d',200,100,250,NULL),('e',200,100,NULL,250);" >/dev/null
 sleep 60 & alive=$!; svc $alive
 exec 3< <(sqlite3 "$oc/opencode.db" "SELECT 1; SELECT 1 FROM (WITH RECURSIVE x(n) AS (SELECT 1) SELECT n FROM x);" ".shell sleep 25"); sleep 0.2
-begin; is "opencode two active sessions" "$(says)" "Awake: OpenCode, 2 sessions"; is "opencode held" "$($d held)" "held: PreventUserIdleSystemSleep"
+begin; is "opencode two active (archived excluded)" "$(says)" "Awake: OpenCode, 2 sessions"; is "opencode held" "$($d held)" "held: PreventUserIdleSystemSleep"
+
+# Toggle off then on without restarting: must re-read immediately
+$d do "pick Stay Awake While Working/OpenCode" >/dev/null
+is "opencode toggled off" "$(says)" "Sleeping normally"
+$d do "pick Stay Awake While Working/OpenCode" >/dev/null
+is "opencode toggled back on" "$(says)" "Awake: OpenCode, 2 sessions"
+
+# Valid 0 from SQLite must NOT be overridden by Desktop assertion
 sql "UPDATE session_v2 SET time_idle=250 WHERE id IN ('a','b')"
-begin; is "opencode finished" "$(says)" "Sleeping normally"; is "opencode released" "$($d held)" "held: none"
+printf 'ai.opencode.desktop 1\n' >"$af"
+begin; is "opencode DB 0 beats desktop assertion" "$(says)" "Sleeping normally"; is "opencode released" "$($d held)" "held: none"
+rm -f "$af"
+
 sleep 1; sql "UPDATE session_v2 SET time_busy=400 WHERE id='a'"; echo "     (waiting for the pause between OpenCode readings)"
 sleep 21.5; is "opencode noticed via WAL" "$($d held)" "held: PreventUserIdleSystemSleep"
 $d do "pick Turn Off" >/dev/null; is "opencode muted by hand" "$($d held)" "held: none"
+
+# Recycled PID: service.json mtime older than process start -> ignored
+touch -t 202001010000 "$oc/service.json"
+begin; is "opencode recycled pid ignored" "$(says)" "Sleeping normally"
+
 svc 99999999; begin; is "opencode service dead" "$(says)" "Sleeping normally"
 svc $alive; sql "ALTER TABLE session_v2 RENAME COLUMN time_busy TO busy_at"
 begin; is "opencode schema changed" "$(says)" "Sleeping normally
 ⚠︎ OpenCode's state can't be read: no such column: time_busy"; is "nothing held on unreadable" "$($d held)" "held: none"
 printf 'ai.opencode.desktop 1\n' >"$af"
-begin; is "opencode desktop assertion fallback" "$(says)" "Awake: OpenCode"; is "fallback held" "$($d held)" "held: PreventUserIdleSystemSleep"
+begin; is "opencode fallback on unreadable DB" "$(says)" "Awake: OpenCode"; is "fallback held" "$($d held)" "held: PreventUserIdleSystemSleep"
 rm -f "$oc"/* "$af"
 
-# 2. Claude Desktop and ChatGPT via macOS power assertions
-printf 'com.anthropic.claudefordesktop 0\ncom.openai.codex 0\n' >"$af"
-begin; is "claude and chatgpt idle" "$(says)" "Sleeping normally"
-printf 'com.anthropic.claudefordesktop 1\n' >"$af"
-begin; is "claude asserting" "$(says)" "Awake: Claude Desktop"; is "claude held" "$($d held)" "held: PreventUserIdleSystemSleep"
-printf 'com.anthropic.claudefordesktop 1\ncom.openai.codex 1\n' >"$af"
-begin; is "claude and chatgpt both" "$(says)" "Awake: Claude Desktop
-   Claude Desktop
-   ChatGPT"
-kinds=$($d cli status --json | python3 -c 'import sys,json; print(",".join(r["kind"] for r in json.load(sys.stdin)["reasons"]))')
-is "status json kinds" "$kinds" "claude,chatgpt"
-printf 'com.openai.chat 1\n' >"$af"
-begin; is "chatgpt legacy bundle id" "$(says)" "Awake: ChatGPT"
-$d do "pick Stay Awake While Working/ChatGPT" >/dev/null
-is "chatgpt toggled off in menu" "$(says)" "Sleeping normally"; is "released after toggle" "$($d held)" "held: none"
+# Absent DB + Desktop launches idle, then asserts without restarting or opening menu
+begin
+printf 'ai.opencode.desktop 0\n' >"$af"
+$d do "note NSWorkspaceDidLaunchApplicationNotification" >/dev/null
+is "desktop launched idle" "$($d held)" "held: none"
+printf 'ai.opencode.desktop 1\n' >"$af"
+$d do "note NSWorkspaceDidLaunchApplicationNotification" >/dev/null
+is "desktop assertion detected without menu" "$($d held)" "held: PreventUserIdleSystemSleep"
+rm -f "$af"
 
-# 3. GitHub Copilot (VS Code / Insiders), Cursor and Antigravity (App / IDE)
-printf 'com.microsoft.VSCode 1\ncom.todesktop.230313mzl4w4u92 1\ncom.google.antigravity 1\n' >"$af"
-begin; is "copilot cursor antigravity all" "$(says)" "Awake: GitHub Copilot
-   GitHub Copilot
-   Cursor
-   Antigravity"
+# 2. Official CLI agent hooks (`coffinate hook claude|codex`)
+begin
+out=$(hook claude '{"hook_event_name":"UserPromptSubmit","session_id":"s1"}')
+is "hook start silent" "$?$out" "0"
+hook claude '{"hook_event_name":"UserPromptSubmit","session_id":"s2"}'
+is "claude two hook sessions" "$(says)" "Awake: Claude Code, 2 sessions"
+is "hook held" "$($d held)" "held: PreventUserIdleSystemSleep"
 kinds=$($d cli status --json | python3 -c 'import sys,json; print(",".join(r["kind"] for r in json.load(sys.stdin)["reasons"]))')
-is "status json new kinds" "$kinds" "copilot,cursor,antigravity"
-printf 'com.microsoft.VSCodeInsiders 1\ncom.google.antigravity-ide 1\n' >"$af"
-begin; kinds=$($d cli status --json | python3 -c 'import sys,json; print(",".join(r["kind"] for r in json.load(sys.stdin)["reasons"]))')
-is "insiders and antigravity-ide" "$kinds" "copilot,antigravity"
-$d do "pick Stay Awake While Working/GitHub Copilot" "pick Stay Awake While Working/Antigravity" >/dev/null
-is "toggled off copilot and antigravity" "$(says)" "Sleeping normally"; is "released after toggles" "$($d held)" "held: none"
+is "hook json kind" "$kinds" "hook"
+hook claude '{"hook_event_name":"Stop","session_id":"s1"}'
+is "claude one session left" "$(says)" "Awake: Claude Code"
+$d do "pick Turn Off" >/dev/null
+hook claude '{"hook_event_name":"PreToolUse","session_id":"s2"}'
+is "turn off mute survives renewal" "$(says)" "Sleeping normally"
+hook claude '{"hook_event_name":"UserPromptSubmit","session_id":"s2"}'
+is "new prompt clears mute" "$(says)" "Awake: Claude Code"
+hook claude '{"hook_event_name":"PermissionRequest","session_id":"s2"}'
+is "permission request pauses turn" "$(says)" "Sleeping normally"
+hook claude '{"hook_event_name":"PostToolUse","session_id":"s2"}'
+is "tool use resumes after approval" "$(says)" "Awake: Claude Code"
+hook claude '{"hook_event_name":"Stop","session_id":"s2"}'
+is "stop ends resumed turn" "$(says)" "Sleeping normally"
 
-kill $alive; exec 3<&-; $d stop; exit $bad
+# Large payload (>64 KiB) parses cleanly without truncation
+big=$(python3 -c 'import json; print(json.dumps({"hook_event_name":"UserPromptSubmit","session_id":"big1","prompt":"x"*90000}))')
+hook claude "$big"
+is "large >64KiB hook payload works" "$(says)" "Awake: Claude Code"
+hook claude '{"hook_event_name":"Stop","session_id":"big1"}'
+
+# Skips cleanly inside T3 Code
+hook codex '{"hook_event_name":"UserPromptSubmit","session_id":"t3s"}' T3CODE_THREAD_ID=1
+is "hook skipped inside T3" "$(says)" "Sleeping normally"
+
+# Crash cleanup via ancestor PID
+sleep 60 & crashed=$!
+hook codex '{"hook_event_name":"UserPromptSubmit","session_id":"c1"}' COFFINATE_HOOK_PID=$crashed
+is "codex active" "$(says)" "Awake: Codex"
+kill -9 $crashed; wait $crashed 2>/dev/null || true; sleep 0.3
+is "crash releases hook" "$(says)" "Sleeping normally"
+
+# Copy Hook Prompt menu item
+dlg=$($d do "pick Stay Awake While Working/Copy Hook Prompt for Claude Code…" | head -1)
+is "copy prompt dialog" "$(printf '%s' "$dlg" | cut -c1-31)" "DIALOG Claude Code hook prompt "
+
+kill $alive 2>/dev/null || true; exec 3<&-; $d stop; exit $bad

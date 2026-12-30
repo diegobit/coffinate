@@ -59,19 +59,23 @@ pub fn supply() -> Supply needs { Rt, Kit, Power } {
 /// Seconds since the last key, click or pointer movement.
 pub fn idle_seconds() -> i64 needs { Power } { Power.idle(0, 0xFFFF_FFFF).to_i64() }
 
-priv fn is_sleep_assertion(kind: str) -> bool {
-    kind == "PreventUserIdleSystemSleep"
+priv fn is_sleep_assertion(kind: str, name: str) -> bool {
+    let sleep_kind = kind == "PreventUserIdleSystemSleep"
         || kind == "NoIdleSleepAssertion"
         || kind == "PreventUserIdleDisplaySleep"
         || kind == "NoDisplaySleepAssertion"
         || kind == "PreventSystemSleep"
+    if !sleep_kind { return false }
+    let low = std.text.ascii_lower_str(name)
+    !low.contains("playing audio") && !low.contains("video wake lock")
 }
 
 priv fn dict_pid_asserting(dict: Obj, pid: i64) -> bool needs { Kit } {
     let .Some(list) = Kit.value(dict, Kit.number_from(Kit.ns_number(), pid)) else { return false }
     for i in 0..Kit.count(list) {
         let entry = Kit.at(list, i)
-        if is_sleep_assertion(text_of(Kit.value(entry, ns("AssertType")))) { return true }
+        let active = match Kit.value(entry, ns("AssertLevel")) { .Some(v) => Kit.integer(v) != 0, .None => true }
+        if active && is_sleep_assertion(text_of(Kit.value(entry, ns("AssertType"))), text_of(Kit.value(entry, ns("AssertName")))) { return true }
     }
     false
 }

@@ -34,10 +34,29 @@ pub struct Session {
 @derive(Eq, Show)
 pub struct Hold { pub name: str, pub until: Option<i64> = .None, pub conn: u64 = 0 }
 
+/// One active turn reported by an official CLI agent hook (Claude Code, Codex, ...).
+@derive(Eq, Show)
+pub struct AgentTurn {
+    pub agent: str
+    pub label: str
+    pub session: str
+    pub pid: u64 = 0
+    pub until: i64 = 0
+    pub paused: bool = false
+    pub muted: bool = false
+}
+
+/// Grace window after an agent finished its last turn.
+@derive(Eq, Show)
+pub struct AgentGrace { pub agent: str, pub label: str, pub at: i64 }
+
 @derive(Eq, Show)
 pub struct State {
     pub session: Option<Session> = .None
     pub holds: Vec<Hold> = []
+    /// Active CLI agent turns reported via `coffinate hook`.
+    pub agents: Vec<AgentTurn> = []
+    pub agent_grace: Vec<AgentGrace> = []
     /// When T3 Code last had a thread at work.
     pub t3_busy_at: Option<i64> = .None
     /// Turned off by hand until T3 Code goes quiet.
@@ -45,21 +64,6 @@ pub struct State {
     /// When OpenCode last had a session at work.
     pub opencode_busy_at: Option<i64> = .None
     pub opencode_muted: bool = false
-    /// When Claude Desktop last held a sleep assertion.
-    pub claude_busy_at: Option<i64> = .None
-    pub claude_muted: bool = false
-    /// When ChatGPT last held a sleep assertion.
-    pub chatgpt_busy_at: Option<i64> = .None
-    pub chatgpt_muted: bool = false
-    /// When GitHub Copilot (VS Code) last held a sleep assertion.
-    pub copilot_busy_at: Option<i64> = .None
-    pub copilot_muted: bool = false
-    /// When Cursor last held a sleep assertion.
-    pub cursor_busy_at: Option<i64> = .None
-    pub cursor_muted: bool = false
-    /// When Antigravity last held a sleep assertion.
-    pub antigravity_busy_at: Option<i64> = .None
-    pub antigravity_muted: bool = false
     /// Triggers in force, by name.
     pub active: Vec<str> = []
     /// Triggers turned off by hand until their conditions lapse.
@@ -92,7 +96,7 @@ pub enum Action {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Kind { Session, Hold, T3, OpenCode, Claude, ChatGPT, Copilot, Cursor, Antigravity, Trigger }
+pub enum Kind { Session, Hold, T3, OpenCode, Hook, Trigger }
 
 /// One thing that keeps the Mac awake now.
 @derive(Eq, Show)
@@ -134,15 +138,6 @@ priv fn db_work_active(on: bool, muted: bool, busy_at: Option<i64>, work: T3, gr
     }
 }
 
-priv fn flag_work_active(on: bool, muted: bool, busy_at: Option<i64>, busy: bool, grace: i64, now: i64) -> bool {
-    if !on || muted { return false }
-    if busy { return true }
-    match busy_at {
-        .Some(at) => now < at + grace * MINUTE
-        .None => false
-    }
-}
-
 /// Everything that keeps the Mac awake now, the session first.
 pub fn reasons(st: State, set: Settings, w: World) -> Vec<Reason> {
     let out: Vec<Reason> = []
@@ -166,38 +161,53 @@ pub fn reasons(st: State, set: Settings, w: World) -> Vec<Reason> {
         out.push(Reason { kind: .Hold, name: h.name.clone(), until: h.until, display: false })
     }
     if db_work_active(set.t3, st.t3_muted, st.t3_busy_at, w.t3, set.t3_grace_minutes, w.now) {
-        let name = match w.t3 {
-            .Working { threads } => if threads == 0 { "T3 Code just finished" } else if threads == 1 { "T3 Code, 1 thread" } else { "T3 Code, $threads threads" }
-            .Absent | .Stopped | .Unreadable { .. } => "T3 Code"
+        let (name, until) = match w.t3 {
+            .Working { threads } => if threads == 0 {
+                ("T3 Code just finished", match st.t3_busy_at { .Some(at) => Option<i64>.Some(at + set.t3_grace_minutes * MINUTE), .None => Option<i64>.None })
+            } else if threads == 1 {
+                ("T3 Code, 1 thread", Option<i64>.None)
+            } else {
+                ("T3 Code, $threads threads", Option<i64>.None)
+            }
+            .Absent | .Stopped | .Unreadable { .. } => ("T3 Code", Option<i64>.None)
         }
-        out.push(Reason { kind: .T3, name, until: .None, display: false })
+        out.push(Reason { kind: .T3, name, until, display: false })
     }
     if db_work_active(set.opencode, st.opencode_muted, st.opencode_busy_at, w.opencode, set.t3_grace_minutes, w.now) {
-        let name = match w.opencode {
-            .Working { threads } => if threads == 0 { "OpenCode just finished" } else if threads < 0 { "OpenCode" } else if threads == 1 { "OpenCode, 1 session" } else { "OpenCode, $threads sessions" }
-            .Absent | .Stopped | .Unreadable { .. } => "OpenCode"
+        let (name, until) = match w.opencode {
+            .Working { threads } => if threads == 0 {
+                ("OpenCode just finished", match st.opencode_busy_at { .Some(at) => Option<i64>.Some(at + set.t3_grace_minutes * MINUTE), .None => Option<i64>.None })
+            } else if threads < 0 {
+                ("OpenCode", Option<i64>.None)
+            } else if threads == 1 {
+                ("OpenCode, 1 session", Option<i64>.None)
+            } else {
+                ("OpenCode, $threads sessions", Option<i64>.None)
+            }
+            .Absent | .Stopped | .Unreadable { .. } => ("OpenCode", Option<i64>.None)
         }
-        out.push(Reason { kind: .OpenCode, name, until: .None, display: false })
+        out.push(Reason { kind: .OpenCode, name, until, display: false })
     }
-    if flag_work_active(set.claude, st.claude_muted, st.claude_busy_at, w.claude, set.t3_grace_minutes, w.now) {
-        let name = if w.claude { "Claude Desktop" } else { "Claude Desktop just finished" }
-        out.push(Reason { kind: .Claude, name, until: .None, display: false })
+    // Group active hook turns by agent, then show grace for recently finished agents.
+    let seen_agents: Vec<str> = []
+    for t in st.agents {
+        if !t.muted && !t.paused && t.until > w.now && !seen_agents.contains(t.agent) {
+            seen_agents.push(t.agent.clone())
+            let count: i64 = 0
+            for o in st.agents {
+                if o.agent == t.agent && !o.muted && !o.paused && o.until > w.now {
+                    count += 1
+                }
+            }
+            let name = if count == 1 { t.label.clone() } else { "${t.label}, $count sessions" }
+            out.push(Reason { kind: .Hook, name, until: .None, display: false })
+        }
     }
-    if flag_work_active(set.chatgpt, st.chatgpt_muted, st.chatgpt_busy_at, w.chatgpt, set.t3_grace_minutes, w.now) {
-        let name = if w.chatgpt { "ChatGPT" } else { "ChatGPT just finished" }
-        out.push(Reason { kind: .ChatGPT, name, until: .None, display: false })
-    }
-    if flag_work_active(set.copilot, st.copilot_muted, st.copilot_busy_at, w.copilot, set.t3_grace_minutes, w.now) {
-        let name = if w.copilot { "GitHub Copilot" } else { "GitHub Copilot just finished" }
-        out.push(Reason { kind: .Copilot, name, until: .None, display: false })
-    }
-    if flag_work_active(set.cursor, st.cursor_muted, st.cursor_busy_at, w.cursor, set.t3_grace_minutes, w.now) {
-        let name = if w.cursor { "Cursor" } else { "Cursor just finished" }
-        out.push(Reason { kind: .Cursor, name, until: .None, display: false })
-    }
-    if flag_work_active(set.antigravity, st.antigravity_muted, st.antigravity_busy_at, w.antigravity, set.t3_grace_minutes, w.now) {
-        let name = if w.antigravity { "Antigravity" } else { "Antigravity just finished" }
-        out.push(Reason { kind: .Antigravity, name, until: .None, display: false })
+    for g in st.agent_grace {
+        let end = g.at + set.t3_grace_minutes * MINUTE
+        if !seen_agents.contains(g.agent) && end > w.now {
+            out.push(Reason { kind: .Hook, name: "${g.label} just finished", until: .Some(end), display: false })
+        }
     }
     for t in set.triggers {
         if st.active.contains(t.name) {
@@ -262,18 +272,61 @@ pub fn turn_off(mut st: State, w: World) {
     if w.t3 is .Working { threads } { if threads != 0 { st.t3_muted = true } }
     st.opencode_busy_at = .None
     if w.opencode is .Working { threads } { if threads != 0 { st.opencode_muted = true } }
-    st.claude_busy_at = .None
-    if w.claude { st.claude_muted = true }
-    st.chatgpt_busy_at = .None
-    if w.chatgpt { st.chatgpt_muted = true }
-    st.copilot_busy_at = .None
-    if w.copilot { st.copilot_muted = true }
-    st.cursor_busy_at = .None
-    if w.cursor { st.cursor_muted = true }
-    st.antigravity_busy_at = .None
-    if w.antigravity { st.antigravity_muted = true }
+    st.agent_grace.clear()
+    for i in 0..st.agents.len() { st.agents[i].muted = true }
     for name in st.active.clone() { if !st.muted.contains(name) { st.muted.push(name.clone()) } }
     st.active.clear()
+}
+
+/// Applies one CLI agent hook lifecycle event. Renewals respect `Turn Off` mute; a new
+/// `Start` (`UserPromptSubmit`) clears mute for that session.
+pub fn agent_hook(mut st: State, agent: str, label: str, session: str, action: HookAction, pid: u64, now: i64) {
+    match action {
+        .Start => {
+            st.agent_grace.retain { g => g.agent != agent }
+            st.agents.retain { t => !(t.agent == agent && t.session == session) }
+            st.agents.push(AgentTurn { agent: agent.clone(), label: label.clone(), session: session.clone(), pid, until: now + HOOK_CAP, paused: false, muted: false })
+        }
+        .Renew => {
+            for i in 0..st.agents.len() {
+                if st.agents[i].agent == agent && st.agents[i].session == session {
+                    if !st.agents[i].muted {
+                        st.agents[i].paused = false
+                        st.agents[i].until = now + HOOK_CAP
+                    }
+                    return
+                }
+            }
+        }
+        .Pause => {
+            for i in 0..st.agents.len() {
+                if st.agents[i].agent == agent && st.agents[i].session == session {
+                    st.agents[i].paused = true
+                    return
+                }
+            }
+        }
+        .End { grace } => {
+            let was_active = false
+            for t in st.agents {
+                if t.agent == agent && t.session == session && !t.muted && !t.paused { was_active = true }
+            }
+            st.agents.retain { t => !(t.agent == agent && t.session == session) }
+            let still_running = false
+            for t in st.agents {
+                if t.agent == agent && !t.muted && !t.paused && t.until > now { still_running = true }
+            }
+            if grace && was_active && !still_running {
+                st.agent_grace.retain { g => g.agent != agent }
+                st.agent_grace.push(AgentGrace { agent: agent.clone(), label: label.clone(), at: now })
+            }
+        }
+    }
+}
+
+/// An agent process ended or crashed: drop all turns bound to `pid`.
+pub fn agent_exited(mut st: State, pid: u64) {
+    st.agents.retain { t => t.pid != pid }
 }
 
 /// Adds the hold, or renews the one of the same name. A command's holds are told apart by `conn`.
@@ -316,7 +369,9 @@ pub fn step(mut st: State, set: Settings, w: World) -> Vec<Action> {
     out.append_move(step_session(mut st, held, w))
     st.holds.retain { h => match h.until { .Some(at) => at > w.now, .None => true } }
     step_t3(mut st, w)
-    step_ai(mut st, w)
+    step_opencode(mut st, w)
+    st.agents.retain { t => t.until > w.now }
+    st.agent_grace.retain { g => g.at + set.t3_grace_minutes * MINUTE > w.now }
     out.append_move(step_triggers(mut st, set, w, held.is_some()))
     if attended(st, set, w) { out.append_move(step_idle(mut st, set, w)) }
     out.append_move(step_lid(mut st, set, w))
@@ -374,7 +429,7 @@ priv fn step_t3(mut st: State, w: World) {
     }
 }
 
-priv fn step_ai(mut st: State, w: World) {
+priv fn step_opencode(mut st: State, w: World) {
     match w.opencode {
         .Working { threads } => {
             if threads != 0 {
@@ -387,31 +442,6 @@ priv fn step_ai(mut st: State, w: World) {
             st.opencode_busy_at = .None
             st.opencode_muted = false
         }
-    }
-    if w.claude {
-        if !st.claude_muted { st.claude_busy_at = .Some(w.now) }
-    } else {
-        st.claude_muted = false
-    }
-    if w.chatgpt {
-        if !st.chatgpt_muted { st.chatgpt_busy_at = .Some(w.now) }
-    } else {
-        st.chatgpt_muted = false
-    }
-    if w.copilot {
-        if !st.copilot_muted { st.copilot_busy_at = .Some(w.now) }
-    } else {
-        st.copilot_muted = false
-    }
-    if w.cursor {
-        if !st.cursor_muted { st.cursor_busy_at = .Some(w.now) }
-    } else {
-        st.cursor_muted = false
-    }
-    if w.antigravity {
-        if !st.antigravity_muted { st.antigravity_busy_at = .Some(w.now) }
-    } else {
-        st.antigravity_muted = false
     }
 }
 
@@ -542,8 +572,7 @@ priv fn step_drives(mut st: State, set: Settings, w: World) -> Vec<Action> {
 // What to read, and when to look again
 
 pub fn watches(st: State, set: Settings) -> Watches {
-    let assertions = set.claude || set.chatgpt || set.copilot || set.cursor || set.antigravity || set.opencode
-    let out = Watches { t3: set.t3, opencode: set.opencode, assertions, apps: assertions, lid: set.lid }
+    let out = Watches { t3: set.t3, opencode: set.opencode, apps: set.opencode, lid: set.lid }
     if st.session is .Some(s) {
         if s.until is .App { .. } { out.apps = true }
         if s.until is .File { .. } { out.file = true }
@@ -602,6 +631,7 @@ pub fn next_check(st: State, set: Settings, w: World) -> Option<i64> {
     }
     if set.opencode {
         if w.opencode_due is .Some(at) { times.push(at) }
+        if w.opencode_fallback_poll { times.push(w.now + POLL) }
         if w.opencode is .Working { threads } {
             if threads == 0 {
                 if st.opencode_busy_at is .Some(at) {
@@ -611,21 +641,11 @@ pub fn next_check(st: State, set: Settings, w: World) -> Option<i64> {
             }
         }
     }
-    for pair in [
-        (set.claude && !w.claude, st.claude_busy_at),
-        (set.chatgpt && !w.chatgpt, st.chatgpt_busy_at),
-        (set.copilot && !w.copilot, st.copilot_busy_at),
-        (set.cursor && !w.cursor, st.cursor_busy_at),
-        (set.antigravity && !w.antigravity, st.antigravity_busy_at),
-    ] {
-        if pair.0 {
-            if pair.1 is .Some(at) {
-                let end = at + set.t3_grace_minutes * MINUTE
-                if end > w.now { times.push(end) }
-            }
-        }
+    for t in st.agents { if !t.muted && !t.paused && t.until > w.now { times.push(t.until) } }
+    for g in st.agent_grace {
+        let end = g.at + set.t3_grace_minutes * MINUTE
+        if end > w.now { times.push(end) }
     }
-    if w.assertions_live { times.push(w.now + POLL) }
     if attended(st, set, w) {
         // Past the threshold, look now and then for input that starts the count again.
         if set.lock_minutes > 0 { times.push(soon(st, w, set.lock_minutes)) }

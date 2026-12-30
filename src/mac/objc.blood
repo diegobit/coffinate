@@ -109,6 +109,10 @@ pub extern service Kit {
     @objc_class("NSSound") fn ns_sound() -> Obj
     @objc("soundNamed:") fn sound(c: Obj, name: Obj) -> Option<Obj>
     @objc("play") fn play(s: Obj) -> bool
+    @objc_class("NSPasteboard") fn ns_pasteboard() -> Obj
+    @objc("generalPasteboard") fn general_pasteboard(c: Obj) -> Obj
+    @objc("clearContents") fn clear_pasteboard(p: Obj) -> i64
+    @objc("setString:forType:") fn set_pasteboard_string(p: Obj, text: Obj, kind: Obj) -> bool
     @objc("stop") fn stop_sound(s: Obj) -> bool
     // Script commands
     @objc("delegate") fn delegate(o: Obj) -> Option<Obj>
@@ -233,6 +237,13 @@ pub fn ns(s: str) -> Obj needs { Kit } {
 pub fn text_of(o: Option<Obj>) -> str needs { Kit } {
     let .Some(s) = o else { return "" }
     Kit.utf8(s) ?? ""
+}
+
+/// Copies `text` to the macOS clipboard.
+pub fn copy_text(text: str) -> bool needs { Kit } {
+    let pb = Kit.general_pasteboard(Kit.ns_pasteboard())
+    let _ = Kit.clear_pasteboard(pb)
+    Kit.set_pasteboard_string(pb, ns(text), ns("public.utf8-plain-text"))
 }
 
 // Small things every part needs
