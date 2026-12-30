@@ -25,7 +25,7 @@ test "scripts change settings" {
 
 test "drives are kept spinning while the Mac is kept awake, or always" {
     let st = State {}
-    let set = Settings { t3: false, drives_on: true, drive_seconds: 60, drives: [Drive { path: "/Volumes/A" }, Drive { path: "/Volumes/B", always: true }] }
+    let set = Settings { t3: false, lid: false, drives_on: true, drive_seconds: 60, drives: [Drive { path: "/Volumes/A" }, Drive { path: "/Volumes/B", always: true }] }
     let w = World { now: 1798660800 }
     assert step(mut st, set, w) == [Action.TouchDrive { path: "/Volumes/B" }]
     assert next_check(st, set, w) == .Some(w.now + 60)

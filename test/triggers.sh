@@ -47,7 +47,7 @@ things() { part=things; begin '{"t3":false}'
   is "audio" "$(line)" "Awake: trigger Sound on $out"
   is "its announcement" "$(d do audio)" "audio announced"; is "survives it" "$(line)" "Awake: trigger Sound on $out"; d stop; }
 volume() { part=volume; local img=$root/volume/v.dmg; mkdir -p $root/volume; [ -e $img ] || hdiutil create -quiet -size 2m -fs HFS+ -volname CoffinateTest $img
-  begin '{"t3":false,"triggers":[{"name":"disk","all":[{"Volume":{"name":"CoffinateTest"}}]}]}'
+  begin '{"t3":false,"lid":false,"triggers":[{"name":"disk","all":[{"Volume":{"name":"CoffinateTest"}}]}]}'
   is "not there yet" "$(d held)" "$none"; hdiutil attach -quiet -nobrowse $img; sleep 0.7; is "mounted" "$(d held)" "$both"
   hdiutil detach -quiet /Volumes/CoffinateTest; sleep 0.7; is "unmounted" "$(d held)" "$none"
   is "announced" "$(d log)" "action: Action.Notify { title: Trigger started, text: disk, start: true }

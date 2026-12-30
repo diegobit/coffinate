@@ -202,6 +202,7 @@ priv fn choose(mut app: App, move c: core.Choice) -> Option<Ask> needs { Mac } {
         .Edit { pref } => {
             let to = core.apply_preference(app.set, pref.clone())
             if to.lid && !app.set.lid && !app.lid.ready() { return .Some(.LidSetup) }
+            if !to.lid && !app.lid.marked() { app.lid_problem = "" }
             let moves = to.pointer_minutes > 0 && app.set.pointer_minutes == 0
             let preview_sound = if pref is .Sound { name } { !name.is_empty() && name != app.set.sound } else { false }
             let next_sound = to.sound.clone()

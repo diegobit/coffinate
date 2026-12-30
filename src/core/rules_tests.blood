@@ -26,10 +26,11 @@ test "the default session is two hours with the display on" {
     let st = State {}
     let set = Settings {}
     let w = plugged()
+    assert set.lid
     start_default(mut st, set, w)
     assert wanted(st, set, w) == Wanted { system: true, display: true }
     w.now = NOW + 2 * HOUR - 1
-    assert step(mut st, set, w).is_empty()
+    assert step(mut st, set, w) == [Action.KeepLidAwake { on: true }]
     assert awake(st, set, w)
     w.now = NOW + 2 * HOUR
     assert ended(step(mut st, set, w)) == "Time is up."
@@ -74,7 +75,7 @@ test "extending moves the end, and only when there is one" {
 
 test "a low battery ends the session, never on the adapter" {
     let st = State {}
-    let set = Settings {}
+    let set = Settings { lid: false }
     let w = on_battery(10)
     start(mut st, set, w, .Forever)
     assert step(mut st, set, w).is_empty()
@@ -225,7 +226,7 @@ test "turned off by hand, T3 Code waits for the next run" {
 
 test "a session lasts while its app is open" {
     let st = State {}
-    let set = Settings {}
+    let set = Settings { lid: false }
     let w = plugged()
     w.apps = ["com.apple.dt.Xcode"]
     start(mut st, set, w, .App { id: "com.apple.dt.Xcode", name: "Xcode" })
@@ -237,7 +238,7 @@ test "a session lasts while its app is open" {
 
 test "a session lasts while its file grows" {
     let st = State {}
-    let set = Settings {}
+    let set = Settings { lid: false }
     let w = plugged()
     w.file = FileState { exists: true, size: 10 }
     start(mut st, set, w, .File { path: "/x", name: "x.iso", size: 10, since: NOW })
@@ -324,7 +325,7 @@ test "a schedule wakes the rules at its edges" {
 
 test "all conditions of a trigger must hold, and an empty one never does" {
     let st = State {}
-    let set = Settings { t3: false, triggers: [
+    let set = Settings { t3: false, lid: false, triggers: [
         Trigger { name: "both", all: [.Power { connected: true }, .Volume { name: "Backup" }] },
         Trigger { name: "empty" },
         Trigger { name: "off", on: false, all: [.Power { connected: true }] },
@@ -377,7 +378,7 @@ test "a CPU trigger tolerates a small dip" {
 
 test "the screen locks once after inactivity, again only after new input" {
     let st = State {}
-    let set = Settings { t3: false, lock_minutes: 5 }
+    let set = Settings { t3: false, lid: false, lock_minutes: 5 }
     let w = plugged()
     start(mut st, set, w, .Forever)
     assert step(mut st, set, w).is_empty()
@@ -445,7 +446,7 @@ test "the screen saver starts once, only while the display is kept on" {
     assert step(mut st, set, w) == [Action.StartScreenSaver]
     assert step(mut st, set, w).is_empty()
     let st2 = State {}
-    let sleepy = Settings { t3: false, saver_minutes: 10, display_sleep: true }
+    let sleepy = Settings { t3: false, lid: false, saver_minutes: 10, display_sleep: true }
     start(mut st2, sleepy, w, .Forever)
     assert step(mut st2, sleepy, w).is_empty()
 }
@@ -508,7 +509,8 @@ test "heat or a battery under 20% ends the closed lid, not the session" {
 
 test "only what the rules use is watched" {
     let st = State {}
-    let set = Settings { t3: false, opencode: false }
+    assert watches(st, Settings {}).lid
+    let set = Settings { t3: false, opencode: false, lid: false }
     assert watches(st, set) == Watches {}
     set.opencode = true
     assert watches(st, set).opencode && watches(st, set).apps

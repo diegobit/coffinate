@@ -8,7 +8,7 @@ begin() { d stop; mkdir -p $root/$part/home; echo "$1" >$root/$part/home/setting
 none='held: none'; both='held: PreventUserIdleDisplaySleep PreventUserIdleSystemSleep'
 line() { d cli status | head -1; }
 
-app() { part=app; begin '{"t3":false}'
+app() { part=app; begin '{"t3":false,"lid":false}'
   # A tiny app of our own, so nothing of the user's is touched.
   local a=$root/app/Sleeper.app; mkdir -p $a/Contents/MacOS
   [ -x $a/Contents/MacOS/s ] || { echo '#import <AppKit/AppKit.h>
@@ -54,7 +54,7 @@ X
   echo 1 >$root/lid/now; d cli on 1h >/dev/null; is "someone else's setting" "$(d cli status | tail -1)" "! Another app already keeps the Mac awake with the lid closed"
   d cli off >/dev/null; is "stays theirs" "$(cat $root/lid/now)" 1; d stop; }
 
-setup() { part=setup; begin '{"t3":false}'
+setup() { part=setup; begin '{"t3":false,"lid":false}'
   is "the lid needs its setup" "$(d do "pick Quick Settings/Stay Awake with Lid Closed" | cut -c1-79)" "DIALOG Staying awake with the lid closed needs a one-time setup | Run setup.sh,"
   is "and stays off" "$(grep -c '"lid": true' $root/setup/home/settings.json)" 0; d stop; }
 

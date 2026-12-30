@@ -12,7 +12,7 @@ is "a command without the app" "$($d cli -- bash -c 'echo hi; exit 7'; echo $?)"
 7"
 is "help" "$($d cli help | head -1)" "Keeps this Mac awake."
 $d cli on soon 2>/dev/null; is "a mistake" $? 2
-mkdir -p "${COFFINATE_TEST_DIR:-/tmp/coffinate-test}/home"; echo '{"t3":false}' >"${COFFINATE_TEST_DIR:-/tmp/coffinate-test}/home/settings.json"
+mkdir -p "${COFFINATE_TEST_DIR:-/tmp/coffinate-test}/home"; echo '{"t3":false,"lid":false}' >"${COFFINATE_TEST_DIR:-/tmp/coffinate-test}/home/settings.json"
 $d start; for _ in $(seq 40); do $d cli status >/dev/null && break; sleep 0.05; done
 is "status at rest" "$($d cli status)" "Sleeping normally"; is "at rest" "$($d held)" "$none"
 is "on 2h" "$($d cli on 2h | cut -c1-16)" "Awake for 2 h, u"; is "session" "$($d held)" "$both"

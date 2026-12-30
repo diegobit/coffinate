@@ -67,7 +67,7 @@ pub struct Settings {
     pub t3_grace_minutes: i64 = 5
     pub lock_minutes: i64 = 0
     pub pointer_minutes: i64 = 0
-    pub lid: bool = false
+    pub lid: bool = true
     pub notify: bool = true
     /// The sound played when Coffinate opens, closes or notifies, or none.
     pub sound: str = ""
