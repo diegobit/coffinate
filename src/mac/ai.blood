@@ -1,0 +1,67 @@
+/// Active-work detection for OpenCode (read-only SQLite + IOKit Desktop fallback), plus bundle IDs
+/// for Claude Desktop and ChatGPT (detected via macOS IOKit `IOPMCopyAssertionsByProcess`).
+namespace mac
+
+pub const OPENCODE_APP: str = "ai.opencode.desktop"
+pub const CLAUDE_APP: str = "com.anthropic.claudefordesktop"
+pub const CHATGPT_APP: str = "com.openai.codex"
+pub const CHATGPT_LEGACY_APP: str = "com.openai.chat"
+
+/// Active OpenCode sessions: busy more recently than idle, and not suspended.
+priv const OPENCODE_COUNT: str = "SELECT count(*) FROM session_v2 WHERE time_busy IS NOT NULL AND (time_idle IS NULL OR time_busy > time_idle) AND time_suspended IS NULL"
+
+/// Only the PID is read from `service.json`; credentials are ignored.
+@derive(std.Json)
+struct OpenCodeService { pid: i64 }
+
+/// Reads OpenCode's active session count from `opencode.db`, falling back to OpenCode Desktop's
+/// macOS power assertion if the database is absent or its schema changes.
+pub fn opencode_state(data_dir: str, state_dir: str, desktop_running: bool, desktop_asserting: bool, test_mode: bool) -> core.T3 needs { Proc, Sqlite, std.sys.Fs } {
+    let db = std.path.join(data_dir, "opencode.db")
+    if !(std.sys.Fs.exists(db) ?? false) {
+        if desktop_running { return .Working { threads: if desktop_asserting { -1 } else { 0 } } }
+        return .Absent
+    }
+    let alive = opencode_service_lives(state_dir) || desktop_running || (!test_mode && has_process(["opencode", "opencode-cli"]))
+    if !alive { return .Stopped }
+    match opencode_count(db) {
+        .Working { threads } => if threads > 0 { .Working { threads } } else if desktop_asserting { .Working { threads: -1 } } else { .Working { threads: 0 } }
+        .Unreadable { why } => if desktop_asserting { .Working { threads: -1 } } else { .Unreadable { why } }
+        other => other
+    }
+}
+
+priv fn opencode_service_lives(state_dir: str) -> bool needs { Proc, std.sys.Fs } {
+    try {
+        let s = std.json.decode<OpenCodeService>(std.sys.Fs.read_text(std.path.join(state_dir, "service.json"))?)?
+        s.pid > 1 && started_at(s.pid.to_u64()).is_some()
+    } catch { _ => false }
+}
+
+priv fn opencode_count(path: str) -> core.T3 needs { Sqlite } {
+    provide { std.mem.Arena } {
+        let db: u64 = 0
+        // SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
+        let rc = Sqlite.open(std.ffi.CStr.from_str(path) ?? std.ffi.cstr_static(""), mut db, 0x8001, 0)
+        let _ = Sqlite.busy_timeout(db, 250)
+        let statement: u64 = 0
+        let out = core.T3.Unreadable { why: "" }
+        if rc == 0 && Sqlite.prepare(db, std.ffi.CStr.from_str(OPENCODE_COUNT) ?? std.ffi.cstr_static(""), -1, mut statement, 0) == 0 {
+            // SQLITE_ROW
+            if Sqlite.step(statement) == 100 { out = .Working { threads: Sqlite.column(statement, 0) } }
+        }
+        if out is .Unreadable { .. } { out = .Unreadable { why: if db == 0 { "it can't be opened" } else { Sqlite.message(db) ?? "" } } }
+        let _ = Sqlite.finalize(statement)
+        let _ = Sqlite.close(db)
+        out
+    }
+}
+
+/// Calls `f` when OpenCode next writes to its database.
+pub fn wake_on_opencode(data_dir: str, f: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>, context: u64) -> Option<Wake> needs { Dispatch, Sqlite } {
+    let path = std.path.join(data_dir, "opencode.db-wal")
+    // O_EVTONLY | O_CLOEXEC
+    let fd: i32 = provide { std.mem.Arena } { Sqlite.open_events(std.ffi.CStr.from_str(path) ?? std.ffi.cstr_static(""), 0x100_8000) }
+    if fd < 0 { return .None }
+    wake_on_change(fd, f, context)
+}

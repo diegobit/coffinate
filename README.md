@@ -19,13 +19,13 @@ The signature is ad hoc, so macOS asks for the Accessibility, Location and Bluet
 ## What it does
 
 - **Sessions**: until turned off, for a while, until a time, while an app is open, while a file downloads. The usual one is 2 hours with the display on, and it ends below 10% battery.
-- **T3 Code**: awake while T3 Code has threads at work on this Mac, and 5 minutes after. A thread that waits for your answer doesn't count.
+- **AI apps (T3 Code, OpenCode, Claude Desktop, ChatGPT)**: awake while they are working, and 5 minutes after, with an individual toggle for each under *Stay Awake While Working*. T3 Code and OpenCode are read directly from their local SQLite databases (read-only: counts only, never titles, messages or secrets, with `EVFILT_VNODE` WAL watches for 0% CPU at rest; OpenCode also falls back to its Desktop power assertion). Claude Desktop and ChatGPT are watched via macOS's public IOKit power assertions (`IOPMCopyAssertionsByProcess`) only while those apps are running (in ChatGPT, turn on *Prevent sleep while running* in Settings → General; Claude Desktop enables keep-awake while working by default).
 - **Triggers**: app, displays, USB, Bluetooth, battery, power adapter, Wi-Fi, sound output, volumes, processor, idle time, schedule. A trigger can have several conditions, which must all hold.
 - **While it keeps the Mac awake**: starts the screen saver, locks the screen or moves the pointer after inactivity, if asked.
 - **Drive Alive**: writes a few bytes to the drives you choose so they don't spin down.
 - A system-wide shortcut, notifications with a system sound, AppleScript (open Coffinate in Script Editor's library for the commands), opening at login.
 
-Turn Off ends everything. T3 Code or a trigger that was keeping the Mac awake counts again only once it has stopped and started anew.
+Turn Off ends everything. Any AI app or trigger that was keeping the Mac awake counts again only once it has stopped and started anew.
 
 The settings are in `~/Library/Application Support/Coffinate/settings.json`.
 
@@ -52,16 +52,16 @@ With the lid closed the Mac cools worse. Coffinate lets it sleep when macOS repo
 
 ## How it is made
 
-`src/core` has the rules and touches nothing outside its arguments; `src/mac` talks to macOS; `src/app` joins the two. macOS announces most of what triggers watch, so at rest the app does nothing. It looks for itself only at processor load, idle time, a growing file, and T3 Code while it works (once a minute).
+`src/core` has the rules and touches nothing outside its arguments; `src/mac` talks to macOS; `src/app` joins the two. macOS announces most of what triggers watch, so at rest the app does nothing. It looks for itself only at processor load, idle time, a growing file, T3 Code and OpenCode while they work (once a minute), and macOS power assertions while Claude Desktop or ChatGPT is running.
 
-T3 Code's state is read from its own database, read-only: a count of threads, never titles or messages. The format is T3 Code's own and may change; then the menu says that it can't be read, and T3 Code no longer keeps the Mac awake.
+T3 Code's and OpenCode's states are read from their own databases, read-only: a count of active threads or sessions, never titles, messages or credentials. Their formats may change; then the menu says that the state can't be read, and Coffinate stops keeping the Mac awake for that database (OpenCode falls back to its Desktop assertion when available). Claude Desktop and ChatGPT use only Apple's public `IOPMCopyAssertionsByProcess` API, with no internal files or schemas.
 
 ## Tests
 
 ```
 blood test                               # the rules, with a made-up clock and made-up sensors
 ./build.sh build/test/Coffinate.app
-test/terminal.sh; test/t3.sh; test/sessions.sh; test/triggers.sh; test/extras.sh
+test/terminal.sh; test/t3.sh; test/ai.sh; test/sessions.sh; test/triggers.sh; test/extras.sh
 ```
 
 The scripts run a second instance with its own settings, against real power assertions. Nothing shows on the screen, and locking, sleeping and moving the pointer are only logged. `test/puppet.m`, the one Objective-C file, works its menu and dialogs; it isn't part of the app.

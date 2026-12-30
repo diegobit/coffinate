@@ -36,6 +36,15 @@ pub struct App {
     /// It has written since.
     t3_wrote: bool = false
     t3_wake: Option<mac.Wake> = .None
+    /// OpenCode's data and state folders, and when its state was last read.
+    opencode_data: str
+    opencode_state: str
+    opencode_test: bool = false
+    opencode_read_at: i64 = 0
+    opencode_wrote: bool = false
+    opencode_wake: Option<mac.Wake> = .None
+    /// Test override for macOS IOKit app assertions; empty in normal use.
+    assertions_fake: str = ""
     lid: mac.Lid
     lid_problem: str = ""
     act_problem: str = ""
@@ -67,6 +76,8 @@ pub enum Event {
     MenuOpens
     /// T3 Code wrote to its database.
     T3Wrote
+    /// OpenCode wrote to its database.
+    OpenCodeWrote
     /// A terminal command is at the door.
     Knock
     HotKey
@@ -93,11 +104,15 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
         // Once is enough until the next reading.
         forget_t3(mut app)
     }
+    if e is .OpenCodeWrote {
+        app.opencode_wrote = true
+        forget_opencode(mut app)
+    }
     app.w = read_world(mut app, e is .MenuOpens)
     bury(mut app)
     let ask: Option<Ask> = .None
     match move e {
-        .Tick | .T3Wrote => {}
+        .Tick | .T3Wrote | .OpenCodeWrote => {}
         .Pick { index } => { if app.choices.get_cloned(index) is .Some(c) { ask = choose(mut app, move c) } }
         .MenuOpens => {
             refresh(mut app)
@@ -252,6 +267,25 @@ priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
     let watch = core.watches(app.st, app.set)
     app.read_for = watch
     if watch.t3 { read_t3(mut app, now, fresh) } else { forget_t3(mut app) }
+    let wanted_ai: Vec<str> = []
+    if app.set.claude { wanted_ai.push(mac.CLAUDE_APP.clone()) }
+    if app.set.chatgpt {
+        wanted_ai.push(mac.CHATGPT_APP.clone())
+        wanted_ai.push(mac.CHATGPT_LEGACY_APP.clone())
+    }
+    if app.set.opencode { wanted_ai.push(mac.OPENCODE_APP.clone()) }
+    let (running_ai, asserting_ai): (Vec<str>, Vec<str>) = if watch.assertions { mac.app_assertions(wanted_ai, app.assertions_fake) } else { ([], []) }
+    let claude = app.set.claude && asserting_ai.contains(mac.CLAUDE_APP)
+    let chatgpt = app.set.chatgpt && (asserting_ai.contains(mac.CHATGPT_APP) || asserting_ai.contains(mac.CHATGPT_LEGACY_APP))
+    let opencode_desk_running = app.set.opencode && running_ai.contains(mac.OPENCODE_APP)
+    let opencode_desk_asserting = app.set.opencode && asserting_ai.contains(mac.OPENCODE_APP)
+    let assertions_live = running_ai.len() > 0
+    if watch.opencode {
+        let fallback_changed = opencode_desk_asserting != (app.w.opencode == .Working { threads: -1 })
+        read_opencode(mut app, now, fresh, fallback_changed, opencode_desk_running, opencode_desk_asserting)
+    } else {
+        forget_opencode(mut app)
+    }
     let (displays, mirroring) = if watch.displays { mac.displays() } else { (1i64, false) }
     if watch.cpu && now - app.load_at >= 10 {
         let load = mac.load()
@@ -279,6 +313,11 @@ priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
         idle: if watch.idle { mac.idle_seconds() } else { 0 }
         t3: if watch.t3 { app.w.t3.clone() } else { .Absent }
         t3_due: if watch.t3 { t3_due(app) } else { Option<i64>.None }
+        opencode: if watch.opencode { app.w.opencode.clone() } else { .Absent }
+        opencode_due: if watch.opencode { opencode_due(app) } else { Option<i64>.None }
+        claude
+        chatgpt
+        assertions_live
         apps: if watch.apps { [a.id.clone() for a in mac.running_apps(false)] } else { [] }
         front: if watch.front { mac.front_app() } else { "" }
         locked: watch.idle && mac.screen_locked()
@@ -358,6 +397,25 @@ priv fn read_t3(mut app: App, now: i64, fresh: bool) needs { Mac } {
 priv fn forget_t3(mut app: App) needs { mac.Dispatch, Callbacks } {
     if app.t3_wake is .Some(w) { w.end(Callbacks.close()) }
     app.t3_wake = .None
+}
+
+priv fn opencode_due(app: App) -> Option<i64> { core.t3_due(app.w.opencode, app.opencode_read_at, app.opencode_wrote, app.opencode_wake.is_some()) }
+
+priv fn read_opencode(mut app: App, now: i64, fresh: bool, changed: bool, desktop_running: bool, desktop_asserting: bool) needs { Mac } {
+    let age = now - app.opencode_read_at
+    let due = match opencode_due(app) { .Some(at) => now >= at, .None => false }
+    if app.opencode_read_at != 0 && age >= 0 && !due && !(fresh && age >= 5) && !changed { return }
+    if app.opencode_wake.is_none() { app.opencode_wake = mac.wake_on_opencode(app.opencode_data, Callbacks.opencode(), app.me) }
+    app.w.opencode = mac.opencode_state(app.opencode_data, app.opencode_state, desktop_running, desktop_asserting, app.opencode_test)
+    app.opencode_read_at = now
+    app.opencode_wrote = false
+    let quiet = if app.w.opencode is .Working { threads } { threads == 0 } else { false }
+    if !quiet { forget_opencode(mut app) }
+}
+
+priv fn forget_opencode(mut app: App) needs { mac.Dispatch, Callbacks } {
+    if app.opencode_wake is .Some(w) { w.end(Callbacks.close()) }
+    app.opencode_wake = .None
 }
 
 /// Steps the rules and makes the assertions, the menu bar and the timer match.
@@ -443,7 +501,8 @@ priv fn perform(mut app: App, a: core.Action) needs { Mac } {
 
 pub fn problems(app: App) -> Vec<str> {
     let t3 = if app.w.t3 is .Unreadable { why } { "T3 Code's state can't be read: $why" } else { "" }
-    [p.clone() for p in [app.key_problem.clone(), app.file_problem.clone(), app.socket_problem.clone(), t3, app.lid_problem.clone(), app.act_problem.clone(), app.wifi_problem.clone()] if !p.is_empty()]
+    let opencode = if app.w.opencode is .Unreadable { why } { "OpenCode's state can't be read: $why" } else { "" }
+    [p.clone() for p in [app.key_problem.clone(), app.file_problem.clone(), app.socket_problem.clone(), t3, opencode, app.lid_problem.clone(), app.act_problem.clone(), app.wifi_problem.clone()] if !p.is_empty()]
 }
 
 priv fn fill(mut app: App) needs { mac.Rt, mac.Kit } {
@@ -469,6 +528,18 @@ pub fn lid(home: str) -> mac.Lid needs { std.sys.Env } {
 pub fn t3_home() -> str needs { std.sys.Env } {
     if std.sys.Env.var("COFFINATE_T3") is .Some(dir) { return dir }
     std.path.join(std.sys.home_dir() ?? "/", ".t3/userdata")
+}
+
+/// OpenCode's `(data, state, test_mode)`, using `$COFFINATE_OPENCODE` in tests.
+pub fn opencode_paths() -> (str, str, bool) needs { std.sys.Env } {
+    if std.sys.Env.var("COFFINATE_OPENCODE") is .Some(dir) { return (dir.clone(), dir, true) }
+    let root = std.sys.home_dir() ?? "/"
+    (std.path.join(root, ".local/share/opencode"), std.path.join(root, ".local/state/opencode"), false)
+}
+
+/// Fake app assertions file in tests, empty in normal use.
+pub fn assertions_fake() -> str needs { std.sys.Env } {
+    std.sys.Env.var("COFFINATE_ASSERTIONS") ?? ""
 }
 
 pub fn socket_path(home: str) -> str { std.path.join(home, "coffinate.sock") }

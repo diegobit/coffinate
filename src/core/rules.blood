@@ -42,6 +42,15 @@ pub struct State {
     pub t3_busy_at: Option<i64> = .None
     /// Turned off by hand until T3 Code goes quiet.
     pub t3_muted: bool = false
+    /// When OpenCode last had a session at work.
+    pub opencode_busy_at: Option<i64> = .None
+    pub opencode_muted: bool = false
+    /// When Claude Desktop last held a sleep assertion.
+    pub claude_busy_at: Option<i64> = .None
+    pub claude_muted: bool = false
+    /// When ChatGPT last held a sleep assertion.
+    pub chatgpt_busy_at: Option<i64> = .None
+    pub chatgpt_muted: bool = false
     /// Triggers in force, by name.
     pub active: Vec<str> = []
     /// Triggers turned off by hand until their conditions lapse.
@@ -74,7 +83,7 @@ pub enum Action {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Kind { Session, Hold, T3, Trigger }
+pub enum Kind { Session, Hold, T3, OpenCode, Claude, ChatGPT, Trigger }
 
 /// One thing that keeps the Mac awake now.
 @derive(Eq, Show)
@@ -102,17 +111,26 @@ pub fn held_back(set: Settings, w: World) -> Option<str> {
     .None
 }
 
-priv fn t3_active(st: State, set: Settings, w: World) -> bool {
-    if !set.t3 || st.t3_muted { return false }
-    match w.t3 {
+priv fn db_work_active(on: bool, muted: bool, busy_at: Option<i64>, work: T3, grace: i64, now: i64) -> bool {
+    if !on || muted { return false }
+    match work {
         .Working { threads } => {
-            if threads > 0 { return true }
-            match st.t3_busy_at {
-                .Some(at) => w.now < at + set.t3_grace_minutes * MINUTE
+            if threads != 0 { return true }
+            match busy_at {
+                .Some(at) => now < at + grace * MINUTE
                 .None => false
             }
         }
         .Absent | .Stopped | .Unreadable { .. } => false
+    }
+}
+
+priv fn flag_work_active(on: bool, muted: bool, busy_at: Option<i64>, busy: bool, grace: i64, now: i64) -> bool {
+    if !on || muted { return false }
+    if busy { return true }
+    match busy_at {
+        .Some(at) => now < at + grace * MINUTE
+        .None => false
     }
 }
 
@@ -138,12 +156,27 @@ pub fn reasons(st: State, set: Settings, w: World) -> Vec<Reason> {
     for h in st.holds {
         out.push(Reason { kind: .Hold, name: h.name.clone(), until: h.until, display: false })
     }
-    if t3_active(st, set, w) {
+    if db_work_active(set.t3, st.t3_muted, st.t3_busy_at, w.t3, set.t3_grace_minutes, w.now) {
         let name = match w.t3 {
             .Working { threads } => if threads == 0 { "T3 Code just finished" } else if threads == 1 { "T3 Code, 1 thread" } else { "T3 Code, $threads threads" }
             .Absent | .Stopped | .Unreadable { .. } => "T3 Code"
         }
         out.push(Reason { kind: .T3, name, until: .None, display: false })
+    }
+    if db_work_active(set.opencode, st.opencode_muted, st.opencode_busy_at, w.opencode, set.t3_grace_minutes, w.now) {
+        let name = match w.opencode {
+            .Working { threads } => if threads == 0 { "OpenCode just finished" } else if threads < 0 { "OpenCode" } else if threads == 1 { "OpenCode, 1 session" } else { "OpenCode, $threads sessions" }
+            .Absent | .Stopped | .Unreadable { .. } => "OpenCode"
+        }
+        out.push(Reason { kind: .OpenCode, name, until: .None, display: false })
+    }
+    if flag_work_active(set.claude, st.claude_muted, st.claude_busy_at, w.claude, set.t3_grace_minutes, w.now) {
+        let name = if w.claude { "Claude Desktop" } else { "Claude Desktop just finished" }
+        out.push(Reason { kind: .Claude, name, until: .None, display: false })
+    }
+    if flag_work_active(set.chatgpt, st.chatgpt_muted, st.chatgpt_busy_at, w.chatgpt, set.t3_grace_minutes, w.now) {
+        let name = if w.chatgpt { "ChatGPT" } else { "ChatGPT just finished" }
+        out.push(Reason { kind: .ChatGPT, name, until: .None, display: false })
     }
     for t in set.triggers {
         if st.active.contains(t.name) {
@@ -205,7 +238,13 @@ pub fn turn_off(mut st: State, w: World) {
     st.session = .None
     st.holds.clear()
     st.t3_busy_at = .None
-    if w.t3 is .Working { threads } { if threads > 0 { st.t3_muted = true } }
+    if w.t3 is .Working { threads } { if threads != 0 { st.t3_muted = true } }
+    st.opencode_busy_at = .None
+    if w.opencode is .Working { threads } { if threads != 0 { st.opencode_muted = true } }
+    st.claude_busy_at = .None
+    if w.claude { st.claude_muted = true }
+    st.chatgpt_busy_at = .None
+    if w.chatgpt { st.chatgpt_muted = true }
     for name in st.active.clone() { if !st.muted.contains(name) { st.muted.push(name.clone()) } }
     st.active.clear()
 }
@@ -250,6 +289,7 @@ pub fn step(mut st: State, set: Settings, w: World) -> Vec<Action> {
     out.append_move(step_session(mut st, held, w))
     st.holds.retain { h => match h.until { .Some(at) => at > w.now, .None => true } }
     step_t3(mut st, w)
+    step_ai(mut st, w)
     out.append_move(step_triggers(mut st, set, w, held.is_some()))
     if attended(st, set, w) { out.append_move(step_idle(mut st, set, w)) }
     out.append_move(step_lid(mut st, set, w))
@@ -293,7 +333,7 @@ priv fn step_session(mut st: State, held: Option<str>, w: World) -> Vec<Action> 
 priv fn step_t3(mut st: State, w: World) {
     match w.t3 {
         .Working { threads } => {
-            if threads > 0 {
+            if threads != 0 {
                 if !st.t3_muted { st.t3_busy_at = .Some(w.now) }
             } else {
                 st.t3_muted = false
@@ -304,6 +344,32 @@ priv fn step_t3(mut st: State, w: World) {
             st.t3_busy_at = .None
             st.t3_muted = false
         }
+    }
+}
+
+priv fn step_ai(mut st: State, w: World) {
+    match w.opencode {
+        .Working { threads } => {
+            if threads != 0 {
+                if !st.opencode_muted { st.opencode_busy_at = .Some(w.now) }
+            } else {
+                st.opencode_muted = false
+            }
+        }
+        .Absent | .Stopped | .Unreadable { .. } => {
+            st.opencode_busy_at = .None
+            st.opencode_muted = false
+        }
+    }
+    if w.claude {
+        if !st.claude_muted { st.claude_busy_at = .Some(w.now) }
+    } else {
+        st.claude_muted = false
+    }
+    if w.chatgpt {
+        if !st.chatgpt_muted { st.chatgpt_busy_at = .Some(w.now) }
+    } else {
+        st.chatgpt_muted = false
     }
 }
 
@@ -434,7 +500,8 @@ priv fn step_drives(mut st: State, set: Settings, w: World) -> Vec<Action> {
 // What to read, and when to look again
 
 pub fn watches(st: State, set: Settings) -> Watches {
-    let out = Watches { t3: set.t3, lid: set.lid }
+    let assertions = set.claude || set.chatgpt || set.opencode
+    let out = Watches { t3: set.t3, opencode: set.opencode, assertions, apps: assertions, lid: set.lid }
     if st.session is .Some(s) {
         if s.until is .App { .. } { out.apps = true }
         if s.until is .File { .. } { out.file = true }
@@ -483,9 +550,38 @@ pub fn next_check(st: State, set: Settings, w: World) -> Option<i64> {
     if set.t3 {
         if w.t3_due is .Some(at) { times.push(at) }
         if w.t3 is .Working { threads } {
-            if threads == 0 { if st.t3_busy_at is .Some(at) { times.push(at + set.t3_grace_minutes * MINUTE) } }
+            if threads == 0 {
+                if st.t3_busy_at is .Some(at) {
+                    let end = at + set.t3_grace_minutes * MINUTE
+                    if end > w.now { times.push(end) }
+                }
+            }
         }
     }
+    if set.opencode {
+        if w.opencode_due is .Some(at) { times.push(at) }
+        if w.opencode is .Working { threads } {
+            if threads == 0 {
+                if st.opencode_busy_at is .Some(at) {
+                    let end = at + set.t3_grace_minutes * MINUTE
+                    if end > w.now { times.push(end) }
+                }
+            }
+        }
+    }
+    if set.claude && !w.claude {
+        if st.claude_busy_at is .Some(at) {
+            let end = at + set.t3_grace_minutes * MINUTE
+            if end > w.now { times.push(end) }
+        }
+    }
+    if set.chatgpt && !w.chatgpt {
+        if st.chatgpt_busy_at is .Some(at) {
+            let end = at + set.t3_grace_minutes * MINUTE
+            if end > w.now { times.push(end) }
+        }
+    }
+    if w.assertions_live { times.push(w.now + POLL) }
     if attended(st, set, w) {
         // Past the threshold, look now and then for input that starts the count again.
         if set.lock_minutes > 0 { times.push(soon(st, w, set.lock_minutes)) }

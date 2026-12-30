@@ -78,6 +78,7 @@ pub extern service Kit {
     @objc("frontmostApplication") fn front_app(w: Obj) -> Option<Obj>
     @objc("bundleIdentifier") fn bundle_id(a: Obj) -> Option<Obj>
     @objc("localizedName") fn app_name(a: Obj) -> Option<Obj>
+    @objc("processIdentifier") fn pid(a: Obj) -> i32
     @objc("activationPolicy") fn activation_policy(a: Obj) -> i64
     @objc_class("NSProcessInfo") fn ns_process_info() -> Obj
     @objc("processInfo") fn process_info(c: Obj) -> Obj

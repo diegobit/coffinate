@@ -3,7 +3,36 @@ namespace mac
 
 pub extern service Proc {
     fn info(pid: i32, flavor: i32, arg: u64, mut into: [u8]) -> i32 = "proc_pidinfo"
+    fn list_pids(@ptr mut into: [i32], bytes: i32) -> i32 = "proc_listallpids"
+    fn proc_name(pid: i32, @ptr mut into: [u8], bytes: u32) -> i32 = "proc_name"
     fn access(path: std.ffi.CStr, mode: i32) -> i32 = "access"
+}
+
+/// Whether any live process on this Mac has one of `names` as its process name.
+pub fn has_process(names: Vec<str>) -> bool needs { Proc } {
+    if names.is_empty() { return false }
+    let pids: [i32; 4096] = [0i32; 4096]
+    let n = Proc.list_pids(mut pids, 4096 * 4)
+    if n <= 0 { return false }
+    let limit = std.num.min(n.to_u64(), 4096)
+    let buf: [u8; 64] = [0u8; 64]
+    for i in 0..limit {
+        let pid = pids[i]
+        if pid > 1 {
+            let len = Proc.proc_name(pid, mut buf, 64)
+            if len > 0 {
+                let b = std.bytes.Bytes.new()
+                let upto = std.num.min(len.to_u64(), 64)
+                for j in 0..upto {
+                    if buf[j] == 0 { break }
+                    b.push_byte(buf[j])
+                }
+                let pname = try { b.into_str()? } catch { _ => "" }
+                if names.contains(pname) { return true }
+            }
+        }
+    }
+    false
 }
 
 /// When process `pid` started, in seconds since 1970; `.None` once it has ended.

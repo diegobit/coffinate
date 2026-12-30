@@ -62,6 +62,15 @@ pub struct World {
     pub t3: T3 = .Absent
     /// When `t3` must be read again.
     pub t3_due: Option<i64> = .None
+    pub opencode: T3 = .Absent
+    /// When `opencode` must be read again.
+    pub opencode_due: Option<i64> = .None
+    /// Whether Claude Desktop holds a macOS sleep assertion.
+    pub claude: bool = false
+    /// Whether ChatGPT app holds a macOS sleep assertion.
+    pub chatgpt: bool = false
+    /// Whether any watched app checked via macOS power assertions is running.
+    pub assertions_live: bool = false
     pub file: FileState = FileState { exists: false, size: 0 }
 }
 
@@ -79,6 +88,8 @@ pub struct Watches {
     pub cpu: bool = false
     pub idle: bool = false
     pub t3: bool = false
+    pub opencode: bool = false
+    pub assertions: bool = false
     pub file: bool = false
     pub lid: bool = false
 }

@@ -5,6 +5,7 @@ pub extern service Power {
     fn assert(kind: Obj, name: Obj, details: Option<Obj>, reason: Option<Obj>, bundle: Option<Obj>, timeout: f64, at_timeout: Option<Obj>, mut id: u32) -> i32 =
         "IOPMAssertionCreateWithDescription"
     fn drop_assertion(id: u32) -> i32 = "IOPMAssertionRelease"
+    fn assertions_by_process(mut out: u64) -> i32 = "IOPMCopyAssertionsByProcess"
     fn info() -> Option<Obj> = "IOPSCopyPowerSourcesInfo"
     fn list(info: Obj) -> Option<Obj> = "IOPSCopyPowerSourcesList"
     fn describe(info: Obj, source: Obj) -> Option<Obj> = "IOPSGetPowerSourceDescription"
@@ -57,3 +58,73 @@ pub fn supply() -> Supply needs { Rt, Kit, Power } {
 
 /// Seconds since the last key, click or pointer movement.
 pub fn idle_seconds() -> i64 needs { Power } { Power.idle(0, 0xFFFF_FFFF).to_i64() }
+
+priv fn is_sleep_assertion(kind: str) -> bool {
+    kind == "PreventUserIdleSystemSleep"
+        || kind == "NoIdleSleepAssertion"
+        || kind == "PreventUserIdleDisplaySleep"
+        || kind == "NoDisplaySleepAssertion"
+        || kind == "PreventSystemSleep"
+}
+
+priv fn dict_pid_asserting(dict: Obj, pid: i64) -> bool needs { Kit } {
+    let .Some(list) = Kit.value(dict, Kit.number_from(Kit.ns_number(), pid)) else { return false }
+    for i in 0..Kit.count(list) {
+        let entry = Kit.at(list, i)
+        if is_sleep_assertion(text_of(Kit.value(entry, ns("AssertType")))) { return true }
+    }
+    false
+}
+
+/// Whether process `pid` currently holds a macOS sleep-preventing power assertion.
+pub fn pid_asserting(pid: i64) -> bool needs { Rt, Kit, Power } {
+    if pid <= 0 { return false }
+    let raw: u64 = 0
+    if Power.assertions_by_process(mut raw) != 0 || raw == 0 { return false }
+    let dict = Obj { raw }
+    let out = dict_pid_asserting(dict, pid)
+    Rt.release(dict)
+    out
+}
+
+/// For the bundle IDs in `wanted`, returns `(running, asserting)` using macOS's public IOKit
+/// assertions table (or `fake_path` in tests, lines of `<bundle_id> <0|1>`).
+pub fn app_assertions(wanted: Vec<str>, fake_path: str) -> (Vec<str>, Vec<str>) needs { Rt, Kit, Power, std.sys.Fs } {
+    let running: Vec<str> = []
+    let asserting: Vec<str> = []
+    if wanted.is_empty() { return (running, asserting) }
+    if !fake_path.is_empty() {
+        let text = std.sys.Fs.read_text(fake_path) ?? ""
+        for raw_line in text.split("\n") {
+            let line = raw_line.trim()
+            if !line.is_empty() {
+                let parts = line.split(" ")
+                let id = parts[0].clone()
+                if wanted.contains(id) {
+                    if !running.contains(id) { running.push(id.clone()) }
+                    if parts.len() >= 2 && parts[1] == "1" && !asserting.contains(id) { asserting.push(id) }
+                }
+            }
+        }
+        return (running, asserting)
+    }
+    let pids: Vec<(str, i64)> = []
+    let apps = Kit.running_apps(Kit.shared_workspace(Kit.ns_workspace()))
+    for i in 0..Kit.count(apps) {
+        let a = Kit.at(apps, i)
+        let id = text_of(Kit.bundle_id(a))
+        if wanted.contains(id) {
+            if !running.contains(id) { running.push(id.clone()) }
+            pids.push((id, Kit.pid(a).to_i64()))
+        }
+    }
+    if pids.is_empty() { return (running, asserting) }
+    let raw: u64 = 0
+    if Power.assertions_by_process(mut raw) != 0 || raw == 0 { return (running, asserting) }
+    let dict = Obj { raw }
+    for p in pids {
+        if dict_pid_asserting(dict, p.1) && !asserting.contains(p.0) { asserting.push(p.0.clone()) }
+    }
+    Rt.release(dict)
+    (running, asserting)
+}

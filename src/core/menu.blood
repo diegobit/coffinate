@@ -75,8 +75,7 @@ pub fn headline(st: State, set: Settings, w: World) -> str {
 priv fn describe(r: Reason, w: World) -> str {
     let what = match r.kind {
         .Session => if r.name.is_empty() { "session" } else { r.name.clone() }
-        .Hold => r.name.clone()
-        .T3 => r.name.clone()
+        .Hold | .T3 | .OpenCode | .Claude | .ChatGPT => r.name.clone()
         .Trigger => "trigger ${r.name}"
     }
     if r.until is .Some(at) { "$what, ${long_left(at - w.now)} left" } else { what }
@@ -104,13 +103,22 @@ pub fn menu(st: State, set: Settings, w: World, extras: Extras) -> Vec<Item> {
     if ends { out.push(submenu("Extend by", [pick(long_left(m * MINUTE), .Extend { minutes: m }) for m in LENGTHS])) }
     out.push(line())
     out.push(choose("Allow Display Sleep", set.display_sleep, Settings { display_sleep: !set.display_sleep, ..set.clone() }))
-    out.push(choose("Stay Awake While T3 Code Works", set.t3, Settings { t3: !set.t3, ..set.clone() }))
+    out.push(submenu("Stay Awake While Working", working_items(set)))
     out.push(submenu("Triggers", trigger_items(set)))
     out.push(submenu("Drive Alive", drive_items(set)))
     out.push(submenu("Settings", settings_items(set, extras)))
     out.push(line())
     out.push(pick("Quit Coffinate", .Quit))
     out
+}
+
+priv fn working_items(set: Settings) -> Vec<Item> {
+    [
+        choose("T3 Code", set.t3, Settings { t3: !set.t3, ..set.clone() }),
+        choose("OpenCode", set.opencode, Settings { opencode: !set.opencode, ..set.clone() }),
+        choose("Claude Desktop", set.claude, Settings { claude: !set.claude, ..set.clone() }),
+        choose("ChatGPT", set.chatgpt, Settings { chatgpt: !set.chatgpt, ..set.clone() }),
+    ]
 }
 
 priv fn default_title(set: Settings) -> str {

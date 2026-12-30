@@ -508,8 +508,11 @@ test "heat or a battery under 20% ends the closed lid, not the session" {
 
 test "only what the rules use is watched" {
     let st = State {}
-    let set = Settings { t3: false }
+    let set = Settings { t3: false, opencode: false, claude: false, chatgpt: false }
     assert watches(st, set) == Watches {}
+    set.claude = true
+    assert watches(st, set).assertions && watches(st, set).apps && !watches(st, set).opencode
+    set.claude = false
     set.lock_minutes = 5
     assert !watches(st, set).idle
     start(mut st, set, plugged(), .Forever)
@@ -550,4 +553,81 @@ test "T3 Code is read again only when something can have changed" {
     assert t3_due(.Stopped, 1000, false, false) == .Some(1300)
     assert t3_due(.Unreadable { why: "x" }, 1000, false, false) == .Some(1300)
     assert t3_due(.Absent, 1000, false, false) == .None
+}
+
+test "OpenCode keeps the Mac awake while sessions run, plus a margin, and mutes on Turn Off" {
+    let st = State {}
+    let set = Settings { t3: false, claude: false, chatgpt: false }
+    let w = plugged()
+    w.opencode = .Working { threads: 2 }
+    let _ = step(mut st, set, w)
+    assert reasons(st, set, w)[0].name == "OpenCode, 2 sessions"
+    assert !wanted(st, set, w).display
+    w.opencode = .Working { threads: 0 }
+    w.now = NOW + 299
+    let _ = step(mut st, set, w)
+    assert awake(st, set, w)
+    assert reasons(st, set, w)[0].name == "OpenCode just finished"
+    assert next_check(st, set, w) == .Some(NOW + 300)
+    w.now = NOW + 300
+    let _ = step(mut st, set, w)
+    assert !awake(st, set, w)
+    assert next_check(st, set, w).is_none()
+    // Assertion fallback (-1) shows plain "OpenCode" and respects Turn Off.
+    w.opencode = .Working { threads: -1 }
+    let _ = step(mut st, set, w)
+    assert reasons(st, set, w)[0].name == "OpenCode"
+    turn_off(mut st, w)
+    let _ = step(mut st, set, w)
+    assert !awake(st, set, w)
+    w.opencode = .Working { threads: 0 }
+    let _ = step(mut st, set, w)
+    w.opencode = .Working { threads: 1 }
+    let _ = step(mut st, set, w)
+    assert awake(st, set, w) && reasons(st, set, w)[0].name == "OpenCode, 1 session"
+}
+
+test "Claude Desktop and ChatGPT keep the Mac awake via assertions, with margin, battery floor and zero polling when closed" {
+    let st = State {}
+    let set = Settings { t3: false, opencode: false }
+    let w = plugged()
+    // Closed: no polling.
+    assert !w.assertions_live
+    assert next_check(st, set, w).is_none()
+    // Running and asserting.
+    w.assertions_live = true
+    w.claude = true
+    w.chatgpt = true
+    let _ = step(mut st, set, w)
+    let r = reasons(st, set, w)
+    assert r.len() == 2 && r[0].name == "Claude Desktop" && r[1].name == "ChatGPT"
+    assert !wanted(st, set, w).display
+    assert next_check(st, set, w) == .Some(NOW + POLL)
+    // Low battery holds both back.
+    w.plugged = false
+    w.battery = .Some(9)
+    assert !awake(st, set, w)
+    w.plugged = true
+    // Release -> grace period, then quiet.
+    w.claude = false
+    w.chatgpt = false
+    w.assertions_live = false
+    w.now = NOW + 299
+    let _ = step(mut st, set, w)
+    assert awake(st, set, w) && next_check(st, set, w) == .Some(NOW + 300)
+    w.now = NOW + 300
+    let _ = step(mut st, set, w)
+    assert !awake(st, set, w) && next_check(st, set, w).is_none()
+    // Turn Off mutes until idle and active again.
+    w.chatgpt = true
+    let _ = step(mut st, set, w)
+    assert awake(st, set, w)
+    turn_off(mut st, w)
+    let _ = step(mut st, set, w)
+    assert !awake(st, set, w)
+    w.chatgpt = false
+    let _ = step(mut st, set, w)
+    w.chatgpt = true
+    let _ = step(mut st, set, w)
+    assert awake(st, set, w)
 }

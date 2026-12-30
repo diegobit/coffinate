@@ -44,3 +44,15 @@ test "load is the busy share, across a wrap" {
     assert load_between(Load { busy: 0xFFFF_FFF0, all: 0xFFFF_FF00 }, Load { busy: 0x10, all: 0x0 }) == 12
     assert load_between(Load { busy: 5, all: 5 }, Load { busy: 5, all: 5 }) == 0
 }
+
+test "IOPMCopyAssertionsByProcess sees our own sleep assertion" {
+    provide { Rt, Kit, Power, std.sys.SystemProcess } {
+        let me = std.sys.Process.pid().to_i64()
+        assert !pid_asserting(me)
+        let .Some(a) = Assertion.new(false, "Coffinate test", .None, 0) else { return assert false }
+        let seen = pid_asserting(me)
+        a.end()
+        assert seen
+        assert !pid_asserting(me)
+    }
+}

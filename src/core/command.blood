@@ -122,7 +122,7 @@ pub fn status(st: State, set: Settings, w: World, problems: Vec<str>) -> Status 
 }
 
 priv fn kind_name(k: Kind) -> str {
-    match k { .Session => "session", .Hold => "hold", .T3 => "t3", .Trigger => "trigger" }
+    match k { .Session => "session", .Hold => "hold", .T3 => "t3", .OpenCode => "opencode", .Claude => "claude", .ChatGPT => "chatgpt", .Trigger => "trigger" }
 }
 
 /// Does what a command asks. The answer's `text` is what the terminal shows.

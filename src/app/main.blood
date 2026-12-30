@@ -145,6 +145,11 @@ pub fn on_t3(context: Option<std.ffi.Ptr<u8>>) {
     provide { std.Unsafe, Mac } { if context is .Some(p) { deliver(p.raw(), .T3Wrote) } }
 }
 
+@c_fn("coffinate_opencode")
+pub fn on_opencode(context: Option<std.ffi.Ptr<u8>>) {
+    provide { std.Unsafe, Mac } { if context is .Some(p) { deliver(p.raw(), .OpenCodeWrote) } }
+}
+
 @c_fn("coffinate_usb")
 pub fn on_usb(context: Option<std.ffi.Ptr<u8>>, iterator: u32) {
     provide { std.Unsafe, Mac } {
@@ -214,6 +219,7 @@ pub extern service Callbacks {
     @c_symbol("coffinate_tick_c") fn tick_c() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
     @c_symbol("coffinate_knock") fn knock() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
     @c_symbol("coffinate_t3") fn t3() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
+    @c_symbol("coffinate_opencode") fn opencode() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
     @c_symbol("coffinate_usb") fn usb() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, u32) -> ()>
     @c_symbol("coffinate_audio") fn audio() -> std.ffi.CFn<fn(std.ffi.Ptr<u64>, u32, u64) -> ()>
     @c_symbol("coffinate_wifi") fn wifi() -> std.ffi.CFn<fn(u64, u64, Option<std.ffi.Ptr<u8>>) -> ()>
@@ -269,8 +275,10 @@ priv fn run_app() -> u8 needs { std.Unsafe, Mac } {
     mac.Kit.set_menu(item, menu)
 
     let (set, file_problem) = load_settings(folder)
+    let (opencode_data, opencode_state, opencode_test) = opencode_paths()
     let app = App { st: core.State {}, set, w: core.World {}, home: folder.clone(), dry: std.sys.Env.var("COFFINATE_DRY_RUN") == .Some("1"),
-        target, item, menu, open_icon, closed_icon, file_problem, t3_home: t3_home(), lid: lid(folder) }
+        target, item, menu, open_icon, closed_icon, file_problem, t3_home: t3_home(), opencode_data, opencode_state, opencode_test,
+        assertions_fake: assertions_fake(), lid: lid(folder) }
     bind_key(mut app)
     let _ = try std.sys.Fs.make_dir_all(folder)
     let _ = try std.sys.Fs.remove(socket_path(folder))
