@@ -1,4 +1,4 @@
-namespace coffinate.core
+namespace core
 
 test "lengths read as minutes, hours and seconds" {
     assert parse_length("90")? == 5400

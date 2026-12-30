@@ -1,0 +1,56 @@
+/// One system-wide shortcut, through Carbon: it needs no permission, unlike an event tap.
+namespace mac
+
+@derive(Copy)
+@repr(C) pub struct HotKeyId { signature: u32, id: u32 }
+@derive(Copy)
+@repr(C) pub struct EventKind { class: u32, kind: u32 }
+
+
+pub extern service Carbon {
+    fn target() -> Obj = "GetApplicationEventTarget"
+    fn install(target: Obj, f: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>) -> i32>, count: u64, kinds: EventKind, h: Option<std.ffi.Ptr<u8>>, out: Option<Obj>) -> i32 = "InstallEventHandler"
+    fn register(key: u32, mods: u32, move id: HotKeyId, target: Obj, options: u32, mut out: u64) -> i32 = "RegisterEventHotKey"
+    fn unregister(key: Obj) -> i32 = "UnregisterEventHotKey"
+}
+
+/// Carbon's modifier bits for AppKit's flags.
+pub fn carbon_mods(flags: u64) -> i64 {
+    let out: i64 = 0
+    if flags & 0x10_0000 != 0 { out += 0x100 }
+    if flags & 0x2_0000 != 0 { out += 0x200 }
+    if flags & 0x8_0000 != 0 { out += 0x800 }
+    if flags & 0x4_0000 != 0 { out += 0x1000 }
+    out
+}
+
+/// `⌃⌥⇧⌘K`.
+pub fn key_label(mods: i64, text: str, code: i64) -> str {
+    let out = ""
+    if mods & 0x1000 != 0 { out.push("⌃") }
+    if mods & 0x800 != 0 { out.push("⌥") }
+    if mods & 0x200 != 0 { out.push("⇧") }
+    if mods & 0x100 != 0 { out.push("⌘") }
+    if code == 49 {
+        out.push("Space")
+    } else if text.len() == 1 && text.byte(0) > ' ' && text.byte(0) < 127 {
+        out.push(std.text.ascii_upper_str(text))
+    } else {
+        out.push("key $code")
+    }
+    out
+}
+
+pub fn listen_keys(f: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>) -> i32>, h: Option<std.ffi.Ptr<u8>>) needs { Carbon } {
+    // 'keyb', kEventHotKeyPressed.
+    let _ = Carbon.install(Carbon.target(), f, 1, EventKind { class: 0x6B65_7962, kind: 5 }, h, .None)
+}
+
+/// `.None` when macOS or another app has the combination to itself.
+pub fn register_key(key: i64, mods: i64) -> Option<Obj> needs { Carbon } {
+    let out: u64 = 0
+    let rc = Carbon.register(key.to_u32(), mods.to_u32(), HotKeyId { signature: 0x434F_4646, id: 1 }, Carbon.target(), 0, mut out)
+    if rc == 0 && out != 0 { .Some(Obj { raw: out }) } else { .None }
+}
+
+pub fn unregister_key(key: Obj) needs { Carbon } { let _ = Carbon.unregister(key) }

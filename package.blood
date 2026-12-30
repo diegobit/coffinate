@@ -6,4 +6,8 @@ Package {
     toolchain: "0.0.28"
     entry: "coffinate.main"
     src: "src"
+    ffi: Ffi {
+        symbols: ["*"]
+        macos: Link { frameworks: ["AppKit", "Foundation", "IOKit", "CoreFoundation", "CoreGraphics", "Carbon", "ServiceManagement"] }
+    }
 }

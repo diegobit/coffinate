@@ -1,0 +1,197 @@
+/// Objective-C and CoreFoundation from Blood, without a line of Objective-C.
+///
+/// Blood's own `objc` package can't be added as a dependency yet (`blood check` refuses the
+/// `std.Unsafe` it needs), so this file has the little that Coffinate uses. Everything here runs on
+/// the main thread, inside an autorelease pool that AppKit keeps.
+namespace mac
+
+/// An Objective-C object, a class or a CoreFoundation value. Not owned: call `Kit.retain` to keep it.
+@derive(Copy, Eq)
+@repr(transparent) pub struct Obj { priv raw: u64 }
+@derive(Copy)
+@repr(transparent) pub struct Sel { priv raw: u64 }
+
+@derive(Copy)
+@repr(C) pub struct Size { pub width: f64, pub height: f64 }
+@derive(Copy)
+@repr(C) pub struct Rect { pub x: f64, pub y: f64, pub width: f64, pub height: f64 }
+
+
+pub extern service Rt {
+    fn sel(name: std.ffi.CStr) -> Sel = "sel_registerName"
+    fn class(name: std.ffi.CStr) -> Option<Obj> = "objc_getClass"
+    fn allocate_class(parent: Obj, name: std.ffi.CStr, extra: u64) -> Option<Obj> = "objc_allocateClassPair"
+    fn register_class(cls: Obj) = "objc_registerClassPair"
+    fn add_method(cls: Obj, sel: Sel, imp: std.ffi.CFn<fn(Obj, Sel, Option<Obj>) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
+    fn create(cls: Obj, extra: u64) -> Option<Obj> = "class_createInstance"
+    fn extra(obj: Obj) -> std.ffi.MutPtr<u64> = "object_getIndexedIvars"
+    fn release(obj: Obj) = "CFRelease"
+}
+
+/// The messages Coffinate sends. The object comes first, as in Objective-C.
+pub extern service Kit {
+    // Foundation
+    @objc_class("NSString") fn ns_string() -> Obj
+    @objc("stringWithUTF8String:") fn string(c: Obj, s: std.ffi.CStr) -> Option<Obj>
+    @objc("UTF8String") fn utf8(s: Obj) -> Option<str>
+    @objc("retain") fn retain(o: Obj) -> Obj
+    @objc("new") fn make(c: Obj) -> Obj
+    @objc("alloc") fn alloc(c: Obj) -> Obj
+    @objc("count") fn count(o: Obj) -> u64
+    @objc("objectAtIndex:") fn at(o: Obj, i: u64) -> Obj
+    @objc("objectForKey:") fn value(o: Obj, key: Obj) -> Option<Obj>
+    @objc("longLongValue") fn integer(o: Obj) -> i64
+    @objc("name") fn name(o: Obj) -> Obj
+    @objc_class("NSData") fn ns_data() -> Obj
+    @objc("dataWithBytes:length:") fn data(c: Obj, bytes: [u8]) -> Obj
+    @objc_class("NSTimeZone") fn ns_time_zone() -> Obj
+    @objc("localTimeZone") fn local_zone(c: Obj) -> Obj
+    @objc("secondsFromGMT") fn offset(z: Obj) -> i64
+    @objc_class("NSTimer") fn ns_timer() -> Obj
+    @objc("timerWithTimeInterval:target:selector:userInfo:repeats:")
+    fn timer(c: Obj, after: f64, target: Obj, sel: Sel, info: Option<Obj>, repeats: bool) -> Obj
+    @objc("setTolerance:") fn set_tolerance(t: Obj, seconds: f64)
+    @objc("invalidate") fn invalidate(t: Obj)
+    @objc_class("NSRunLoop") fn ns_run_loop() -> Obj
+    @objc("mainRunLoop") fn main_run_loop(c: Obj) -> Obj
+    @objc("addTimer:forMode:") fn add_timer(l: Obj, t: Obj, mode: Obj)
+    @objc_class("NSNotificationCenter") fn ns_notification_center() -> Obj
+    @objc("defaultCenter") fn default_center(c: Obj) -> Obj
+    @objc("addObserver:selector:name:object:") fn observe(c: Obj, who: Obj, sel: Sel, name: Obj, of: Option<Obj>)
+    @objc("removeObserver:name:object:") fn unobserve(c: Obj, who: Obj, name: Obj, of: Option<Obj>)
+    @objc_class("NSDate") fn ns_date() -> Obj
+    @objc("distantFuture") fn distant_future(c: Obj) -> Obj
+
+    @objc_class("NSWorkspace") fn ns_workspace() -> Obj
+    @objc("sharedWorkspace") fn shared_workspace(c: Obj) -> Obj
+    @objc("notificationCenter") fn workspace_center(w: Obj) -> Obj
+    @objc("openURL:") fn open_url(w: Obj, url: Obj) -> bool
+    @objc_class("NSURL") fn ns_url() -> Obj
+    @objc("fileURLWithPath:") fn file_url(c: Obj, path: Obj) -> Obj
+
+    // The app and its menu
+    @objc_class("NSApplication") fn ns_application() -> Obj
+    @objc("sharedApplication") fn shared_application(c: Obj) -> Obj
+    @objc("setActivationPolicy:") fn set_activation_policy(a: Obj, policy: i64) -> bool
+    @objc("setDelegate:") fn set_delegate(o: Obj, delegate: Obj)
+    @objc("activateIgnoringOtherApps:") fn activate(a: Obj, force: bool)
+    @objc("run") fn run(a: Obj)
+    @objc("terminate:") fn terminate(a: Obj, sender: Option<Obj>)
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:")
+    fn next_event(a: Obj, mask: u64, until: Obj, mode: Obj, dequeue: bool) -> Option<Obj>
+    @objc("sendEvent:") fn send_event(a: Obj, event: Obj)
+    @objc("type") fn event_type(e: Obj) -> u64
+    @objc("keyCode") fn key_code(e: Obj) -> u16
+    @objc("modifierFlags") fn modifiers(e: Obj) -> u64
+    @objc("charactersIgnoringModifiers") fn characters(e: Obj) -> Option<Obj>
+    @objc_class("NSStatusBar") fn ns_status_bar() -> Obj
+    @objc("systemStatusBar") fn system_status_bar(c: Obj) -> Obj
+    @objc("statusItemWithLength:") fn status_item(b: Obj, length: f64) -> Obj
+    @objc("button") fn button(i: Obj) -> Obj
+    @objc("setMenu:") fn set_menu(i: Obj, menu: Obj)
+    @objc("setImage:") fn set_image(b: Obj, image: Obj)
+    @objc("setImagePosition:") fn set_image_position(b: Obj, position: u64)
+    @objc("setFont:") fn set_font(b: Obj, font: Obj)
+    @objc("setTitle:") fn set_title(b: Obj, title: Obj)
+    @objc("setToolTip:") fn set_tool_tip(b: Obj, text: Obj)
+    @objc("setAccessibilityLabel:") fn set_accessibility_label(b: Obj, text: Obj)
+    @objc_class("NSFont") fn ns_font() -> Obj
+    @objc("monospacedDigitSystemFontOfSize:weight:") fn digit_font(c: Obj, size: f64, weight: f64) -> Obj
+    @objc_class("NSImage") fn ns_image() -> Obj
+    @objc("initWithData:") fn init_data(i: Obj, data: Obj) -> Option<Obj>
+    @objc("setTemplate:") fn set_template(i: Obj, on: bool)
+    @objc_class("NSMenu") fn ns_menu() -> Obj
+    @objc("removeAllItems") fn remove_all_items(m: Obj)
+    @objc("setAutoenablesItems:") fn set_autoenables(m: Obj, on: bool)
+    @objc("addItem:") fn add_item(m: Obj, item: Obj)
+    @objc("performActionForItemAtIndex:") fn perform_item(m: Obj, index: i64)
+    @objc_class("NSMenuItem") fn ns_menu_item() -> Obj
+    @objc("separatorItem") fn separator(c: Obj) -> Obj
+    @objc("initWithTitle:action:keyEquivalent:") fn init_item(i: Obj, title: Obj, action: Option<Sel>, key: Obj) -> Obj
+    @objc("setSubmenu:") fn set_submenu(i: Obj, menu: Obj)
+    @objc("setTarget:") fn set_target(i: Obj, target: Obj)
+    @objc("setAction:") fn set_action(i: Obj, action: Sel)
+    @objc("setTag:") fn set_tag(i: Obj, tag: i64)
+    @objc("tag") fn tag(i: Obj) -> i64
+    @objc("setState:") fn set_state(i: Obj, state: i64)
+    @objc("setEnabled:") fn set_enabled(i: Obj, on: bool)
+
+    // Dialogs
+    @objc_class("NSAlert") fn ns_alert() -> Obj
+    @objc("setMessageText:") fn set_message(a: Obj, text: Obj)
+    @objc("setInformativeText:") fn set_detail(a: Obj, text: Obj)
+    @objc("addButtonWithTitle:") fn add_button(a: Obj, title: Obj) -> Obj
+    @objc("setAccessoryView:") fn set_accessory(a: Obj, view: Obj)
+    @objc("runModal") fn run_modal(a: Obj) -> i64
+    @objc("layout") fn layout(a: Obj)
+    @objc("window") fn window(a: Obj) -> Obj
+    @objc("setInitialFirstResponder:") fn set_first_responder(w: Obj, view: Obj)
+    @objc("center") fn center(w: Obj)
+    @objc("makeKeyAndOrderFront:") fn show(w: Obj, sender: Option<Obj>)
+    @objc("orderOut:") fn hide(w: Obj, sender: Option<Obj>)
+    @objc("isVisible") fn is_visible(w: Obj) -> bool
+    @objc_class("NSTextField") fn ns_text_field() -> Obj
+    @objc("initWithFrame:") fn init_frame(v: Obj, move frame: Rect) -> Obj
+    @objc("setStringValue:") fn set_text(v: Obj, text: Obj)
+    @objc("stringValue") fn text(v: Obj) -> Obj
+
+    // Opening at login
+    @objc_class("SMAppService") fn sm_app_service() -> Obj
+    @objc("mainAppService") fn main_app(c: Obj) -> Obj
+    @objc("status") fn status(s: Obj) -> i64
+    @objc("registerAndReturnError:") fn register(s: Obj, error: Option<Obj>) -> bool
+    @objc("unregisterAndReturnError:") fn unregister(s: Obj, error: Option<Obj>) -> bool
+}
+
+/// `s` as an autoreleased `NSString`; a NUL inside ends it.
+pub fn ns(s: str) -> Obj needs { Kit } {
+    provide { std.mem.Arena } {
+        let text = std.ffi.CStr.from_str(s) ?? std.ffi.cstr_static("")
+        match Kit.string(Kit.ns_string(), text) {
+            .Some(o) => o
+            .None => ns("")
+        }
+    }
+}
+
+/// The text of an `NSString`, empty for `nil`.
+pub fn text_of(o: Option<Obj>) -> str needs { Kit } {
+    let .Some(s) = o else { return "" }
+    Kit.utf8(s) ?? ""
+}
+
+// Small things every part needs
+
+/// Seconds east of UTC, now.
+pub fn zone_offset() -> i64 needs { Kit } { Kit.offset(Kit.local_zone(Kit.ns_time_zone())) }
+
+/// Sends `tick:` to `target` once, after `seconds`. macOS may move it a little to save energy.
+pub fn start_timer(target: Obj, seconds: f64) -> Obj needs { Rt, Kit } {
+    let after = std.num.max(seconds, 0.01)
+    let t = Kit.retain(Kit.timer(Kit.ns_timer(), after, target, Rt.sel(c"tick:"), .None, false))
+    Kit.set_tolerance(t, std.num.min(after * 0.1, 5.0))
+    Kit.add_timer(Kit.main_run_loop(Kit.ns_run_loop()), t, ns("kCFRunLoopCommonModes"))
+    t
+}
+
+pub fn stop_timer(t: Obj) needs { Rt, Kit } {
+    Kit.invalidate(t)
+    Rt.release(t)
+}
+
+/// A black-on-clear image from SVG text, tinted by macOS.
+pub fn template_image(svg: str) -> Option<Obj> needs { Kit } {
+    let bytes = std.bytes.of_str(svg)
+    let .Some(image) = Kit.init_data(Kit.alloc(Kit.ns_image()), Kit.data(Kit.ns_data(), bytes)) else { return .None }
+    Kit.set_template(image, true)
+    .Some(image)
+}
+
+priv const LOGIN_ON: i64 = 1
+
+pub fn opens_at_login() -> bool needs { Kit } { Kit.status(Kit.main_app(Kit.sm_app_service())) == LOGIN_ON }
+
+pub fn set_login(on: bool) needs { Kit } {
+    let me = Kit.main_app(Kit.sm_app_service())
+    let _ = if on { Kit.register(me, .None) } else { Kit.unregister(me, .None) }
+}

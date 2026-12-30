@@ -1,4 +1,4 @@
-namespace coffinate.core
+namespace core
 
 /// What T3 Code on this Mac is doing.
 @derive(Eq, Show)

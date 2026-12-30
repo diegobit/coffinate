@@ -1,4 +1,4 @@
-namespace coffinate.core
+namespace core
 
 pub const MINUTE: i64 = 60
 pub const HOUR: i64 = 3600

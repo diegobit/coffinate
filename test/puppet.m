@@ -1,0 +1,150 @@
+// Test-only: loaded into a test instance of Coffinate, it works the menu and answers the dialogs
+// from commands on a FIFO, so nothing appears on the screen. Never part of the app.
+// See drive.sh for the commands.
+#import <AppKit/AppKit.h>
+#import <Carbon/Carbon.h>
+#import <objc/runtime.h>
+
+static NSMutableString *said;
+static NSMutableArray<NSString *> *answers;
+static NSString *dialogPng;
+static NSEvent *nextKey;
+static IMP realNextEvent;
+
+static NSStatusItem *statusItem(void) {
+  for (NSWindow *w in NSApp.windows)
+    if ([w respondsToSelector:NSSelectorFromString(@"statusItem")]) return [w valueForKey:@"statusItem"];
+  return nil;
+}
+
+static BOOL writePng(NSView *v, NSString *path) {
+  NSBitmapImageRep *rep = [v bitmapImageRepForCachingDisplayInRect:v.bounds];
+  [v cacheDisplayInRect:v.bounds toBitmapImageRep:rep];
+  return [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+}
+
+static void describe(NSMenu *m, NSString *indent) {
+  for (NSMenuItem *i in m.itemArray) {
+    if (i.separatorItem) { [said appendFormat:@"%@-\n", indent]; continue; }
+    [said appendFormat:@"%@%@%@%@\n", indent, i.state ? @"[x] " : @"", i.title, i.enabled ? @"" : @"  (text)"];
+    if (i.submenu) describe(i.submenu, [indent stringByAppendingString:@"    "]);
+  }
+}
+
+static NSArray<NSControl *> *controls(NSView *v) {
+  if (!v) return @[];
+  if ([v isKindOfClass:NSTextField.class]) return ((NSTextField *)v).editable ? @[(NSControl *)v] : @[];
+  if ([v isKindOfClass:NSButton.class]) return @[(NSControl *)v];
+  NSMutableArray *all = [NSMutableArray array];
+  for (NSView *s in v.subviews) [all addObjectsFromArray:controls(s)];
+  return all;
+}
+
+static NSModalResponse runModal(NSAlert *a, SEL _cmd) {
+  [said appendFormat:@"DIALOG %@ | %@\n", a.messageText, [a.informativeText stringByReplacingOccurrencesOfString:@"\n" withString:@" "]];
+  NSArray<NSControl *> *fields = controls(a.accessoryView);
+  for (NSControl *c in fields) {
+    if ([c isKindOfClass:NSPopUpButton.class]) [said appendFormat:@"  CHOICES %@\n", [((NSPopUpButton *)c).itemTitles componentsJoinedByString:@" ; "]];
+    else [said appendFormat:@"  FIELD %@\n", [c isKindOfClass:NSButton.class] ? ((NSButton *)c).title : c.stringValue];
+  }
+  NSString *answer = answers.firstObject;
+  if (answer) [answers removeObjectAtIndex:0];
+  NSModalResponse result = NSAlertFirstButtonReturn;
+  if ([answer isEqual:@"CANCEL"]) result = NSAlertSecondButtonReturn;
+  else if (answer) {
+    NSArray<NSString *> *parts = [answer componentsSeparatedByString:@";"];
+    for (NSUInteger i = 0; i < parts.count && i < fields.count; i++) {
+      if (!parts[i].length) continue;
+      if ([fields[i] isKindOfClass:NSPopUpButton.class]) {
+        [(NSPopUpButton *)fields[i] selectItemWithTitle:parts[i]];
+        if (((NSPopUpButton *)fields[i]).indexOfSelectedItem < 0) [said appendFormat:@"  NO CHOICE %@\n", parts[i]];
+      } else if ([fields[i] isKindOfClass:NSButton.class]) ((NSButton *)fields[i]).state = [parts[i] isEqual:@"on"];
+      else fields[i].stringValue = parts[i];
+    }
+  }
+  if (dialogPng) { [a layout]; writePng(a.window.contentView.superview, dialogPng); dialogPng = nil; }
+  return result;
+}
+
+static NSModalResponse runPanel(NSSavePanel *p, SEL _cmd) {
+  [said appendFormat:@"PANEL %@\n", p.message];
+  NSString *answer = answers.firstObject;
+  if (answer) [answers removeObjectAtIndex:0];
+  if (!answer || [answer isEqual:@"CANCEL"]) return NSModalResponseCancel;
+  objc_setAssociatedObject(p, "answer", [NSURL fileURLWithPath:answer], OBJC_ASSOCIATION_RETAIN);
+  return NSModalResponseOK;
+}
+static NSURL *panelUrl(NSSavePanel *p, SEL _cmd) { return objc_getAssociatedObject(p, "answer"); }
+
+static void nothing(id self, SEL _cmd, BOOL force) {}
+static void showHidden(NSWindow *w, SEL _cmd, id sender) { w.alphaValue = 0; w.ignoresMouseEvents = YES; [w orderFrontRegardless]; }
+static NSEvent *nextEvent(id self, SEL _cmd, NSEventMask mask, NSDate *until, NSRunLoopMode mode, BOOL take) {
+  if (nextKey) { NSEvent *e = nextKey; nextKey = nil; return e; }
+  return ((NSEvent *(*)(id, SEL, NSEventMask, NSDate *, NSRunLoopMode, BOOL))realNextEvent)(self, _cmd, mask, until, mode, take);
+}
+
+static void hotKey(void) {
+  EventRef e; EventHotKeyID hot = {0x434F4646, 1};
+  CreateEvent(NULL, kEventClassKeyboard, kEventHotKeyPressed, 0, 0, &e);
+  SetEventParameter(e, kEventParamDirectObject, typeEventHotKeyID, sizeof hot, &hot);
+  [said appendFormat:@"hot key handled: %d\n", (int)SendEventToEventTarget(e, GetApplicationEventTarget())];
+  ReleaseEvent(e);
+}
+
+static void perform(NSString *line) {
+  NSRange r = [line rangeOfString:@" "];
+  NSString *cmd = r.length ? [line substringToIndex:r.location] : line, *arg = r.length ? [line substringFromIndex:r.location + 1] : @"";
+  NSMenu *menu = statusItem().menu;
+  if ([cmd isEqual:@"menu"]) {
+    [(id<NSMenuDelegate>)menu.delegate menuNeedsUpdate:menu];
+    describe(menu, @"");
+    [said appendFormat:@"BAR <%@>\n", statusItem().button.title];
+  } else if ([cmd isEqual:@"pick"]) {
+    [(id<NSMenuDelegate>)menu.delegate menuNeedsUpdate:menu];
+    NSMenu *at = menu; NSMenuItem *item = nil;
+    for (NSString *title in [arg componentsSeparatedByString:@"/"]) { item = [at itemWithTitle:title]; at = item.submenu; }
+    if (!item) [said appendFormat:@"NO ITEM %@\n", arg];
+    else if (!item.enabled) [said appendFormat:@"DISABLED %@\n", arg];
+    else [NSApp sendAction:item.action to:item.target from:item];
+  } else if ([cmd isEqual:@"answer"]) [answers addObject:arg];
+  else if ([cmd isEqual:@"dialogpng"]) dialogPng = arg;
+  else if ([cmd isEqual:@"png"]) writePng(statusItem().button, arg);
+  else if ([cmd isEqual:@"hotkey"]) hotKey();
+  else if ([cmd isEqual:@"press"]) {  // press CODE FLAGS CHARS, for the shortcut dialog
+    NSArray *p = [arg componentsSeparatedByString:@" "];
+    nextKey = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:strtoul([p[1] UTF8String], 0, 0) timestamp:0 windowNumber:0
+      context:nil characters:p[2] charactersIgnoringModifiers:p[2] isARepeat:NO keyCode:[p[0] intValue]];
+  } else if ([cmd isEqual:@"note"]) [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:arg object:NSWorkspace.sharedWorkspace];
+  else if ([cmd isEqual:@"windows"]) { for (NSWindow *w in NSApp.windows) [said appendFormat:@"%@ visible=%d\n", w.className, w.visible]; }
+  else [said appendFormat:@"what? %@\n", line];
+}
+
+__attribute__((constructor)) static void begin(void) {
+  const char *dir = getenv("COFFINATE_PUPPET");
+  if (!dir) return;
+  unsetenv("DYLD_INSERT_LIBRARIES");
+  said = [NSMutableString string]; answers = [NSMutableArray array];
+  Class app = objc_getClass("NSApplication");
+  method_setImplementation(class_getInstanceMethod(app, @selector(activateIgnoringOtherApps:)), (IMP)nothing);
+  realNextEvent = method_setImplementation(class_getInstanceMethod(app, @selector(nextEventMatchingMask:untilDate:inMode:dequeue:)), (IMP)nextEvent);
+  method_setImplementation(class_getInstanceMethod(NSAlert.class, @selector(runModal)), (IMP)runModal);
+  method_setImplementation(class_getInstanceMethod(NSWindow.class, @selector(makeKeyAndOrderFront:)), (IMP)showHidden);
+  method_setImplementation(class_getInstanceMethod(NSSavePanel.class, @selector(runModal)), (IMP)runPanel);
+  method_setImplementation(class_getInstanceMethod(NSSavePanel.class, @selector(URL)), (IMP)panelUrl);
+  NSString *in = [@(dir) stringByAppendingPathComponent:@"in"], *out = [@(dir) stringByAppendingPathComponent:@"out"];
+  [NSThread detachNewThreadWithBlock:^{
+    for (;;) {
+      // A FIFO: opening it waits for drive.sh.
+      NSMutableData *data = [NSMutableData data]; char part[4096]; size_t n;
+      FILE *r = fopen(in.UTF8String, "r"); while (r && (n = fread(part, 1, sizeof part, r)) > 0) [data appendBytes:part length:n]; if (r) fclose(r);
+      NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+      if (!text.length) { usleep(100000); continue; }
+      dispatch_sync(dispatch_get_main_queue(), ^{
+        for (NSString *line in [text componentsSeparatedByString:@"\n"]) if (line.length) perform(line);
+        [said appendString:@"."];
+      });
+      FILE *f = fopen(out.UTF8String, "w"); fputs(said.UTF8String, f); fclose(f);
+      said = [NSMutableString string];
+    }
+  }];
+}

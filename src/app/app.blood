@@ -1,0 +1,228 @@
+/// The app: what macOS reports comes in as an `Event`, the rules decide, and `refresh` makes the
+/// Mac match.
+namespace coffinate
+
+/// Everything the app remembers. It lives in a `std.hot` box, whose handle every callback carries.
+pub struct App {
+    st: core.State
+    set: core.Settings
+    w: core.World
+    /// Folder of the settings file.
+    home: str
+    /// Print one-off actions instead of doing them, for tests.
+    dry: bool
+    /// Receives every Objective-C callback.
+    target: mac.Obj
+    item: mac.Obj
+    menu: mac.Obj
+    open_icon: mac.Obj
+    closed_icon: mac.Obj
+    /// What the menu bar shows: the open coffin or not, and the text.
+    shown: Option<(bool, str)> = .None
+    choices: Vec<core.Choice> = []
+    system: Option<mac.Assertion> = .None
+    display: Option<mac.Assertion> = .None
+    timer: Option<(mac.Obj, i64)> = .None
+    key: Option<mac.Obj> = .None
+    key_problem: str = ""
+    file_problem: str = ""
+}
+
+pub enum Event {
+    /// The timer fired, or something changed that `refresh` reads by itself.
+    Tick
+    Pick { index: u64 }
+    MenuOpens
+    HotKey
+    ForcedSleep
+    UserSwitched
+    /// Answers to an `Ask`.
+    Start { until: core.Until }
+    SetHotKey { key: Option<core.HotKey> }
+}
+
+/// A dialog to run once the app is back in its box.
+pub enum Ask { Length, Clock, HotKey, Quit }
+
+/// The services the app runs on.
+pub layer Mac = { mac.Rt, mac.Kit, mac.Power, mac.Carbon, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio }
+
+priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
+    app.w = read_world(app)
+    let ask: Option<Ask> = .None
+    match move e {
+        .Tick => {}
+        .Pick { index } => { if app.choices.get_cloned(index) is .Some(c) { ask = choose(mut app, move c) } }
+        .MenuOpens => {
+            refresh(mut app)
+            fill(mut app)
+            return .None
+        }
+        .HotKey => {
+            if app.st.session.is_some() { core.turn_off(mut app.st, app.w) } else { core.start_default(mut app.st, app.set, app.w) }
+        }
+        .ForcedSleep => perform_all(mut app, core.forced_sleep(mut app.st, app.set))
+        .UserSwitched => perform_all(mut app, core.user_switched(mut app.st, app.set))
+        .Start { until } => core.start(mut app.st, app.set, app.w, move until)
+        .SetHotKey { key } => {
+            let to = app.set.clone()
+            to.hot_key = key
+            change(mut app, move to)
+        }
+    }
+    refresh(mut app)
+    ask
+}
+
+priv fn choose(mut app: App, move c: core.Choice) -> Option<Ask> needs { Mac } {
+    match move c {
+        .StartDefault => core.start_default(mut app.st, app.set, app.w)
+        .Start { minutes } => {
+            core.start(mut app.st, app.set, app.w, if minutes == 0 { .Forever } else { .At { time: app.w.now + minutes * core.MINUTE } })
+        }
+        .Extend { minutes } => { let _ = core.extend(mut app.st, minutes * core.MINUTE, app.w.now) }
+        .TurnOff => core.turn_off(mut app.st, app.w)
+        .Change { to } => change(mut app, move to)
+        .ToggleLogin => mac.set_login(!mac.opens_at_login())
+        .AskLength => return .Some(.Length)
+        .AskClock => return .Some(.Clock)
+        .AskHotKey => return .Some(.HotKey)
+        .Quit => return .Some(.Quit)
+    }
+    .None
+}
+
+/// Takes and saves new settings.
+priv fn change(mut app: App, move to: core.Settings) needs { mac.Carbon, std.sys.Fs } {
+    let rebind = to.hot_key != app.set.hot_key
+    app.set = to
+    if rebind { bind_key(mut app) }
+    app.file_problem = save_settings(app.home, app.set)
+}
+
+priv fn bind_key(mut app: App) needs { mac.Carbon } {
+    if app.key is .Some(old) { mac.unregister_key(old) }
+    app.key = .None
+    app.key_problem = ""
+    if app.set.hot_key is .Some(k) {
+        app.key = mac.register_key(k.key, k.mods)
+        if app.key.is_none() { app.key_problem = "The shortcut ${k.label} is taken" }
+    }
+}
+
+priv fn read_world(app: App) -> core.World needs { mac.Rt, mac.Kit, mac.Power, std.sys.Clock } {
+    let supply = mac.supply()
+    let watch = core.watches(app.st, app.set)
+    core.World {
+        now: std.sys.Clock.wall().ns / 1_000_000_000
+        offset: mac.zone_offset()
+        battery: supply.battery
+        plugged: supply.plugged
+        idle: if watch.idle { mac.idle_seconds() } else { 0 }
+    }
+}
+
+/// Steps the rules and makes the assertions, the menu bar and the timer match.
+priv fn refresh(mut app: App) needs { mac.Rt, mac.Kit, mac.Power, std.sys.Clock, std.sys.Stdio } {
+    let actions = core.step(mut app.st, app.set, app.w)
+    perform_all(mut app, move actions)
+    let want = core.wanted(app.st, app.set, app.w)
+    app.system = keep(app.system, want.system, false, app)
+    app.display = keep(app.display, want.display, true, app)
+    show(mut app, want.system)
+    schedule(mut app)
+}
+
+/// The assertion as it must be now: the old one, a new one or none.
+priv fn keep(old: Option<mac.Assertion>, want: bool, display: bool, app: App) -> Option<mac.Assertion> needs { mac.Kit, mac.Power } {
+    let until = if want { core.latest_end(app.st, app.set, app.w, display) } else { Option<i64>.None }
+    if old is .Some(a) { if want && a.until == until { return old } }
+    // The new one first, so there is no gap in which the Mac could sleep.
+    let next: Option<mac.Assertion> = if want { mac.Assertion.new(display, "Coffinate", until, app.w.now) } else { .None }
+    if old is .Some(a) { a.end() }
+    next
+}
+
+priv fn show(mut app: App, open: bool) needs { mac.Kit } {
+    let title = core.bar_title(app.st, app.set, app.w)
+    let now = (open, title.clone())
+    if app.shown is .Some(before) { if before == now { return } }
+    let button = mac.Kit.button(app.item)
+    mac.Kit.set_image(button, if open { app.open_icon } else { app.closed_icon })
+    mac.Kit.set_title(button, mac.ns(if title.is_empty() { "" } else { " $title" }))
+    mac.Kit.set_accessibility_label(button, mac.ns(if open { "Coffinate, awake" } else { "Coffinate, sleeping normally" }))
+    app.shown = .Some(now)
+}
+
+/// Arms the timer for the next moment the rules care about, or none at all.
+priv fn schedule(mut app: App) needs { mac.Rt, mac.Kit, std.sys.Clock } {
+    let next = core.next_check(app.st, app.set, app.w)
+    if app.timer is .Some(old) {
+        if next is .Some(at) { if at == old.1 && at > app.w.now { return } }
+        mac.stop_timer(old.0)
+    }
+    app.timer = .None
+    if next is .Some(at) {
+        let wall = std.sys.Clock.wall().ns.to_f64() / 1_000_000_000.0
+        app.timer = .Some((mac.start_timer(app.target, at.to_f64() - wall), at))
+    }
+}
+
+priv fn perform_all(mut app: App, move actions: Vec<core.Action>) needs { mac.Kit, std.sys.Stdio } {
+    for a in actions { if app.dry { std.sys.Stdio.eprintln("action: ${std.text.show(a)}") } else { perform(mut app, a) } }
+}
+
+priv fn perform(mut app: App, a: core.Action) needs { mac.Kit } {
+    match a {
+        .StartScreenSaver => mac.start_screen_saver()
+        // Later stages.
+        .Notify { .. } | .LockScreen | .MovePointer | .KeepLidAwake { .. } | .SleepNow => {}
+    }
+}
+
+pub fn problems(app: App) -> Vec<str> {
+    [p.clone() for p in [app.key_problem.clone(), app.file_problem.clone()] if !p.is_empty()]
+}
+
+priv fn fill(mut app: App) needs { mac.Rt, mac.Kit } {
+    let items = core.menu(app.st, app.set, app.w, core.Extras { login: mac.opens_at_login(), problems: problems(app) })
+    let choices: Vec<core.Choice> = []
+    mac.fill_menu(app.menu, items, app.target, mut choices)
+    app.choices = choices
+}
+
+// The settings file
+
+/// The folder of the settings, `$COFFINATE_HOME` in tests.
+pub fn home() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("COFFINATE_HOME") is .Some(dir) { return dir }
+    std.path.join(std.sys.home_dir() ?? "/", "Library/Application Support/Coffinate")
+}
+
+pub fn settings_path(home: str) -> str { std.path.join(home, "settings.json") }
+
+/// The saved settings and what went wrong reading them. A file that doesn't parse is kept beside
+/// the new one instead of being overwritten.
+pub fn load_settings(home: str) -> (core.Settings, str) needs { std.sys.Fs } {
+    let path = settings_path(home)
+    if !(std.sys.Fs.exists(path) ?? false) { return (core.Settings {}, "") }
+    let text = std.sys.Fs.read_text(path) ?? ""
+    try { (std.json.decode<core.Settings>(text)?, "") } catch {
+        _ => {
+            let _ = try std.sys.Fs.rename(path, "$path.broken")
+            (core.Settings {}, "The settings couldn't be read; see settings.json.broken")
+        }
+    }
+}
+
+/// Answers what went wrong, or nothing.
+pub fn save_settings(home: str, set: core.Settings) -> str needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(home)?
+        std.sys.Fs.write_atomic(settings_path(home), std.json.format_pretty(std.json.encode(set))?)?
+        ""
+    } catch {
+        std.sys.IoError { .. } => "The settings couldn't be saved"
+        _ => "The settings couldn't be saved"
+    }
+}

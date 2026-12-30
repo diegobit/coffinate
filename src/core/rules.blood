@@ -1,6 +1,6 @@
 /// Who keeps the Mac awake, and until when. Every function takes the settings and the state of the
 /// Mac as arguments, so the tests drive them with a made-up clock and made-up sensors.
-namespace coffinate.core
+namespace core
 
 /// How long a watched file must stop growing before its download counts as done.
 pub const FILE_QUIET: i64 = 120
@@ -138,7 +138,7 @@ pub fn reasons(st: State, set: Settings, w: World) -> Vec<Reason> {
     }
     if t3_active(st, set, w) {
         let name = match w.t3 {
-            .Working { threads } => if threads == 0 { "T3 Code just finished" } else if threads == 1 { "T3 Code: 1 thread" } else { "T3 Code: $threads threads" }
+            .Working { threads } => if threads == 0 { "T3 Code just finished" } else if threads == 1 { "T3 Code, 1 thread" } else { "T3 Code, $threads threads" }
             .Absent | .Stopped | .Unreadable { .. } => "T3 Code"
         }
         out.push(Reason { kind: .T3, name, until: .None, display: false })
@@ -156,6 +156,19 @@ pub fn wanted(st: State, set: Settings, w: World) -> Wanted {
     let display = false
     for r in all { if r.display { display = true } }
     Wanted { system: all.len() > 0, display }
+}
+
+/// When the last thing that keeps the Mac (or only its `display`) awake is due to end, or `.None`
+/// for no set end. macOS drops the assertion soon after that even if the app hangs.
+pub fn latest_end(st: State, set: Settings, w: World, display: bool) -> Option<i64> {
+    let latest: Option<i64> = .None
+    for r in reasons(st, set, w) {
+        if r.display || !display {
+            let .Some(at) = r.until else { return .None }
+            latest = .Some(std.num.max(latest ?? at, at))
+        }
+    }
+    latest
 }
 
 /// Locking, the pointer and the screen saver follow a session or a trigger, not background work.

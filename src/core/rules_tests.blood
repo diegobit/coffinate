@@ -1,4 +1,4 @@
-namespace coffinate.core
+namespace core
 
 /// Wednesday 30 December 2026, 20:00 UTC.
 const NOW: i64 = 1798660800
@@ -177,7 +177,7 @@ test "T3 Code keeps the Mac awake while threads run, plus a margin" {
     assert next_check(st, set, w).is_none()
     w.t3 = .Working { threads: 2 }
     let _ = step(mut st, set, w)
-    assert reasons(st, set, w)[0].name == "T3 Code: 2 threads"
+    assert reasons(st, set, w)[0].name == "T3 Code, 2 threads"
     assert !wanted(st, set, w).display
     w.t3 = .Working { threads: 0 }
     w.now = NOW + 299

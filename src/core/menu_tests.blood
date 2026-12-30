@@ -1,0 +1,47 @@
+namespace core
+
+priv fn titles(items: Vec<Item>) -> str { std.text.join([i.title.clone() for i in items], "|") }
+
+test "the menu at rest offers the default session" {
+    let w = World { now: 1798660800, battery: .Some(80) }
+    let items = menu(State {}, Settings { t3: false }, w, Extras {})
+    assert titles(items) == "Sleeping normally|-|Keep Awake for 2 h|Keep Awake|-|Allow Display Sleep|Settings|-|Quit Coffinate"
+    assert items[2].choice == .Some(.StartDefault)
+}
+
+test "the menu during a session shows its end and offers more time" {
+    let st = State {}
+    let set = Settings { t3: false }
+    let w = World { now: 1798660800, offset: 3600 }
+    start_default(mut st, set, w)
+    let items = menu(st, set, w, Extras { problems: ["no luck"] })
+    assert titles(items) == "Awake for 2 h, until 23:00|⚠︎ no luck|-|Turn Off|Keep Awake|Extend by|-|Allow Display Sleep|Settings|-|Quit Coffinate"
+    assert bar_title(st, set, w) == "2:00"
+    assert bar_title(st, Settings { show_time: false }, w) == ""
+}
+
+test "several reasons are listed" {
+    let st = State {}
+    let set = Settings {}
+    let w = World { now: 1798660800, t3: .Working { threads: 2 } }
+    hold(mut st, Hold { name: "build", until: .Some(w.now + 720) })
+    let items = menu(st, set, w, Extras {})
+    assert items[0].title == "Awake: T3 Code, 2 threads"
+    assert items[1].title == "   build, 12 min left"
+    assert items[2].title == "   T3 Code, 2 threads"
+}
+
+test "a held-back Mac says why" {
+    let w = World { now: 1798660800, battery: .Some(4), plugged: false }
+    assert headline(State {}, Settings {}, w) == "Sleeping normally: battery below 10%"
+}
+
+test "a toggle carries the changed settings" {
+    let items = menu(State {}, Settings { battery_floor: 15 }, World {}, Extras {})
+    for i in items {
+        if i.title == "Allow Display Sleep" {
+            assert !i.on
+            assert i.choice == .Some(.Change { to: Settings { battery_floor: 15, display_sleep: true } })
+        }
+    }
+}

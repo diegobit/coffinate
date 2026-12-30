@@ -1,0 +1,59 @@
+/// Power: assertions, the battery and the adapter.
+namespace mac
+
+pub extern service Power {
+    fn assert(kind: Obj, name: Obj, details: Option<Obj>, reason: Option<Obj>, bundle: Option<Obj>, timeout: f64, at_timeout: Option<Obj>, mut id: u32) -> i32 =
+        "IOPMAssertionCreateWithDescription"
+    fn drop_assertion(id: u32) -> i32 = "IOPMAssertionRelease"
+    fn info() -> Option<Obj> = "IOPSCopyPowerSourcesInfo"
+    fn list(info: Obj) -> Option<Obj> = "IOPSCopyPowerSourcesList"
+    fn describe(info: Obj, source: Obj) -> Option<Obj> = "IOPSGetPowerSourceDescription"
+    fn supply(info: Obj) -> Option<Obj> = "IOPSGetProvidingPowerSourceType"
+    fn notify(f: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>, h: Option<std.ffi.Ptr<u8>>) -> Option<Obj> = "IOPSNotificationCreateRunLoopSource"
+    fn main_loop() -> Obj = "CFRunLoopGetMain"
+    fn add_source(loop_: Obj, source: Obj, mode: Obj) = "CFRunLoopAddSource"
+    fn idle(state: i32, kind: u32) -> f64 = "CGEventSourceSecondsSinceLastEventType"
+}
+
+/// A power assertion this process holds; `pmset -g assertions` lists it.
+@derive(Copy, Eq)
+pub struct Assertion { priv id: u32, pub until: Option<i64> }
+
+/// Keeps the Mac, or its display too, from sleeping. macOS drops it by itself half a minute after
+/// `until`, in case nobody is left to.
+pub fn Assertion.new(display: bool, name: str, until: Option<i64>, now: i64) -> Option<Assertion> needs { Kit, Power } {
+    let kind = if display { "PreventUserIdleDisplaySleep" } else { "PreventUserIdleSystemSleep" }
+    let timeout: i64 = match until { .Some(at) => std.num.max(at - now, 0) + 30, .None => 0 }
+    let id: u32 = 0
+    let rc = Power.assert(ns(kind), ns(name), .None, .None, .None, timeout.to_f64(), .Some(ns("TimeoutActionRelease")), mut id)
+    if rc == 0 { .Some(Assertion { id, until }) } else { .None }
+}
+
+pub fn Assertion.end(a: Assertion) needs { Power } { let _ = Power.drop_assertion(a.id) }
+
+@derive(Copy, Eq, Show)
+pub struct Supply { pub battery: Option<i64>, pub plugged: bool }
+
+/// The internal battery's percentage and whether the Mac runs from the wall.
+pub fn supply() -> Supply needs { Rt, Kit, Power } {
+    let out = Supply { battery: .None, plugged: true }
+    let .Some(info) = Power.info() else { return out }
+    out.plugged = text_of(Power.supply(info)) != "Battery Power"
+    if Power.list(info) is .Some(list) {
+        for i in 0..Kit.count(list) {
+            if Power.describe(info, Kit.at(list, i)) is .Some(source) {
+                if text_of(Kit.value(source, ns("Type"))) == "InternalBattery" {
+                    let now = match Kit.value(source, ns("Current Capacity")) { .Some(n) => Kit.integer(n), .None => 0 }
+                    let full = match Kit.value(source, ns("Max Capacity")) { .Some(n) => Kit.integer(n), .None => 100 }
+                    out.battery = .Some(now * 100 / std.num.max(full, 1))
+                }
+            }
+        }
+        Rt.release(list)
+    }
+    Rt.release(info)
+    out
+}
+
+/// Seconds since the last key, click or pointer movement.
+pub fn idle_seconds() -> i64 needs { Power } { Power.idle(0, 0xFFFF_FFFF).to_i64() }

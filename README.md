@@ -2,7 +2,19 @@
 
 Keeps your Mac awake from the menu bar. Coffin + `caffeinate`: lid open, awake; lid closed, asleep.
 
-Written in [Blood](https://github.com/anomalyco/blood). Work in progress: nothing to install yet.
+Written in [Blood](https://github.com/anomalyco/blood). The app has no Objective-C of its own; a small test helper does. Work in progress; the first stage below works.
+
+## Build
+
+Needs Blood 0.0.28 and the Xcode command line tools.
+
+```
+./build.sh                    # makes build/Coffinate.app
+open build/Coffinate.app
+BLOOD_TOOLCHAIN=0.0.28 blood test
+```
+
+`test/drive.sh` works a test instance of the app from the terminal without showing anything on the screen.
 
 ## Planned
 

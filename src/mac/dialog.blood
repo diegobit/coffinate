@@ -1,0 +1,68 @@
+/// Small native dialogs. They run a nested event loop: never open one while the app's state is out
+/// of its box.
+namespace mac
+
+priv const OK: i64 = 1000
+
+priv fn alert(title: str, detail: str) -> Obj needs { Kit } {
+    Kit.activate(Kit.shared_application(Kit.ns_application()), true)
+    let a = Kit.make(Kit.ns_alert())
+    Kit.set_message(a, ns(title))
+    Kit.set_detail(a, ns(detail))
+    a
+}
+
+pub fn warn(title: str, detail: str) needs { Rt, Kit } {
+    let a = alert(title, detail)
+    let _ = Kit.run_modal(a)
+    Rt.release(a)
+}
+
+/// Asks for a line of text; `.None` when cancelled.
+pub fn ask_text(title: str, detail: str, button: str, initial: str) -> Option<str> needs { Rt, Kit } {
+    let a = alert(title, detail)
+    let _ = Kit.add_button(a, ns(button))
+    let _ = Kit.add_button(a, ns("Cancel"))
+    let field = Kit.init_frame(Kit.alloc(Kit.ns_text_field()), Rect { x: 0.0, y: 0.0, width: 230.0, height: 24.0 })
+    Kit.set_text(field, ns(initial))
+    Kit.set_accessory(a, field)
+    Kit.set_first_responder(Kit.window(a), field)
+    let answer: Option<str> = if Kit.run_modal(a) == OK { .Some(text_of(.Some(Kit.text(field))).trim()) } else { .None }
+    Rt.release(field)
+    Rt.release(a)
+    answer
+}
+
+pub enum KeyAnswer { Cancelled, Removed, Pressed { code: i64, flags: u64, text: str } }
+
+priv const KEY_DOWN: u64 = 10
+priv const ESCAPE: u16 = 53
+priv const DELETE: u16 = 51
+
+/// Waits for a key combination. Esc cancels and Delete answers `Removed`.
+pub fn ask_key(title: str, detail: str) -> KeyAnswer needs { Rt, Kit } {
+    let app = Kit.shared_application(Kit.ns_application())
+    let a = alert(title, detail)
+    let window = Kit.window(a)
+    let cancel = Kit.add_button(a, ns("Cancel"))
+    Kit.set_target(cancel, window)
+    Kit.set_action(cancel, Rt.sel(std.ffi.cstr_static("orderOut:")))
+    Kit.layout(a)
+    Kit.center(window)
+    Kit.show(window, .None)
+    let answer = KeyAnswer.Cancelled
+    while Kit.is_visible(window) {
+        let .Some(e) = Kit.next_event(app, std.u64.MAX, Kit.distant_future(Kit.ns_date()), ns("kCFRunLoopDefaultMode"), true) else { break }
+        if Kit.event_type(e) == KEY_DOWN {
+            let code = Kit.key_code(e)
+            if code != ESCAPE {
+                answer = if code == DELETE { .Removed } else { .Pressed { code: code.to_i64(), flags: Kit.modifiers(e), text: text_of(Kit.characters(e)) } }
+            }
+            break
+        }
+        Kit.send_event(app, e)
+    }
+    Kit.hide(window, .None)
+    Rt.release(a)
+    answer
+}

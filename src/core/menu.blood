@@ -1,0 +1,139 @@
+/// The menu as data, so tests can read it. `src/mac` turns it into an `NSMenu`.
+namespace core
+
+/// What choosing an item does.
+@derive(Eq, Show)
+pub enum Choice {
+    StartDefault
+    /// 0 minutes is until turned off.
+    Start { minutes: i64 }
+    AskLength
+    AskClock
+    Extend { minutes: i64 }
+    TurnOff
+    /// Replaces the settings; the item says what differs.
+    Change { to: Settings }
+    AskHotKey
+    ToggleLogin
+    Quit
+}
+
+@derive(Eq, Show)
+pub struct Item {
+    /// `-` is a separator.
+    pub title: str
+    /// Without a choice or children the item is shown as plain text.
+    pub choice: Option<Choice> = .None
+    pub on: bool = false
+    pub children: Vec<Item> = []
+}
+
+/// What the menu shows beyond the rules' own state.
+@derive(Eq, Show)
+pub struct Extras {
+    pub login: bool = false
+    /// Things that went wrong, a line each.
+    pub problems: Vec<str> = []
+}
+
+priv const LENGTHS: [i64; 7] = [15, 30, 60, 120, 240, 480, 720]
+priv const DELAYS: [i64; 7] = [1, 2, 5, 10, 15, 30, 60]
+priv const FLOORS: [i64; 10] = [5, 10, 15, 20, 30, 40, 50, 60, 70, 80]
+
+priv fn line() -> Item { Item { title: "-" } }
+priv fn note(move title: str) -> Item { Item { title } }
+priv fn pick(move title: str, move choice: Choice) -> Item { Item { title, choice: .Some(choice) } }
+priv fn choose(move title: str, on: bool, move to: Settings) -> Item { Item { title, choice: .Some(.Change { to }), on } }
+priv fn submenu(move title: str, move children: Vec<Item>) -> Item { Item { title, children } }
+
+/// The first line: whether the Mac stays awake, and until when.
+pub fn headline(st: State, set: Settings, w: World) -> str {
+    let all = reasons(st, set, w)
+    if all.is_empty() {
+        if held_back(set, w) is .Some(why) { return "Sleeping normally: $why" }
+        return "Sleeping normally"
+    }
+    if latest_end(st, set, w, false) is .Some(at) { return "Awake for ${long_left(at - w.now)}, until ${clock(at, w.offset)}" }
+    // One without an end decides.
+    for r in all {
+        if r.until.is_none() {
+            if r.kind is .Session { return if r.name.is_empty() { "Awake until turned off" } else { "Awake ${r.name}" } }
+            return "Awake: ${describe(r, w)}"
+        }
+    }
+    "Awake"
+}
+
+/// `build, 12 min left` or `T3 Code, 2 threads`.
+priv fn describe(r: Reason, w: World) -> str {
+    let what = match r.kind {
+        .Session => if r.name.is_empty() { "session" } else { r.name.clone() }
+        .Hold => r.name.clone()
+        .T3 => r.name.clone()
+        .Trigger => "trigger ${r.name}"
+    }
+    if r.until is .Some(at) { "$what, ${long_left(at - w.now)} left" } else { what }
+}
+
+/// The text beside the icon: the session's time left, if it has an end.
+pub fn bar_title(st: State, set: Settings, w: World) -> str {
+    if !set.show_time { return "" }
+    for r in reasons(st, set, w) {
+        if r.kind is .Session { if r.until is .Some(at) { return short_left(at - w.now) } }
+    }
+    ""
+}
+
+pub fn menu(st: State, set: Settings, w: World, extras: Extras) -> Vec<Item> {
+    let out: Vec<Item> = [note(headline(st, set, w))]
+    let all = reasons(st, set, w)
+    if all.len() > 1 { for r in all { out.push(note("   ${describe(r, w)}")) } }
+    for p in extras.problems { out.push(note("⚠︎ $p")) }
+    out.push(line())
+    if all.len() > 0 { out.push(pick("Turn Off", .TurnOff)) }
+    if st.session.is_none() { out.push(pick(default_title(set), .StartDefault)) }
+    out.push(submenu("Keep Awake", start_items(set)))
+    let ends = if st.session is .Some(s) { s.until is .At { .. } } else { false }
+    if ends { out.push(submenu("Extend by", [pick(long_left(m * MINUTE), .Extend { minutes: m }) for m in LENGTHS])) }
+    out.push(line())
+    out.push(choose("Allow Display Sleep", set.display_sleep, Settings { display_sleep: !set.display_sleep, ..set.clone() }))
+    out.push(submenu("Settings", settings_items(set, extras)))
+    out.push(line())
+    out.push(pick("Quit Coffinate", .Quit))
+    out
+}
+
+priv fn default_title(set: Settings) -> str {
+    if set.default_minutes <= 0 { "Keep Awake" } else { "Keep Awake for ${long_left(set.default_minutes * MINUTE)}" }
+}
+
+priv fn start_items(set: Settings) -> Vec<Item> {
+    let out = [pick("Until Turned Off", .Start { minutes: 0 }), line()]
+    for m in LENGTHS { out.push(pick(long_left(m * MINUTE), .Start { minutes: m })) }
+    out.push(line())
+    out.push(pick("Other Length…", .AskLength))
+    out.push(pick("Until a Time…", .AskClock))
+    out
+}
+
+priv fn after(minutes: i64) -> str { "After ${long_left(minutes * MINUTE)}" }
+
+priv fn settings_items(set: Settings, extras: Extras) -> Vec<Item> {
+    let lengths: Vec<Item> = [choose("Until Turned Off", set.default_minutes == 0, Settings { default_minutes: 0, ..set.clone() })]
+    for m in LENGTHS { lengths.push(choose(long_left(m * MINUTE), set.default_minutes == m, Settings { default_minutes: m, ..set.clone() })) }
+    let floors: Vec<Item> = [choose("Never", set.battery_floor == 0, Settings { battery_floor: 0, ..set.clone() })]
+    for p in FLOORS { floors.push(choose("$p%", set.battery_floor == p, Settings { battery_floor: p, ..set.clone() })) }
+    let saver: Vec<Item> = [choose("Never", set.saver_minutes == 0, Settings { saver_minutes: 0, ..set.clone() })]
+    for m in DELAYS { saver.push(choose(after(m), set.saver_minutes == m, Settings { saver_minutes: m, ..set.clone() })) }
+    let key = if set.hot_key is .Some(k) { "Shortcut: ${k.label}…" } else { "Shortcut…" }
+    [
+        submenu("Default Length", lengths),
+        submenu("Start Screen Saver", saver),
+        submenu("End on Battery Below", floors),
+        choose("End When Unplugged", set.end_when_unplugged, Settings { end_when_unplugged: !set.end_when_unplugged, ..set.clone() }),
+        line(),
+        choose("Show Time Left", set.show_time, Settings { show_time: !set.show_time, ..set.clone() }),
+        pick(key, .AskHotKey),
+        Item { title: "Open at Login", choice: .Some(.ToggleLogin), on: extras.login },
+    ]
+}

@@ -1,0 +1,32 @@
+/// Turns `core.Item`s into a native menu.
+namespace mac
+
+/// Refills `menu`; choosing an item sends `pick:` to `target` with the choice's index in `choices`.
+pub fn fill_menu(menu: Obj, items: Vec<core.Item>, target: Obj, mut choices: Vec<core.Choice>) needs { Rt, Kit } {
+    Kit.remove_all_items(menu)
+    Kit.set_autoenables(menu, false)
+    for i in items {
+        if i.title == "-" {
+            Kit.add_item(menu, Kit.separator(Kit.ns_menu_item()))
+        } else {
+            let action: Option<Sel> = if i.choice.is_some() { .Some(Rt.sel(c"pick:")) } else { .None }
+            let item = Kit.init_item(Kit.alloc(Kit.ns_menu_item()), ns(i.title), action, ns(""))
+            if i.choice is .Some(c) {
+                Kit.set_target(item, target)
+                Kit.set_tag(item, choices.len().to_i64())
+                choices.push(c.clone())
+            }
+            Kit.set_state(item, if i.on { 1 } else { 0 })
+            if i.children.is_empty() {
+                Kit.set_enabled(item, i.choice.is_some())
+            } else {
+                let sub = Kit.make(Kit.ns_menu())
+                fill_menu(sub, i.children, target, mut choices)
+                Kit.set_submenu(item, sub)
+                Rt.release(sub)
+            }
+            Kit.add_item(menu, item)
+            Rt.release(item)
+        }
+    }
+}

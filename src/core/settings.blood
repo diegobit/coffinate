@@ -1,4 +1,4 @@
-namespace coffinate.core
+namespace core
 
 /// One condition of a trigger. All the conditions of a trigger must hold.
 @derive(std.Json, Eq, Show)
@@ -41,9 +41,9 @@ pub struct Drive {
     pub always: bool = false
 }
 
-/// A Carbon hot key: virtual key code and Carbon modifier bits.
-@derive(std.Json, Copy, Eq, Show)
-pub struct HotKey { pub key: i64, pub mods: i64 }
+/// A Carbon hot key: virtual key code and Carbon modifier bits, with the text to show for it.
+@derive(std.Json, Eq, Show)
+pub struct HotKey { pub key: i64, pub mods: i64, pub label: str }
 
 /// Everything the user can change. Missing fields take these defaults, so older files keep working.
 @derive(std.Json, Eq, Show)

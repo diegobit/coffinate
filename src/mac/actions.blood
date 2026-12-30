@@ -1,0 +1,7 @@
+/// What Coffinate does to the Mac once, besides holding assertions.
+namespace mac
+
+pub fn start_screen_saver() needs { Kit } {
+    let engine = Kit.file_url(Kit.ns_url(), ns("/System/Library/CoreServices/ScreenSaverEngine.app"))
+    let _ = Kit.open_url(Kit.shared_workspace(Kit.ns_workspace()), engine)
+}
