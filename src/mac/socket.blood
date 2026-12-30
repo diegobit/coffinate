@@ -1,0 +1,87 @@
+/// The Unix socket between the `coffinate` command and the app: one line each way.
+namespace mac
+
+@derive(Copy)
+@repr(C) pub struct PollFd { fd: i32, events: i16, revents: i16 }
+
+pub extern service Sock {
+    fn socket(domain: i32, kind: i32, protocol: i32) -> i32 = "socket"
+    fn bind(fd: i32, address: [u8]) -> i32 = "bind"
+    fn connect(fd: i32, address: [u8]) -> i32 = "connect"
+    fn listen(fd: i32, backlog: i32) -> i32 = "listen"
+    fn accept(fd: i32, address: u64, len: u64) -> i32 = "accept"
+    fn poll(mut fd: PollFd, count: u32, ms: i32) -> i32 = "poll"
+    fn read(fd: i32, mut into: [u8]) -> i64 = "read"
+    fn write(fd: i32, bytes: [u8]) -> i64 = "write"
+    fn close(fd: i32) -> i32 = "close"
+    fn umask(mode: u16) -> u16 = "umask"
+    fn signal(which: i32, handler: u64) -> u64 = "signal"
+}
+
+/// The longest line either side reads.
+priv const LONGEST_LINE: u64 = 65536
+
+/// `struct sockaddr_un`, or nothing when the path doesn't fit.
+priv fn address(path: str) -> Vec<u8> {
+    let out: Vec<u8> = [0, 1]
+    if path.len() > 103 { return [] }
+    for i in 0..path.len() { out.push(path.byte(i)) }
+    out.push(0)
+    out[0] = out.len().to_u8()
+    out
+}
+
+/// A connection to the app, or `.None` when nobody listens at `path`.
+pub fn dial(path: str) -> Option<i32> needs { Sock } {
+    let to = address(path)
+    if to.is_empty() { return .None }
+    // SIGPIPE, SIG_IGN: a peer that hung up is an error, not the end of this process.
+    let _ = Sock.signal(13, 1)
+    let fd = Sock.socket(1, 1, 0)
+    if fd < 0 { return .None }
+    if Sock.connect(fd, to) == 0 { return .Some(fd) }
+    let _ = Sock.close(fd)
+    .None
+}
+
+/// Listens at `path`, where there must be no file yet, for this user only.
+pub fn listen_at(path: str) -> Option<i32> needs { Sock } {
+    let at = address(path)
+    if at.is_empty() { return .None }
+    let _ = Sock.signal(13, 1)
+    let fd = Sock.socket(1, 1, 0)
+    if fd < 0 { return .None }
+    let before = Sock.umask(0x7F)
+    let bound = Sock.bind(fd, at) == 0
+    let _ = Sock.umask(before)
+    if bound && Sock.listen(fd, 16) == 0 { return .Some(fd) }
+    let _ = Sock.close(fd)
+    .None
+}
+
+/// Reads up to a newline; `.None` when the other side takes longer than `ms` or says too much.
+pub fn read_line(fd: i32, ms: i32) -> Option<str> needs { Sock } {
+    let all = std.bytes.Bytes.new()
+    let part: [u8; 4096] = [0u8; 4096]
+    while all.len() < LONGEST_LINE {
+        let p = PollFd { fd, events: 1, revents: 0 }
+        if Sock.poll(mut p, 1, ms) <= 0 { return .None }
+        let n = Sock.read(fd, mut part)
+        if n <= 0 { return .None }
+        for i in 0..n.to_u64() {
+            if part[i] == '\n' { return try { Option.Some(all.into_str()?) } catch { _ => .None } }
+            all.push_byte(part[i])
+        }
+    }
+    .None
+}
+
+pub fn send_line(fd: i32, text: str) needs { Sock } {
+    let bytes = std.bytes.of_str("$text\n")
+    let at: u64 = 0
+    while at < bytes.len() {
+        let n = Sock.write(fd, bytes[at..bytes.len()])
+        if n <= 0 { return }
+        at += n.to_u64()
+    }
+}

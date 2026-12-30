@@ -1,0 +1,24 @@
+/// Other processes.
+namespace mac
+
+pub extern service Proc {
+    fn info(pid: i32, flavor: i32, arg: u64, mut into: [u8]) -> i32 = "proc_pidinfo"
+    fn access(path: std.ffi.CStr, mode: i32) -> i32 = "access"
+}
+
+/// When process `pid` started, in seconds since 1970; `.None` once it has ended.
+pub fn started_at(pid: u64) -> Option<i64> needs { Proc } {
+    // struct proc_bsdinfo: pbi_status at 4, pbi_start_tvsec at 120.
+    let info: [u8; 136] = [0u8; 136]
+    if pid == 0 || pid > 0x7FFF_FFFF { return .None }
+    if Proc.info(pid.to_i32(), 3, 0, mut info) != 136 { return .None }
+    // SZOMB: ended, and only its parent hasn't noticed.
+    if info[4] == 5 { return .None }
+    let at: i64 = 0
+    for i in 0..8u64 { at = at * 256 + info[127 - i].to_i64() }
+    .Some(at)
+}
+
+pub fn runnable(path: str) -> bool needs { Proc } {
+    provide { std.mem.Arena } { Proc.access(std.ffi.CStr.from_str(path) ?? std.ffi.cstr_static(""), 1) == 0 }
+}

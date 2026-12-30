@@ -75,9 +75,20 @@ pub fn on_note(this: mac.Obj, cmd: mac.Sel, note: Option<mac.Obj>) {
     }
 }
 
-@c_fn("coffinate_power")
-pub fn on_power(context: Option<std.ffi.Ptr<u8>>) {
+/// The battery, or a process that ended.
+@c_fn("coffinate_tick_c")
+pub fn on_tick_c(context: Option<std.ffi.Ptr<u8>>) {
     provide { std.Unsafe, Mac } { if context is .Some(p) { deliver(p.raw(), .Tick) } }
+}
+
+@c_fn("coffinate_knock")
+pub fn on_knock(context: Option<std.ffi.Ptr<u8>>) {
+    provide { std.Unsafe, Mac } { if context is .Some(p) { deliver(p.raw(), .Knock) } }
+}
+
+@c_fn("coffinate_close")
+pub fn on_close(fd: Option<std.ffi.Ptr<u8>>) {
+    provide { std.Unsafe, Mac } { if fd is .Some(p) { let _ = mac.Sock.close(p.raw().to_i32()) } }
 }
 
 @c_fn("coffinate_key")
@@ -91,7 +102,9 @@ pub extern service Callbacks {
     @c_symbol("coffinate_tick") fn tick() -> std.ffi.CFn<fn(mac.Obj, mac.Sel, Option<mac.Obj>) -> ()>
     @c_symbol("coffinate_menu") fn menu() -> std.ffi.CFn<fn(mac.Obj, mac.Sel, Option<mac.Obj>) -> ()>
     @c_symbol("coffinate_note") fn note() -> std.ffi.CFn<fn(mac.Obj, mac.Sel, Option<mac.Obj>) -> ()>
-    @c_symbol("coffinate_power") fn power() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
+    @c_symbol("coffinate_tick_c") fn tick_c() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
+    @c_symbol("coffinate_knock") fn knock() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
+    @c_symbol("coffinate_close") fn close() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
     @c_symbol("coffinate_key") fn key() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>) -> i32>
 }
 
@@ -107,7 +120,12 @@ priv fn make_target() -> Option<mac.Obj> needs { mac.Rt, Callbacks } {
     if ok { mac.Rt.create(cls, 8) } else { .None }
 }
 
-priv fn run_app() -> u8 needs { std.Unsafe, Mac, Callbacks, std.sys.Env } {
+priv fn run_app() -> u8 needs { std.Unsafe, Mac, std.sys.Env } {
+    let folder = home()
+    if mac.dial(socket_path(folder)) is .Some(fd) {
+        let _ = mac.Sock.close(fd)
+        return broken("already running")
+    }
     let nsapp = mac.Kit.shared_application(mac.Kit.ns_application())
     // An accessory: no Dock icon, no menu of its own.
     let _ = mac.Kit.set_activation_policy(nsapp, 1)
@@ -123,17 +141,23 @@ priv fn run_app() -> u8 needs { std.Unsafe, Mac, Callbacks, std.sys.Env } {
     mac.Kit.set_delegate(menu, target)
     mac.Kit.set_menu(item, menu)
 
-    let folder = home()
     let (set, file_problem) = load_settings(folder)
-    let app = App { st: core.State {}, set, w: core.World {}, home: folder, dry: std.sys.Env.var("COFFINATE_DRY_RUN").is_some(),
+    let app = App { st: core.State {}, set, w: core.World {}, home: folder.clone(), dry: std.sys.Env.var("COFFINATE_DRY_RUN").is_some(),
         target, item, menu, open_icon, closed_icon, file_problem }
     bind_key(mut app)
+    let _ = try std.sys.Fs.make_dir_all(folder)
+    let _ = try std.sys.Fs.remove(socket_path(folder))
+    app.listener = mac.listen_at(socket_path(folder)) ?? -1
+    if app.listener < 0 { app.socket_problem = "Terminal commands won't work: no socket" }
+    let listener = app.listener
     let h = std.hot.box_new<App>(move app)
+    with_me(h)
     mac.Rt.extra(target).write(h)
     let context = Option.Some(std.ffi.Ptr.from_raw<u8>(h))
 
+    if listener >= 0 { let _ = mac.wake_on_read(listener, Callbacks.knock(), h) }
     mac.listen_keys(Callbacks.key(), context)
-    if mac.Power.notify(Callbacks.power(), context) is .Some(source) {
+    if mac.Power.notify(Callbacks.tick_c(), context) is .Some(source) {
         mac.Power.add_source(mac.Power.main_loop(), source, mac.ns("kCFRunLoopCommonModes"))
     }
     let workspace = mac.Kit.workspace_center(mac.Kit.shared_workspace(mac.Kit.ns_workspace()))
@@ -149,9 +173,19 @@ priv fn run_app() -> u8 needs { std.Unsafe, Mac, Callbacks, std.sys.Env } {
     0
 }
 
+priv fn with_me(h: u64) {
+    let .Claimed { value } = std.hot.try_box_claim<App>(h) else { return }
+    let app = value
+    app.me = h
+    std.hot.box_put<App>(h, move app)
+}
+
 priv fn broken(why: str) -> u8 needs { std.sys.Stdio } {
     std.sys.Stdio.eprintln("coffinate: $why")
     1
 }
 
-pub fn main() -> u8 { provide { std.Unsafe, std.sys.SystemEnv, Callbacks, Mac } { run_app() } }
+pub fn main() -> u8 {
+    provide { Terminal } { if is_command() { return run_command() } }
+    provide { std.Unsafe, std.sys.SystemEnv, Mac } { run_app() }
+}

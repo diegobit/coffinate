@@ -11,10 +11,26 @@ Needs Blood 0.0.28 and the Xcode command line tools.
 ```
 ./build.sh                    # makes build/Coffinate.app
 open build/Coffinate.app
-BLOOD_TOOLCHAIN=0.0.28 blood test
 ```
 
-`test/drive.sh` works a test instance of the app from the terminal without showing anything on the screen.
+## Terminal
+
+Put the command on your path once: `ln -s "$PWD/build/Coffinate.app/Contents/MacOS/coffinate" ~/.local/bin/`
+
+```
+coffinate on            # a session of the default length; also 2h, 90 (minutes), 18:30, forever
+coffinate off
+coffinate status        # or status --json
+coffinate hold build --for 30m      # beside your session, which it never ends
+coffinate release build
+coffinate -- make       # awake until make ends; the exit code is make's
+```
+
+`on` and `hold` open the app if it isn't running. `--` then uses macOS's `caffeinate` instead, so it always works. Holds and commands keep the Mac awake but let the display sleep, and stop counting on a low battery.
+
+## Tests
+
+`blood test` runs the rules with a made-up clock and made-up sensors. `./build.sh build/test/Coffinate.app && test/terminal.sh` checks the commands against real power assertions. `test/drive.sh` works a test instance of the app from the terminal without showing anything on the screen.
 
 ## Planned
 

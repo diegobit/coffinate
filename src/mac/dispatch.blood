@@ -1,0 +1,52 @@
+/// Being woken by the system: descriptors, files and processes, through Grand Central Dispatch on
+/// the main thread.
+namespace mac
+
+pub extern service Dispatch {
+    fn symbol(image: i64, name: std.ffi.CStr) -> u64 = "dlsym"
+    fn create(kind: u64, handle: u64, mask: u64, queue: u64) -> Option<Obj> = "dispatch_source_create"
+    fn set_context(source: Obj, context: u64) = "dispatch_set_context"
+    fn set_handler(source: Obj, f: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>) = "dispatch_source_set_event_handler_f"
+    fn set_cancel_handler(source: Obj, f: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>) = "dispatch_source_set_cancel_handler_f"
+    fn resume(source: Obj) = "dispatch_resume"
+    fn cancel(source: Obj) = "dispatch_source_cancel"
+    fn drop_source(source: Obj) = "dispatch_release"
+}
+
+/// RTLD_DEFAULT.
+priv const ANY_IMAGE: i64 = -2
+
+/// Something that wakes the app, whose callback gets `context`. `fd`, unless negative, is closed with it.
+@derive(Copy, Eq)
+pub struct Wake { priv source: Obj, priv fd: i32 }
+
+priv fn wake(kind: std.ffi.CStr, handle: u64, mask: u64, fd: i32, f: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>, context: u64) -> Option<Wake> needs { Dispatch } {
+    let queue = Dispatch.symbol(ANY_IMAGE, std.ffi.cstr_static("_dispatch_main_q"))
+    let type_ = Dispatch.symbol(ANY_IMAGE, kind)
+    if queue == 0 || type_ == 0 { return .None }
+    let .Some(source) = Dispatch.create(type_, handle, mask, queue) else { return .None }
+    Dispatch.set_context(source, context)
+    Dispatch.set_handler(source, f)
+    Dispatch.resume(source)
+    .Some(Wake { source, fd })
+}
+
+/// Calls `f` whenever `fd` has something to read.
+pub fn wake_on_read(fd: i32, f: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>, context: u64) -> Option<Wake> needs { Dispatch } {
+    wake(std.ffi.cstr_static("_dispatch_source_type_read"), fd.to_u64(), 0, fd, f, context)
+}
+
+/// Calls `f` when process `pid` ends.
+pub fn wake_on_exit(pid: u64, f: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>, context: u64) -> Option<Wake> needs { Dispatch } {
+    wake(std.ffi.cstr_static("_dispatch_source_type_proc"), pid, 0x8000_0000, -1, f, context)
+}
+
+/// `close_fd` gets the descriptor once nothing uses it any more, in place of the context.
+pub fn Wake.end(w: Wake, close_fd: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>) needs { Dispatch } {
+    if w.fd >= 0 {
+        Dispatch.set_context(w.source, w.fd.to_u64())
+        Dispatch.set_cancel_handler(w.source, close_fd)
+    }
+    Dispatch.cancel(w.source)
+    Dispatch.drop_source(w.source)
+}

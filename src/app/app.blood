@@ -24,8 +24,15 @@ pub struct App {
     display: Option<mac.Assertion> = .None
     timer: Option<(mac.Obj, i64)> = .None
     key: Option<mac.Obj> = .None
+    /// The handle of the app's own box, for callbacks.
+    me: u64 = 0
+    /// The socket of the terminal commands, -1 without one.
+    listener: i32 = -1
+    /// The processes that holds last for.
+    runs: Vec<(u64, mac.Wake)> = []
     key_problem: str = ""
     file_problem: str = ""
+    socket_problem: str = ""
 }
 
 pub enum Event {
@@ -33,6 +40,8 @@ pub enum Event {
     Tick
     Pick { index: u64 }
     MenuOpens
+    /// A terminal command is at the door.
+    Knock
     HotKey
     ForcedSleep
     UserSwitched
@@ -45,10 +54,11 @@ pub enum Event {
 pub enum Ask { Length, Clock, HotKey, Quit }
 
 /// The services the app runs on.
-pub layer Mac = { mac.Rt, mac.Kit, mac.Power, mac.Carbon, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio }
+pub layer Mac = { mac.Rt, mac.Kit, mac.Power, mac.Carbon, mac.Dispatch, mac.Sock, mac.Proc, Callbacks, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio }
 
 priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
     app.w = read_world(app)
+    bury(mut app)
     let ask: Option<Ask> = .None
     match move e {
         .Tick => {}
@@ -56,6 +66,10 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
         .MenuOpens => {
             refresh(mut app)
             fill(mut app)
+            return .None
+        }
+        .Knock => {
+            serve(mut app)
             return .None
         }
         .HotKey => {
@@ -90,6 +104,44 @@ priv fn choose(mut app: App, move c: core.Choice) -> Option<Ask> needs { Mac } {
         .Quit => return .Some(.Quit)
     }
     .None
+}
+
+/// Answers one terminal command.
+priv fn serve(mut app: App) needs { Mac } {
+    let fd = mac.Sock.accept(app.listener, 0, 0)
+    if fd < 0 { return }
+    // The command writes as soon as it connects. Whoever doesn't can't hold up the menu for long.
+    if mac.read_line(fd, 200) is .Some(line) {
+        let reply = try {
+            let request = std.json.decode<core.Request>(line)?
+            let pid: i64 = if request is .Run { pid, .. } { pid } else { 0 }
+            let answer = core.obey(mut app.st, app.set, app.w, move request, problems(app))
+            if pid > 1 { follow(mut app, pid.to_u64()) }
+            answer
+        } catch { _ => core.Reply { text: "Coffinate doesn't know that command; are the app and the command the same version?" } }
+        // The assertion exists before the command hears that it does.
+        refresh(mut app)
+        mac.send_line(fd, std.json.encode(reply))
+    }
+    let _ = mac.Sock.close(fd)
+}
+
+priv fn follow(mut app: App, pid: u64) needs { mac.Dispatch, Callbacks } {
+    if mac.wake_on_exit(pid, Callbacks.tick_c(), app.me) is .Some(w) { app.runs.push((pid, w)) }
+}
+
+/// Drops the holds of processes that have ended.
+priv fn bury(mut app: App) needs { mac.Proc, mac.Dispatch, Callbacks } {
+    for h in app.st.holds.clone() {
+        if h.conn != 0 && mac.started_at(h.conn).is_none() { core.hang_up(mut app.st, h.conn) }
+    }
+    let left: Vec<(u64, mac.Wake)> = []
+    for r in app.runs {
+        let alive = false
+        for h in app.st.holds { if h.conn == r.0 { alive = true } }
+        if alive { left.push(r) } else { r.1.end(Callbacks.close()) }
+    }
+    app.runs = left
 }
 
 /// Takes and saves new settings.
@@ -181,7 +233,7 @@ priv fn perform(mut app: App, a: core.Action) needs { mac.Kit } {
 }
 
 pub fn problems(app: App) -> Vec<str> {
-    [p.clone() for p in [app.key_problem.clone(), app.file_problem.clone()] if !p.is_empty()]
+    [p.clone() for p in [app.key_problem.clone(), app.file_problem.clone(), app.socket_problem.clone()] if !p.is_empty()]
 }
 
 priv fn fill(mut app: App) needs { mac.Rt, mac.Kit } {
@@ -198,6 +250,8 @@ pub fn home() -> str needs { std.sys.Env } {
     if std.sys.Env.var("COFFINATE_HOME") is .Some(dir) { return dir }
     std.path.join(std.sys.home_dir() ?? "/", "Library/Application Support/Coffinate")
 }
+
+pub fn socket_path(home: str) -> str { std.path.join(home, "coffinate.sock") }
 
 pub fn settings_path(home: str) -> str { std.path.join(home, "settings.json") }
 

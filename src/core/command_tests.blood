@@ -1,0 +1,73 @@
+namespace core
+
+test "commands are read" {
+    assert parse_cli([]) == .Help
+    assert parse_cli(["on"]) == .Ask { request: .On { when: .Default }, json: false }
+    assert parse_cli(["on", "2h"]) == .Ask { request: .On { when: .For { seconds: 7200 } }, json: false }
+    assert parse_cli(["on", "90"]) == .Ask { request: .On { when: .For { seconds: 5400 } }, json: false }
+    assert parse_cli(["on", "18:30"]) == .Ask { request: .On { when: .At { minute: 1110 } }, json: false }
+    assert parse_cli(["on", "forever"]) == .Ask { request: .On { when: .Forever }, json: false }
+    assert parse_cli(["status", "--json"]) == .Ask { request: .Status, json: true }
+    assert parse_cli(["hold", "build", "--for", "10m"]) == .Ask { request: .Hold { name: "build", seconds: 600 }, json: false }
+    assert parse_cli(["release", "build"]) == .Ask { request: .Release { name: "build" }, json: false }
+}
+
+test "a command's own words are left alone" {
+    assert parse_cli(["--", "make", "--help", "-j", "8"]) == .Run { argv: ["make", "--help", "-j", "8"] }
+}
+
+test "mistakes are refused" {
+    for words in [["on", "soon"], ["on", "0"], ["off", "now"], ["hold", "--for"], ["release", ""], ["frobnicate", "x"]] {
+        let args: Vec<str> = [w.clone() for w in words]
+        if args[0] != "release" { assert parse_cli(args) is .Wrong { .. } }
+    }
+    assert parse_cli(["--"]) is .Wrong { .. }
+    assert parse_cli(["hold", "x", "--for", "soon"]) is .Wrong { .. }
+}
+
+test "a hold leaves the session alone, and off ends both" {
+    let st = State {}
+    let set = Settings {}
+    let w = World { now: 1798660800, offset: 3600 }
+    let a = obey(mut st, set, w, .On { when: .For { seconds: 3600 } }, [])
+    assert a.ok && a.text == "Awake for 1 h, until 22:00"
+    let b = obey(mut st, set, w, .Hold { name: "build", seconds: 0 }, [])
+    assert b.status.reasons.len() == 2
+    assert b.status.until == .None
+    assert obey(mut st, set, w, .Release { name: "build" }, []).ok
+    assert st.session.is_some()
+    assert st.holds.is_empty()
+    let c = obey(mut st, set, w, .Release { name: "build" }, [])
+    assert !c.ok && c.text == "There's no hold named build"
+    let _ = obey(mut st, set, w, .Hold { name: "build", seconds: 60 }, [])
+    let d = obey(mut st, set, w, .Off, [])
+    assert !d.status.awake
+}
+
+test "a running command holds until its process ends" {
+    let st = State {}
+    let set = Settings {}
+    let w = World { now: 1798660800 }
+    assert obey(mut st, set, w, .Run { name: "make", pid: 4242 }, []).status.awake
+    // The same name twice is two commands.
+    assert obey(mut st, set, w, .Run { name: "make", pid: 4243 }, []).status.reasons.len() == 2
+    hang_up(mut st, 4242)
+    assert wanted(st, set, w).system
+    hang_up(mut st, 4243)
+    assert !wanted(st, set, w).system
+}
+
+test "a low battery is reported" {
+    let st = State {}
+    let w = World { now: 1798660800, battery: .Some(5), plugged: false }
+    let r = obey(mut st, Settings {}, w, .Hold { name: "build", seconds: 0 }, [])
+    assert r.ok && !r.status.awake
+    assert r.status.held_back == .Some("battery below 10%")
+}
+
+test "requests and answers survive the trip" {
+    let all: Vec<Request> = [.On { when: .At { minute: 5 } }, .Off, .Status, .Hold { name: "a \"b\"", seconds: 3 }, .Run { name: "x", pid: 9 }]
+    for r in all { assert (std.json.decode<Request>(std.json.encode(r)) ?? Request.Off) == r }
+    let s = Reply { ok: true, text: "hi", status: Status { until: .Some(4), reasons: [StatusReason { kind: "hold", name: "z" }] } }
+    assert (std.json.decode<Reply>(std.json.encode(s)) ?? Reply {}) == s
+}

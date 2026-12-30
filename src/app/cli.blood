@@ -1,0 +1,141 @@
+/// The `coffinate` command: the same program as the app, started with words after its name.
+namespace coffinate
+
+pub const VERSION: str = "0.1.0"
+/// The command failed, as opposed to being wrong (2).
+priv const FAILED: u8 = 1
+
+pub layer Terminal = { mac.Sock, mac.Proc, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.ProcSys }
+
+/// Whether this start is a command. macOS and Xcode pass words of their own to an app.
+pub fn is_command() -> bool needs { std.sys.Env } {
+    let .Some(first) = std.sys.Env.arg(0) else { return std.sys.Env.arg_bytes(0).is_some() }
+    !first.starts_with("-psn") && !first.starts_with("-NS") && !first.starts_with("-Apple")
+}
+
+pub fn run_command() -> u8 needs { Terminal } {
+    let args: Vec<str> = []
+    let i: u64 = 0
+    while std.sys.Env.arg_bytes(i).is_some() {
+        let .Some(a) = std.sys.Env.arg(i) else { return complain("word ${i + 1} isn't UTF-8", 2) }
+        args.push(a)
+        i += 1
+    }
+    match core.parse_cli(args) {
+        .Help => { say(core.USAGE) }
+        .Version => { say("coffinate $VERSION") }
+        .Wrong { why } => return complain("$why\nTry `coffinate help`.", 2)
+        .Run { argv } => return run_awake(argv)
+        .Ask { request, json } => return send(request, json)
+    }
+    0
+}
+
+priv fn say(s: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out(std.bytes.of_str("$s\n")) }
+
+priv fn complain(why: str, code: u8) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("coffinate: $why")
+    code
+}
+
+/// One request and its answer; `.None` when the app isn't running.
+priv fn talk(request: core.Request) -> Option<core.Reply> needs { mac.Sock, std.sys.Env } {
+    let .Some(fd) = mac.dial(socket_path(home())) else { return .None }
+    mac.send_line(fd, std.json.encode(request))
+    let line = mac.read_line(fd, 5000)
+    let _ = mac.Sock.close(fd)
+    let .Some(text) = line else { return .Some(core.Reply { text: "Coffinate didn't answer" }) }
+    try { Option.Some(std.json.decode<core.Reply>(text)?) } catch { _ => .Some(core.Reply { text: "Coffinate's answer makes no sense; are the app and the command the same version?" }) }
+}
+
+priv fn send(request: core.Request, json: bool) -> u8 needs { Terminal } {
+    let answer = talk(request)
+    if answer.is_none() {
+        match request {
+            .On { .. } | .Hold { .. } => {
+                if !open_app() { return complain("Coffinate isn't running and couldn't be opened", FAILED) }
+                answer = talk(request)
+            }
+            .Off => {}
+            .Status | .Release { .. } | .Run { .. } => {}
+        }
+    }
+    let .Some(reply) = answer else {
+        say(if json { std.json.encode(core.Status {}) } else { "Coffinate isn't running" })
+        return if request is .Off { 0 } else { FAILED }
+    }
+    if json { say(std.json.encode(reply.status)) } else if reply.ok { say(reply.text) } else { return complain(reply.text, FAILED) }
+    0
+}
+
+/// Opens the app this command belongs to, without bringing anything to the front, and waits for
+/// it to listen.
+priv fn open_app() -> bool needs { Terminal } {
+    let me = std.sys.Process.self_path() catch { _ => return false }
+    let bundle: str = me
+    for _ in 0..3u64 { bundle = std.path.parent(bundle) ?? "" }
+    if !bundle.ends_with(".app") { return false }
+    let cmd = std.sys.command("/usr/bin/open")
+    std.sys.arg(mut cmd, "-g")
+    for name in ["COFFINATE_HOME", "COFFINATE_DRY_RUN"] {
+        if std.sys.Env.var(name) is .Some(value) {
+            std.sys.arg(mut cmd, "-n")
+            std.sys.arg(mut cmd, "--env")
+            std.sys.arg(mut cmd, "$name=$value")
+        }
+    }
+    std.sys.arg(mut cmd, bundle)
+    let _ = std.sys.Process.run(cmd) catch { _ => return false }
+    for _ in 0..100u64 {
+        if mac.dial(socket_path(home())) is .Some(fd) {
+            let _ = mac.Sock.close(fd)
+            return true
+        }
+        std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+    }
+    false
+}
+
+/// Becomes the command, so its exit code, signals and terminal are its own. The app stays awake
+/// for as long as this process lives; without the app, macOS's `caffeinate` does.
+priv fn run_awake(argv: Vec<str>) -> u8 needs { Terminal } {
+    let .Some(path) = find(argv[0]) else { return complain("${argv[0]}: command not found", 127) }
+    let request = core.Request.Run { name: file_name(argv[0]), pid: std.sys.Process.pid().to_i64() }
+    if talk(request) is .Some(reply) {
+        if !reply.status.awake {
+            let why = reply.status.held_back ?? reply.text
+            let _ = complain("the Mac may sleep meanwhile: $why", 0)
+        }
+        return become(path, argv)
+    }
+    let words: Vec<str> = ["caffeinate", "-i", path]
+    for a in argv[1..argv.len()] { words.push(a.clone()) }
+    become("/usr/bin/caffeinate", words)
+}
+
+priv fn become(path: str, argv: Vec<str>) -> u8 needs { Terminal } {
+    // `dial` ignored SIGPIPE, and a program inherits that.
+    let _ = mac.Sock.signal(13, 0)
+    try { std.sys.exec_replace(path, argv.clone(), std.sys.Env.snapshot())? } catch { _ => {} }
+    complain("${argv[0]} can't be run", 126)
+}
+
+priv fn file_name(path: str) -> str {
+    let parts = path.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+priv fn is_folder(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.kind is .Dir } catch { _ => false }
+}
+
+/// The program that a shell would run for `name`.
+priv fn find(name: str) -> Option<str> needs { Terminal } {
+    if name.contains("/") { return if std.sys.Fs.exists(name) ?? false { .Some(name.clone()) } else { .None } }
+    let dirs = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
+    for d in dirs.split(":") {
+        let path = std.path.join(if d.is_empty() { "." } else { d }, name)
+        if mac.runnable(path) && !is_folder(path) { return .Some(path) }
+    }
+    .None
+}

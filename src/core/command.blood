@@ -1,0 +1,156 @@
+/// The terminal commands: reading them, what the app does with them, and the answers.
+namespace core
+
+@derive(std.Json, Eq, Show)
+pub enum When { Default, Forever, For { seconds: i64 }, At { minute: i64 } }
+
+/// What the `coffinate` command asks of the app, one JSON line over its socket.
+@derive(std.Json, Eq, Show)
+pub enum Request {
+    On { when: When }
+    Off
+    Status
+    /// 0 seconds is until released.
+    Hold { name: str, seconds: i64 }
+    Release { name: str }
+    /// Hold for as long as process `pid` lives.
+    Run { name: str, pid: i64 }
+}
+
+/// What the words after `coffinate` mean.
+@derive(Eq, Show)
+pub enum Cli {
+    Ask { request: Request, json: bool }
+    Run { argv: Vec<str> }
+    Help
+    Version
+    Wrong { why: str }
+}
+
+pub const USAGE: str = "Keeps this Mac awake.
+
+  coffinate on [2h | 1h30m | 90 | 18:30 | forever]   start a session; alone, of the default length
+  coffinate off                                      end everything that keeps the Mac awake
+  coffinate status [--json]
+  coffinate hold NAME [--for 2h]                     stay awake for NAME, beside any session
+  coffinate release NAME
+  coffinate -- COMMAND [ARG...]                      stay awake until COMMAND ends"
+
+pub fn parse_cli(args: Vec<str>) -> Cli {
+    if args.is_empty() { return .Help }
+    let n = args.len()
+    match args[0].clone() {
+        "--" => if n > 1 { .Run { argv: args[1..n].to_vec() } } else { wrong("`--` needs a command") }
+        "on" => {
+            if n > 2 { return wrong("`on` takes one length or time") }
+            if n == 1 { return ask(.On { when: .Default }) }
+            match parse_when(args[1]) {
+                .Some(when) => ask(.On { when })
+                .None => wrong("“${args[1]}” isn't a length or a time; try 2h, 45m, 18:30 or forever")
+            }
+        }
+        "off" => if n == 1 { ask(.Off) } else { wrong("`off` takes nothing else") }
+        "status" => {
+            if n == 1 { return ask(.Status) }
+            if n == 2 && args[1] == "--json" { .Ask { request: .Status, json: true } } else { wrong("`status` takes only --json") }
+        }
+        "hold" => {
+            if n < 2 { return wrong("`hold` needs a name") }
+            if !good_name(args[1]) { return wrong("a hold's name is 1 to 60 bytes and doesn't start with -") }
+            if n == 2 { return ask(.Hold { name: args[1].clone(), seconds: 0 }) }
+            if n != 4 || args[2] != "--for" { return wrong("after the name, `hold` takes only --for and a length") }
+            let seconds = parse_length(args[3]) ?? 0
+            if seconds == 0 { return wrong("“${args[3]}” isn't a length; try 2h or 45m") }
+            ask(.Hold { name: args[1].clone(), seconds })
+        }
+        "release" => if n == 2 { ask(.Release { name: args[1].clone() }) } else { wrong("`release` needs one name") }
+        "help" | "--help" | "-h" => .Help
+        "version" | "--version" | "-V" => .Version
+        _ => wrong("there's no command “${args[0]}”")
+    }
+}
+
+priv fn ask(move request: Request) -> Cli { .Ask { request, json: false } }
+priv fn wrong(move why: str) -> Cli { .Wrong { why } }
+priv fn good_name(name: str) -> bool { name.len() >= 1 && name.len() <= 60 && name.byte(0) != '-' && !name.contains("\n") }
+
+pub fn parse_when(text: str) -> Option<When> {
+    if text == "forever" { return .Some(.Forever) }
+    let minute = parse_clock(text) ?? -1
+    if minute >= 0 { return .Some(.At { minute }) }
+    let seconds = parse_length(text) ?? 0
+    if seconds > 0 { .Some(.For { seconds }) } else { .None }
+}
+
+/// The app's answer. `ok` is false when nothing was done.
+@derive(std.Json, Eq, Show)
+pub struct Reply { pub ok: bool = false, pub text: str = "", pub status: Status = Status {} }
+
+/// `coffinate status --json`. Times are seconds since 1970.
+@derive(std.Json, Eq, Show)
+pub struct Status {
+    pub running: bool = false
+    pub awake: bool = false
+    pub display_awake: bool = false
+    pub until: Option<i64> = .None
+    pub reasons: Vec<StatusReason> = []
+    /// Why nothing may keep the Mac awake now.
+    pub held_back: Option<str> = .None
+    pub problems: Vec<str> = []
+}
+
+@derive(std.Json, Eq, Show)
+pub struct StatusReason { pub kind: str = "", pub name: str = "", pub until: Option<i64> = .None, pub display: bool = false }
+
+pub fn status(st: State, set: Settings, w: World, problems: Vec<str>) -> Status {
+    let want = wanted(st, set, w)
+    Status {
+        running: true
+        awake: want.system
+        display_awake: want.display
+        until: if want.system { latest_end(st, set, w, false) } else { Option<i64>.None }
+        reasons: [StatusReason { kind: kind_name(r.kind), name: r.name.clone(), until: r.until, display: r.display } for r in reasons(st, set, w)]
+        held_back: held_back(set, w)
+        problems: problems.clone()
+    }
+}
+
+priv fn kind_name(k: Kind) -> str {
+    match k { .Session => "session", .Hold => "hold", .T3 => "t3", .Trigger => "trigger" }
+}
+
+/// Does what a command asks. The answer's `text` is what the terminal shows.
+pub fn obey(mut st: State, set: Settings, w: World, move r: Request, problems: Vec<str>) -> Reply {
+    let ok = true
+    let said = ""
+    match move r {
+        .On { when } => match when {
+            .Default => start_default(mut st, set, w)
+            .Forever => start(mut st, set, w, .Forever)
+            .For { seconds } => start(mut st, set, w, .At { time: w.now + std.num.clamp(seconds, 1, LONGEST) })
+            .At { minute } => start(mut st, set, w, .At { time: next_clock(minute, w.now, w.offset) })
+        }
+        .Off => turn_off(mut st, w)
+        .Status => {}
+        .Hold { name, seconds } => hold(mut st, Hold { name, until: if seconds > 0 { .Some(w.now + std.num.min(seconds, LONGEST)) } else { Option<i64>.None } })
+        .Release { name } => {
+            ok = release(mut st, name)
+            if !ok { said = "There's no hold named $name" }
+        }
+        .Run { name, pid } => {
+            ok = pid > 1
+            if ok { hold(mut st, Hold { name, conn: pid.to_u64() }) }
+        }
+    }
+    if said.is_empty() { said = summary(st, set, w, problems) }
+    Reply { ok, text: said, status: status(st, set, w, problems) }
+}
+
+/// The headline and, when there are several, each reason on its line.
+priv fn summary(st: State, set: Settings, w: World, problems: Vec<str>) -> str {
+    let lines: Vec<str> = [headline(st, set, w)]
+    let all = reasons(st, set, w)
+    if all.len() > 1 { for r in all { lines.push("  ${describe(r, w)}") } }
+    for p in problems { lines.push("! $p") }
+    std.text.join(lines, "\n")
+}
