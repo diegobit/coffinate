@@ -16,6 +16,7 @@ for _ in $(seq 60); do $d cli status >/dev/null && break; sleep 0.05; done
 menu=$($d do menu)
 has "slim menu has Quick Settings" "$menu" "Quick Settings"
 has "slim menu has Settings…" "$menu" "Settings…"
+has "top-level quick agent toggle" "$menu" "Keep Awake While T3 Code Works"
 has "Keep Awake lists While T3 Code Works" "$menu" "While T3 Code Works"
 has "Keep Awake lists While OpenCode Works" "$menu" "While OpenCode Works"
 has "Keep Awake lists While Claude / Codex Work…" "$menu" "While Claude / Codex Work…"
@@ -34,7 +35,8 @@ wins=$($d do windows | grep -c 'CoffinateWindow visible=1')
 is "singleton window (only 1)" "$wins" 1
 
 # 3. General tab: version label, sound popup & preview buttons, shortcut record & remove
-has "General tab shows version" "$($d do 'control app_version')" "text=Coffinate 0.1.0"
+ver=$(sed -n 's/.*VERSION: str = "\([^"]*\)".*/\1/p' ../src/core/version.blood)
+has "General tab shows version" "$($d do 'control app_version')" "text=Coffinate $ver"
 has "themed sound shows Play On" "$($d do 'control sound_preview_on')" "title=Play On state=0 enabled=1 hidden=0"
 has "themed sound shows Play Off" "$($d do 'control sound_preview_off')" "title=Play Off state=0 enabled=1 hidden=0"
 $d do "select sound_popup Glass" >/dev/null

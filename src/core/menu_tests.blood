@@ -5,8 +5,9 @@ priv fn titles(items: Vec<Item>) -> str { std.text.join([i.title.clone() for i i
 test "the menu at rest is slim with Quick Settings and Settings" {
     let w = World { now: 1798660800, battery: .Some(80) }
     let items = menu(State {}, Settings { t3: false }, w, Extras {})
-    assert titles(items) == "Sleeping normally|-|Keep Awake for 2 h|Keep Awake|-|Quick Settings|Settings…|-|Quit Coffinate"
+    assert titles(items) == "Sleeping normally|-|Keep Awake for 2 h|Keep Awake While OpenCode Works|Keep Awake|-|Quick Settings|Settings…|-|Quit Coffinate"
     assert items[2].choice == .Some(.StartDefault)
+    assert items[3].on && items[3].choice == .Some(.Edit { pref: .OpenCode { on: false } })
     let quick = [i.clone() for i in items if i.title == "Quick Settings"]
     assert quick.len() == 1
     assert titles(quick[0].children) == "Allow Display Sleep|Show Time Left|Stay Awake with Lid Closed|-|Set Up Triggers…|Set Up Drive Alive…"
@@ -18,6 +19,19 @@ test "the menu at rest is slim with Quick Settings and Settings" {
     assert !tail[0].on && tail[1].on && tail[2].choice == .Some(.OpenSettings { tab: .Some(.Agents) })
     let prefs = [i.clone() for i in items if i.title == "Settings…"]
     assert prefs.len() == 1 && prefs[0].key == "," && prefs[0].choice == .Some(.OpenSettings { tab: .None })
+}
+
+test "quick agent toggle picks configured, installed, last used, or default T3" {
+    let empty_w = World {}
+    assert preferred_quick_agent(Settings {}, empty_w) == "t3"
+    assert preferred_quick_agent(Settings { t3: false, opencode: true }, empty_w) == "opencode"
+    assert preferred_quick_agent(Settings {}, World { opencode: .Working { threads: 0 } }) == "opencode"
+    let toggled_oc = apply_preference(Settings {}, .OpenCode { on: false })
+    assert toggled_oc.quick_agent == "opencode"
+    assert preferred_quick_agent(toggled_oc, empty_w) == "opencode"
+    let toggled_t3 = apply_preference(toggled_oc, .T3 { on: false })
+    assert toggled_t3.quick_agent == "t3"
+    assert preferred_quick_agent(toggled_t3, empty_w) == "t3"
 }
 
 test "the menu at rest shows active automatic watchers" {
@@ -44,7 +58,7 @@ test "the menu during a session shows its end and offers more time" {
     let w = World { now: 1798660800, offset: 3600 }
     start_default(mut st, set, w)
     let items = menu(st, set, w, Extras { problems: ["no luck"] })
-    assert titles(items) == "Awake for 2 h, until 23:00|⚠︎ no luck|-|Turn Off|Keep Awake|Extend by|-|Quick Settings|Settings…|-|Quit Coffinate"
+    assert titles(items) == "Awake for 2 h, until 23:00|⚠︎ no luck|-|Turn Off|Keep Awake While OpenCode Works|Keep Awake|Extend by|-|Quick Settings|Settings…|-|Quit Coffinate"
     assert bar_title(st, set, w) == "2:00"
     assert bar_title(st, Settings { show_time: false }, w) == ""
 }

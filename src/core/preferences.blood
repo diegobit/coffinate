@@ -69,8 +69,8 @@ pub fn apply_preference(set: Settings, pref: Preference) -> Settings {
         .ShowTime { on } => { to.show_time = on }
         .Notify { on } => { to.notify = on }
         .Sound { name } => { to.sound = name.clone() }
-        .T3 { on } => { to.t3 = on }
-        .OpenCode { on } => { to.opencode = on }
+        .T3 { on } => { to.t3 = on; to.quick_agent = "t3" }
+        .OpenCode { on } => { to.opencode = on; to.quick_agent = "opencode" }
         .GraceMinutes { minutes } => { to.t3_grace_minutes = minutes }
         .TriggersOn { on } => { to.triggers_on = on }
         .TriggerOn { name, on } => {

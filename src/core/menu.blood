@@ -116,6 +116,7 @@ pub fn menu(st: State, set: Settings, w: World, extras: Extras) -> Vec<Item> {
     out.push(line())
     if all.len() > 0 { out.push(pick("Turn Off", .TurnOff)) }
     if st.session.is_none() { out.push(pick(default_title(set), .StartDefault)) }
+    out.push(quick_agent_item(set, w))
     out.push(submenu("Keep Awake", start_items(set)))
     let ends = if st.session is .Some(s) { s.until is .At { .. } } else { false }
     if ends { out.push(submenu("Extend by", [pick(long_left(m * MINUTE), .Extend { minutes: m }) for m in LENGTHS])) }
@@ -125,6 +126,27 @@ pub fn menu(st: State, set: Settings, w: World, extras: Extras) -> Vec<Item> {
     out.push(line())
     out.push(pick("Quit Coffinate", .Quit))
     out
+}
+
+priv fn quick_agent_item(set: Settings, w: World) -> Item {
+    let agent = preferred_quick_agent(set, w)
+    if agent == "opencode" {
+        toggle("Keep Awake While OpenCode Works", set.opencode, .OpenCode { on: !set.opencode })
+    } else {
+        toggle("Keep Awake While T3 Code Works", set.t3, .T3 { on: !set.t3 })
+    }
+}
+
+/// Picks the agent for the top-level quick toggle: last toggled/configured, else the enabled or
+/// installed one, defaulting to T3 Code.
+pub fn preferred_quick_agent(set: Settings, w: World) -> str {
+    if set.quick_agent == "t3" || set.quick_agent == "opencode" { return set.quick_agent.clone() }
+    if set.opencode && !set.t3 { return "opencode" }
+    if set.t3 && !set.opencode { return "t3" }
+    let t3_here = !(w.t3 is .Absent)
+    let oc_here = !(w.opencode is .Absent)
+    if oc_here && !t3_here { return "opencode" }
+    "t3"
 }
 
 priv fn watching_note(set: Settings, w: World) -> str {
