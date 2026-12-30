@@ -16,6 +16,8 @@ pub enum Choice {
     /// Replaces the settings; the item says what differs.
     Change { to: Settings }
     AskHotKey
+    /// A new trigger, or with a name another condition for that one.
+    AskTrigger { name: str }
     ToggleLogin
     Quit
 }
@@ -100,6 +102,7 @@ pub fn menu(st: State, set: Settings, w: World, extras: Extras) -> Vec<Item> {
     out.push(line())
     out.push(choose("Allow Display Sleep", set.display_sleep, Settings { display_sleep: !set.display_sleep, ..set.clone() }))
     out.push(choose("Stay Awake While T3 Code Works", set.t3, Settings { t3: !set.t3, ..set.clone() }))
+    out.push(submenu("Triggers", trigger_items(set)))
     out.push(submenu("Settings", settings_items(set, extras)))
     out.push(line())
     out.push(pick("Quit Coffinate", .Quit))
@@ -118,6 +121,31 @@ priv fn start_items(set: Settings) -> Vec<Item> {
     out.push(pick("Until a Time…", .AskClock))
     out.push(pick("While an App Is Open…", .AskApp))
     out.push(pick("While a File Downloads…", .AskFile))
+    out
+}
+
+priv fn trigger_items(set: Settings) -> Vec<Item> {
+    let out: Vec<Item> = [choose("Use Triggers", set.triggers_on, Settings { triggers_on: !set.triggers_on, ..set.clone() }), line()]
+    for i in 0..set.triggers.len() {
+        let t = set.triggers[i].clone()
+        let on = set.clone()
+        on.triggers[i].on = !t.on
+        let sleep = set.clone()
+        sleep.triggers[i].display_sleep = !t.display_sleep
+        let gone = set.clone()
+        gone.triggers = [other.clone() for other in set.triggers if other.name != t.name]
+        let lines: Vec<Item> = [note(if t.all.len() > 1 { "Awake while all of these hold:" } else { "Awake while this holds:" })]
+        for c in t.all { lines.push(note("   ${describe_criterion(c)}")) }
+        lines.push(pick("Add Condition…", .AskTrigger { name: t.name.clone() }))
+        lines.push(line())
+        lines.push(choose("On", t.on, on))
+        lines.push(choose("Allow Display Sleep", t.display_sleep, sleep))
+        lines.push(line())
+        lines.push(choose("Remove", false, gone))
+        out.push(Item { title: t.name.clone(), on: t.on, children: lines })
+    }
+    if set.triggers.len() > 0 { out.push(line()) }
+    out.push(pick("New Trigger…", .AskTrigger { name: "" }))
     out
 }
 

@@ -1,0 +1,238 @@
+/// What is connected to the Mac: USB, Bluetooth, Wi-Fi, audio, volumes. And how busy it is.
+namespace mac
+
+@derive(Copy)
+@repr(C) pub struct AudioAddress { selector: u32, scope: u32, element: u32 }
+@derive(Copy)
+@repr(C) pub struct StoreContext { version: i64, info: u64, retain: u64, release: u64, describe: u64 }
+/// A block that captured one number. macOS doesn't copy or free one marked global.
+@repr(C) pub struct AudioBlock { isa: u64, flags: i32, reserved: i32, invoke: std.ffi.CFn<fn(std.ffi.Ptr<u64>, u32, u64) -> ()>, descriptor: u64, context: u64, zero: u64, size: u64 }
+
+pub extern service Devices {
+    fn services(port: u32, matching: u64, mut iterator: u32) -> i32 = "IOServiceGetMatchingServices"
+    fn next(iterator: u32) -> u32 = "IOIteratorNext"
+    fn port(main: u32) -> u64 = "IONotificationPortCreate"
+    fn port_queue(port: u64, queue: u64) = "IONotificationPortSetDispatchQueue"
+    fn announce(port: u64, kind: std.ffi.CStr, matching: u64, f: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, u32) -> ()>, context: u64, mut iterator: u32) -> i32 = "IOServiceAddMatchingNotification"
+
+    fn audio_size(object: u32, address: AudioAddress, qualifiers: u32, qualifier: u64, mut size: u32) -> i32 = "AudioObjectGetPropertyDataSize"
+    fn audio_number(object: u32, address: AudioAddress, qualifiers: u32, qualifier: u64, mut size: u32, mut out: u32) -> i32 = "AudioObjectGetPropertyData"
+    fn audio_object(object: u32, address: AudioAddress, qualifiers: u32, qualifier: u64, mut size: u32, mut out: u64) -> i32 = "AudioObjectGetPropertyData"
+    fn audio_list(object: u32, address: AudioAddress, qualifiers: u32, qualifier: u64, mut size: u32, @ptr mut out: [u32]) -> i32 = "AudioObjectGetPropertyData"
+    fn audio_listen(object: u32, address: AudioAddress, queue: u64, block: u64) -> i32 = "AudioObjectAddPropertyListenerBlock"
+    fn allocate(count: u64, size: u64) -> u64 = "calloc"
+    fn copy_block(to: u64, from_: AudioBlock, size: u64) -> u64 = "memcpy"
+
+    fn store(allocator: u64, name: Obj, f: std.ffi.CFn<fn(u64, u64, Option<std.ffi.Ptr<u8>>) -> ()>, context: StoreContext) -> Option<Obj> = "SCDynamicStoreCreate"
+    fn store_keys(store: Obj, keys: u64, patterns: Obj) -> bool = "SCDynamicStoreSetNotificationKeys"
+    fn store_queue(store: Obj, queue: u64) -> bool = "SCDynamicStoreSetDispatchQueue"
+
+    fn host() -> u32 = "mach_host_self"
+    fn statistics(host: u32, flavor: i32, @ptr mut out: [u32], mut count: u32) -> i32 = "host_statistics"
+}
+
+priv fn main_queue() -> u64 needs { Dispatch } { Dispatch.symbol(ANY_IMAGE, std.ffi.cstr_static("_dispatch_main_q")) }
+
+// USB
+
+/// The names of the USB devices, once each.
+pub fn usb_devices() -> Vec<str> needs { Rt, Kit, Sense, Devices } {
+    let out: Vec<str> = []
+    let iterator: u32 = 0
+    if Devices.services(0, Sense.matching(std.ffi.cstr_static("IOUSBHostDevice")), mut iterator) != 0 { return out }
+    let device = Devices.next(iterator)
+    while device != 0 {
+        if Sense.property(device, ns("USB Product Name"), 0, 0) is .Some(v) {
+            let name = text_of(.Some(v)).trim()
+            Rt.release(v)
+            if !name.is_empty() && !out.contains(name) { out.push(name) }
+        }
+        let _ = Sense.drop_entry(device)
+        device = Devices.next(iterator)
+    }
+    let _ = Sense.drop_entry(iterator)
+    out
+}
+
+/// Calls `f` whenever a USB device comes or goes; `f` must `drain` the iterator it gets.
+pub fn watch_usb(f: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, u32) -> ()>, context: u64) needs { Dispatch, Sense, Devices } {
+    let port = Devices.port(0)
+    if port == 0 { return }
+    Devices.port_queue(port, main_queue())
+    for kind in [std.ffi.cstr_static("IOServiceMatched"), std.ffi.cstr_static("IOServiceTerminate")] {
+        let iterator: u32 = 0
+        if Devices.announce(port, kind, Sense.matching(std.ffi.cstr_static("IOUSBHostDevice")), f, context, mut iterator) == 0 { drain(iterator) }
+    }
+}
+
+/// macOS announces nothing more until its iterator has been emptied.
+pub fn drain(iterator: u32) needs { Sense, Devices } {
+    let entry = Devices.next(iterator)
+    while entry != 0 {
+        let _ = Sense.drop_entry(entry)
+        entry = Devices.next(iterator)
+    }
+}
+
+// Audio
+
+priv const AUDIO_SYSTEM: u32 = 1
+priv const GLOBAL: u32 = 0x676C_6F62
+priv const OUTPUT: u32 = 0x6F75_7470
+priv const DEFAULT_OUTPUT: AudioAddress = AudioAddress { selector: 0x644F_7574, scope: GLOBAL, element: 0 }
+
+priv fn audio_text(device: u32, selector: u32) -> str needs { Rt, Kit, Devices } {
+    let size: u32 = 8
+    let raw: u64 = 0
+    if Devices.audio_object(device, AudioAddress { selector, scope: GLOBAL, element: 0 }, 0, 0, mut size, mut raw) != 0 || raw == 0 { return "" }
+    let o = Obj { raw }
+    let text = text_of(.Some(o))
+    Rt.release(o)
+    text
+}
+
+/// The unique identifier of the output that plays now.
+pub fn audio_output() -> str needs { Rt, Kit, Devices } {
+    let size: u32 = 4
+    let device: u32 = 0
+    if Devices.audio_number(AUDIO_SYSTEM, DEFAULT_OUTPUT, 0, 0, mut size, mut device) != 0 { return "" }
+    audio_text(device, 0x7569_6420)
+}
+
+pub fn audio_outputs() -> Vec<core.Named> needs { Rt, Kit, Devices } {
+    let out: Vec<core.Named> = []
+    let all: [u32; 128] = [0u32; 128]
+    let size: u32 = 512
+    if Devices.audio_list(AUDIO_SYSTEM, AudioAddress { selector: 0x6465_7623, scope: GLOBAL, element: 0 }, 0, 0, mut size, mut all) != 0 { return out }
+    for i in 0..(size / 4).to_u64() {
+        // Only devices with output streams.
+        let streams: u32 = 0
+        let _ = Devices.audio_size(all[i], AudioAddress { selector: 0x7374_6D23, scope: OUTPUT, element: 0 }, 0, 0, mut streams)
+        if streams > 0 { out.push(core.Named { id: audio_text(all[i], 0x7569_6420), name: audio_text(all[i], 0x6C6E_616D) }) }
+    }
+    out
+}
+
+/// Calls `f` when another output is chosen, with the block that holds `context` as its fifth word.
+pub fn watch_audio(f: std.ffi.CFn<fn(std.ffi.Ptr<u64>, u32, u64) -> ()>, context: u64) needs { Dispatch, Devices } {
+    let at = Devices.allocate(1, 56)
+    if at == 0 { return }
+    // The descriptor is the block's own last two words; BLOCK_IS_GLOBAL.
+    let block = AudioBlock { isa: Dispatch.symbol(ANY_IMAGE, std.ffi.cstr_static("_NSConcreteGlobalBlock")), flags: 0x1000_0000, reserved: 0, invoke: f, descriptor: at + 40, context, zero: 0, size: 40 }
+    let _ = Devices.copy_block(at, block, 56)
+    let _ = Devices.audio_listen(AUDIO_SYSTEM, DEFAULT_OUTPUT, main_queue(), at)
+}
+
+// Wi-Fi. The network's name is private: macOS gives it only to apps with the Location permission.
+
+/// RTLD_LAZY. These frameworks are loaded only by whoever uses them: they cost memory.
+priv fn framework_class(path: std.ffi.CStr, name: std.ffi.CStr) -> Option<Obj> needs { Rt, Act } {
+    if Act.dlopen(path, 1) == 0 { return .None }
+    Rt.class(name)
+}
+
+pub fn wifi_name() -> str needs { Rt, Kit, Act } {
+    let .Some(cls) = framework_class(std.ffi.cstr_static("/System/Library/Frameworks/CoreWLAN.framework/CoreWLAN"), std.ffi.cstr_static("CWWiFiClient")) else { return "" }
+    let .Some(client) = Kit.wifi_client(cls) else { return "" }
+    match Kit.wifi_interface(client) { .Some(i) => text_of(Kit.ssid(i)), .None => "" }
+}
+
+priv fn location_class() -> Option<Obj> needs { Rt, Act } {
+    framework_class(std.ffi.cstr_static("/System/Library/Frameworks/CoreLocation.framework/CoreLocation"), std.ffi.cstr_static("CLLocationManager"))
+}
+
+/// Whether macOS tells Coffinate the network's name.
+pub fn may_see_wifi() -> bool needs { Rt, Kit, Act } {
+    let .Some(cls) = location_class() else { return false }
+    let m = Kit.make(cls)
+    let status = Kit.location_status(m)
+    Rt.release(m)
+    status == 3 || status == 4
+}
+
+/// Has macOS ask for the Location permission. The object that asks must live on, so it is never freed.
+pub fn ask_location() needs { Rt, Kit, Act } {
+    if location_class() is .Some(cls) { Kit.ask_location(Kit.make(cls)) }
+}
+
+/// Calls `f` when a network interface changes, joining a Wi-Fi network included.
+pub fn watch_wifi(f: std.ffi.CFn<fn(u64, u64, Option<std.ffi.Ptr<u8>>) -> ()>, context: u64) needs { Kit, Dispatch, Devices } {
+    let about = StoreContext { version: 0, info: context, retain: 0, release: 0, describe: 0 }
+    let .Some(store) = Devices.store(0, ns("Coffinate"), f, about) else { return }
+    let _ = Devices.store_keys(store, 0, Kit.array(Kit.ns_array(), ns("State:/Network/Interface/.*/(AirPort|Link|IPv4)")))
+    let _ = Devices.store_queue(store, main_queue())
+}
+
+// Bluetooth
+
+priv fn bluetooth_class() -> Option<Obj> needs { Rt, Act } {
+    framework_class(std.ffi.cstr_static("/System/Library/Frameworks/IOBluetooth.framework/IOBluetooth"), std.ffi.cstr_static("IOBluetoothDevice"))
+}
+
+/// The paired devices, or only those `connected`. The first use makes macOS ask for permission.
+pub fn bluetooth_devices(connected: bool) -> Vec<core.Named> needs { Rt, Kit, Act } {
+    let out: Vec<core.Named> = []
+    let .Some(cls) = bluetooth_class() else { return out }
+    let .Some(all) = Kit.paired(cls) else { return out }
+    for i in 0..Kit.count(all) {
+        let d = Kit.at(all, i)
+        if !connected || Kit.is_connected(d) {
+            let id = text_of(Kit.address(d))
+            let name = text_of(Kit.device_name(d))
+            out.push(core.Named { id: id.clone(), name: if name.is_empty() { id } else { name } })
+        }
+    }
+    out
+}
+
+/// Sends `tick:device:` to `target` when any device connects.
+pub fn watch_bluetooth(target: Obj) needs { Rt, Kit, Act } {
+    if bluetooth_class() is .Some(cls) { let _ = Kit.on_connect(cls, target, Rt.sel(std.ffi.cstr_static("tick:device:"))) }
+}
+
+/// The same, once, when the connected device at `id` goes.
+pub fn watch_bluetooth_end(target: Obj, id: str) needs { Rt, Kit, Act } {
+    let .Some(cls) = bluetooth_class() else { return }
+    let .Some(all) = Kit.paired(cls) else { return }
+    for i in 0..Kit.count(all) {
+        let d = Kit.at(all, i)
+        if text_of(Kit.address(d)) == id { let _ = Kit.on_disconnect(d, target, Rt.sel(std.ffi.cstr_static("tick:device:"))) }
+    }
+}
+
+// Volumes, displays, load
+
+/// The names of the mounted volumes, except the one that macOS runs from.
+pub fn volumes() -> Vec<str> needs { std.sys.Fs } {
+    try { [f.name.clone() for f in std.sys.Fs.list("/Volumes")? if f.kind is .Dir && !f.name.starts_with(".")] } catch { _ => [] }
+}
+
+/// How many displays show something, and whether two show the same.
+pub fn displays() -> (i64, bool) needs { Sense } {
+    let n: i64 = 0
+    let same = false
+    for d in active_displays() {
+        if Sense.builtin(d) != 0 || Sense.vendor(d) != 0x756E_6B6E { n += 1 }
+        if Sense.mirrored(d) != 0 { same = true }
+    }
+    (n, same)
+}
+
+/// Processor time since the Mac started, in ticks: busy and all of it. The counters wrap around.
+@derive(Copy, Eq, Show)
+pub struct Load { pub busy: u32, pub all: u32 }
+
+pub fn load() -> Load needs { Devices } {
+    // User, system, idle, nice.
+    let t: [u32; 4] = [0u32; 4]
+    let n: u32 = 4
+    if Devices.statistics(Devices.host(), 3, mut t, mut n) != 0 { return Load { busy: 0, all: 0 } }
+    let busy = std.u32.wrapping_add(std.u32.wrapping_add(t[0], t[1]), t[3])
+    Load { busy, all: std.u32.wrapping_add(busy, t[2]) }
+}
+
+/// The percentage of time spent busy between two readings.
+pub fn load_between(a: Load, b: Load) -> i64 {
+    let all = std.u32.wrapping_sub(b.all, a.all).to_i64()
+    if all == 0 { 0 } else { std.u32.wrapping_sub(b.busy, a.busy).to_i64() * 100 / all }
+}

@@ -223,25 +223,17 @@ pub fn release(mut st: State, name: str) -> bool {
 pub fn hang_up(mut st: State, conn: u64) { st.holds.retain { h => h.conn != conn } }
 
 pub fn user_switched(mut st: State, set: Settings) -> Vec<Action> {
-    if set.end_on_user_switch { end_session(mut st, "another user logged in") } else { [] }
+    if set.end_on_user_switch { end_session(mut st, "Another user logged in") } else { [] }
 }
 
 pub fn forced_sleep(mut st: State, set: Settings) -> Vec<Action> {
-    if set.end_on_forced_sleep { end_session(mut st, "the Mac was put to sleep") } else { [] }
+    if set.end_on_forced_sleep { end_session(mut st, "The Mac was put to sleep") } else { [] }
 }
 
 priv fn end_session(mut st: State, why: str) -> Vec<Action> {
     if st.session.is_none() { return [] }
     st.session = .None
-    [Action.Notify { title: "Session ended", text: sentence(why), start: false }]
-}
-
-priv fn sentence(s: str) -> str {
-    // Only our own words start lower-case; a file or app name keeps its first letter.
-    if s.is_empty() || s.byte(0) > 127 { return "$s." }
-    let first = std.text.ascii_upper_str(s[0..1].clone())
-    let rest = s[1..s.len()].clone()
-    "$first$rest."
+    [Action.Notify { title: "Session ended", text: "$why.", start: false }]
 }
 
 // Time passing
@@ -272,13 +264,13 @@ priv fn step_session(mut st: State, held: Option<str>, w: World) -> Vec<Action> 
     let .Some(old) = st.session else { return [] }
     let s = old.clone()
     if held is .Some(why) {
-        if !s.defiant { return end_session(mut st, why) }
+        if !s.defiant { return end_session(mut st, capital(why)) }
     } else {
         s.defiant = false
     }
     match s.until.clone() {
         .Forever => {}
-        .At { time } => { if w.now >= time { return end_session(mut st, "time is up") } }
+        .At { time } => { if w.now >= time { return end_session(mut st, "Time is up") } }
         .App { id, name } => { if !w.apps.contains(id) { return end_session(mut st, "$name quit") } }
         .File { path, name, size, since } => {
             if !w.file.exists { return end_session(mut st, "$name is no longer downloading") }

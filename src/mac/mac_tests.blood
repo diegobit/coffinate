@@ -27,3 +27,20 @@ test "the running apps include the Finder" {
         assert finder.len() == 1
     }
 }
+
+test "devices, audio, displays and load can be read" {
+    provide { Rt, Kit, Sense, Devices } {
+        assert usb_devices().len() > 0
+        let now = audio_output()
+        let found = [o.name.clone() for o in audio_outputs() if o.id == now]
+        assert found.len() == 1 && !found[0].is_empty()
+        assert displays().0 >= 1
+        assert load().all > 0
+    }
+}
+
+test "load is the busy share, across a wrap" {
+    assert load_between(Load { busy: 100, all: 1000 }, Load { busy: 150, all: 1200 }) == 25
+    assert load_between(Load { busy: 0xFFFF_FFF0, all: 0xFFFF_FF00 }, Load { busy: 0x10, all: 0x0 }) == 12
+    assert load_between(Load { busy: 5, all: 5 }, Load { busy: 5, all: 5 }) == 0
+}

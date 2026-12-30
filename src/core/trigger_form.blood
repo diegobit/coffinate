@@ -1,0 +1,171 @@
+/// Building a trigger: what to ask for each kind of condition, and what the answers mean.
+namespace core
+
+/// One line of a dialog's form. An empty label leaves its place to the control.
+@derive(Eq, Show)
+pub enum Field {
+    Text { label: str, initial: str }
+    /// Answers the index of the choice.
+    Choice { label: str, options: Vec<str>, at: i64 }
+    /// Answers 1 or 0.
+    Check { title: str, on: bool }
+}
+
+@derive(Copy, Eq, Show)
+pub enum CriterionKind { App, Displays, Mirroring, Usb, Bluetooth, Battery, Power, Wifi, Audio, Volume, Cpu, Idle, Schedule }
+
+/// Something to choose from: what the settings keep, and what the user reads.
+@derive(Eq, Show)
+pub struct Named { pub id: str, pub name: str }
+
+pub fn kinds() -> Vec<(CriterionKind, str)> {
+    [
+        (.App, "An app is running"), (.Displays, "A number of displays is in use"), (.Mirroring, "Displays are mirrored"),
+        (.Usb, "A USB device is connected"), (.Bluetooth, "A Bluetooth device is connected"), (.Battery, "The battery is at a level"),
+        (.Power, "The power adapter is connected or not"), (.Wifi, "The Mac is on a Wi-Fi network"), (.Audio, "Sound plays through an output"),
+        (.Volume, "A disk or volume is mounted"), (.Cpu, "The processor is busy"), (.Idle, "Nobody uses the Mac, or somebody does"), (.Schedule, "It is a certain time"),
+    ]
+}
+
+priv fn compares() -> Vec<str> { ["At least", "Exactly", "Less than"] }
+priv fn compare_at(i: u64) -> Compare { if i == 0 { .AtLeast } else if i == 1 { .Exactly } else { .Under } }
+
+/// Weekday sets offered, with bit 0 for Monday.
+priv fn day_sets() -> Vec<(i64, str)> {
+    let out: Vec<(i64, str)> = [(127, "Every day"), (31, "Monday to Friday"), (96, "Saturday and Sunday")]
+    for i in 0..7i64 { out.push((1 << i, day_name(i))) }
+    out
+}
+
+priv fn day_name(i: i64) -> str {
+    let names: Vec<str> = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    names[i.to_u64()].clone()
+}
+
+/// The form for a condition; `there` is what can be chosen now, for the kinds that choose.
+pub fn criterion_form(kind: CriterionKind, there: Vec<Named>) -> Vec<Field> {
+    let names = [n.name.clone() for n in there]
+    match kind {
+        .App => [.Choice { label: "App", options: names, at: 0 }, .Check { title: "Only while it is in front", on: false }]
+        .Displays => [.Choice { label: "Displays", options: compares(), at: 0 }, .Text { label: "Number", initial: "2" }]
+        .Mirroring => []
+        .Usb | .Bluetooth => [.Choice { label: "Device", options: names, at: 0 }]
+        .Battery => [.Choice { label: "Battery", options: compares(), at: 0 }, .Text { label: "Percent", initial: "50" }]
+        .Power => [.Choice { label: "Adapter", options: ["Connected", "Not connected"], at: 0 }]
+        .Wifi => [.Text { label: "Network", initial: if there.is_empty() { "" } else { there[0].name.clone() } }]
+        .Audio => [.Choice { label: "Output", options: names, at: 0 }]
+        .Volume => [.Choice { label: "Volume", options: names, at: 0 }]
+        .Cpu => [.Text { label: "At least, %", initial: "50" }]
+        .Idle => [.Choice { label: "Not used for", options: ["At least", "Less than"], at: 0 }, .Text { label: "Minutes", initial: "10" }]
+        .Schedule => [.Choice { label: "On", options: [d.1.clone() for d in day_sets()], at: 0 }, .Text { label: "From", initial: "9:00" }, .Text { label: "To", initial: "18:00" }]
+    }
+}
+
+/// Why nothing can be chosen, when a kind needs something that isn't there.
+pub fn nothing_there(kind: CriterionKind) -> str {
+    match kind {
+        .App => "No app is open"
+        .Usb => "No USB device is connected"
+        .Bluetooth => "No Bluetooth device is paired, or Coffinate may not use Bluetooth"
+        .Audio => "There is no sound output"
+        .Volume => "No other volume is mounted"
+        _ => ""
+    }
+}
+
+@derive(Eq, Show)
+pub struct BadAnswer { pub why: str }
+
+priv fn whole(text: str, low: i64, high: i64, what: str) -> i64 fails { BadAnswer } {
+    let n: i64 = (std.num.parse_u64(text) ?? 1_000_000).to_i64()
+    if n < low || n > high { fail BadAnswer { why: "$what goes from $low to $high" } }
+    n
+}
+
+priv fn index(answer: str) -> u64 { std.num.parse_u64(answer) ?? 0 }
+
+pub fn read_criterion(kind: CriterionKind, there: Vec<Named>, answers: Vec<str>) -> Criterion fails { BadAnswer } {
+    let i = if answers.is_empty() { 0 } else { index(answers[0]) }
+    if kind is .App | .Usb | .Bluetooth | .Audio | .Volume { if i >= there.len() { fail BadAnswer { why: nothing_there(kind) } } }
+    match kind {
+        .App => .App { id: there[i].id.clone(), name: there[i].name.clone(), front: answers[1] == "1" }
+        .Displays => .Displays { is: compare_at(i), count: whole(answers[1], 0, 16, "The number of displays")? }
+        .Mirroring => .Mirroring
+        .Usb => .Usb { name: there[i].name.clone() }
+        .Bluetooth => .Bluetooth { id: there[i].id.clone(), name: there[i].name.clone() }
+        .Battery => .Battery { is: compare_at(i), percent: whole(answers[1], 0, 100, "The battery")? }
+        .Power => .Power { connected: i == 0 }
+        .Wifi => {
+            if answers[0].is_empty() { fail BadAnswer { why: "The network needs a name" } }
+            .Wifi { name: answers[0].clone() }
+        }
+        .Audio => .Audio { id: there[i].id.clone(), name: there[i].name.clone() }
+        .Volume => .Volume { name: there[i].name.clone() }
+        .Cpu => .Cpu { percent: whole(answers[0], 1, 100, "The load")? }
+        .Idle => .Idle { is: if i == 0 { .AtLeast } else { .Under }, minutes: whole(answers[1], 1, 1440, "The time in minutes")? }
+        .Schedule => {
+            let from = parse_clock(answers[1]) ?? -1
+            let to = parse_clock(answers[2]) ?? -1
+            if from < 0 || to < 0 { fail BadAnswer { why: "Times look like 9:00 or 18:30" } }
+            let sets = day_sets()
+            .Schedule { days: sets[std.num.min(i, sets.len() - 1)].0, from, to }
+        }
+    }
+}
+
+priv fn compared(is: Compare) -> str { match is { .AtLeast => "at least ", .Exactly => "", .Under => "less than " } }
+
+priv fn at_clock(minute: i64) -> str { clock(minute * MINUTE, 0) }
+
+priv fn days_text(days: i64) -> str {
+    for d in day_sets() { if d.0 == days { return d.1.clone() } }
+    std.text.join([day_name(i) for i in 0..7i64 if has_day(days, i)], ", ")
+}
+
+pub fn describe_criterion(c: Criterion) -> str {
+    match c {
+        .App { name, front, .. } => if front { "$name in front" } else { "$name open" }
+        .Displays { is, count } => "${compared(is)}$count ${if count == 1 { "display" } else { "displays" }}"
+        .Mirroring => "displays mirrored"
+        .Usb { name } => "$name on USB"
+        .Bluetooth { name, .. } => "$name on Bluetooth"
+        .Battery { is, percent } => "battery ${compared(is)}$percent%"
+        .Power { connected } => if connected { "adapter connected" } else { "adapter not connected" }
+        .Wifi { name } => "Wi-Fi $name"
+        .Audio { name, .. } => "sound on $name"
+        .Volume { name } => "volume $name"
+        .Cpu { percent } => "processor at least $percent%"
+        .Idle { is, minutes } => if is is .Under { "used in the last ${long_left(minutes * MINUTE)}" } else { "unused for ${long_left(minutes * MINUTE)}" }
+        .Schedule { days, from, to } => if from == to { days_text(days) } else { "${days_text(days)}, ${at_clock(from)}–${at_clock(to)}" }
+    }
+}
+
+/// Adds a trigger with this first condition, named after it.
+pub fn add_trigger(set: Settings, move c: Criterion) -> Settings {
+    let taken = [t.name.clone() for t in set.triggers]
+    let said = describe_criterion(c)
+    // Names of things keep their first letter.
+    let base = if c is .App { .. } | .Usb { .. } | .Bluetooth { .. } { said } else { capital(said) }
+    let name = base.clone()
+    let n: i64 = 2
+    while taken.contains(name) {
+        name = "$base ($n)"
+        n += 1
+    }
+    let out = set.clone()
+    out.triggers.push(Trigger { name, all: [c] })
+    out
+}
+
+/// Another condition that must hold too.
+pub fn add_criterion(set: Settings, trigger: str, move c: Criterion) -> Settings {
+    let out = set.clone()
+    for i in 0..out.triggers.len() { if out.triggers[i].name == trigger { out.triggers[i].all.push(c.clone()) } }
+    out
+}
+
+/// `text` with its first letter in capitals, when that is a plain one.
+pub fn capital(text: str) -> str {
+    if text.is_empty() || text.byte(0) > 127 { return text.clone() }
+    "${std.text.ascii_upper_str(text[0..1].clone())}${text[1..text.len()]}"
+}

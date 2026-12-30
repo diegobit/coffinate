@@ -82,6 +82,21 @@ pub extern service Kit {
     @objc("processInfo") fn process_info(c: Obj) -> Obj
     @objc("thermalState") fn thermal_state(p: Obj) -> i64
 
+    @objc_class("NSArray") fn ns_array() -> Obj
+    @objc("arrayWithObject:") fn array(c: Obj, one: Obj) -> Obj
+    // The classes of these are loaded by hand; see `devices.blood`.
+    @objc("sharedWiFiClient") fn wifi_client(c: Obj) -> Option<Obj>
+    @objc("interface") fn wifi_interface(c: Obj) -> Option<Obj>
+    @objc("ssid") fn ssid(i: Obj) -> Option<Obj>
+    @objc("authorizationStatus") fn location_status(m: Obj) -> i32
+    @objc("requestWhenInUseAuthorization") fn ask_location(m: Obj)
+    @objc("pairedDevices") fn paired(c: Obj) -> Option<Obj>
+    @objc("isConnected") fn is_connected(d: Obj) -> bool
+    @objc("addressString") fn address(d: Obj) -> Option<Obj>
+    @objc("nameOrAddress") fn device_name(d: Obj) -> Option<Obj>
+    @objc("registerForConnectNotifications:selector:") fn on_connect(c: Obj, who: Obj, sel: Sel) -> Option<Obj>
+    @objc("registerForDisconnectNotification:selector:") fn on_disconnect(d: Obj, who: Obj, sel: Sel) -> Option<Obj>
+
     // The app and its menu
     @objc_class("NSApplication") fn ns_application() -> Obj
     @objc("sharedApplication") fn shared_application(c: Obj) -> Obj

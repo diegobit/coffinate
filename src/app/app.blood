@@ -39,6 +39,14 @@ pub struct App {
     lid: mac.Lid
     lid_problem: str = ""
     act_problem: str = ""
+    wifi_problem: str = ""
+    /// The last reading of the processor's counters, and when.
+    load: mac.Load = mac.Load { busy: 0, all: 0 }
+    load_at: i64 = 0
+    /// Announcements that, once asked for, go on until the app quits.
+    wired: core.Watches = core.Watches {}
+    /// Connected Bluetooth devices whose leaving will be announced.
+    followed: Vec<str> = []
     /// What `w` was read for.
     read_for: core.Watches = core.Watches {}
     /// What macOS was asked to announce.
@@ -64,13 +72,15 @@ pub enum Event {
     /// Answers to an `Ask`.
     Start { until: core.Until }
     SetHotKey { key: Option<core.HotKey> }
+    /// For the trigger `name`, or a new one without a name.
+    AddCriterion { name: str, c: core.Criterion }
 }
 
 /// A dialog to run once the app is back in its box.
-pub enum Ask { Length, Clock, App, File, HotKey, LidSetup, Quit }
+pub enum Ask { Length, Clock, App, File, Trigger { name: str }, HotKey, LidSetup, Quit }
 
 /// The services the app runs on.
-pub layer Mac = { mac.Rt, mac.Kit, mac.Power, mac.Carbon, mac.Dispatch, mac.Sock, mac.Proc, mac.Sqlite, mac.Sense, mac.Act, mac.Me, Callbacks, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemStdio }
+pub layer Mac = { mac.Rt, mac.Kit, mac.Power, mac.Carbon, mac.Dispatch, mac.Sock, mac.Proc, mac.Sqlite, mac.Sense, mac.Act, mac.Devices, mac.Me, Callbacks, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemStdio }
 
 priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
     if e is .T3Wrote {
@@ -103,6 +113,11 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
             return .None
         }
         .Start { until } => core.start(mut app.st, app.set, app.w, move until)
+        .AddCriterion { name, c } => {
+            if c is .Wifi { .. } { if !app.dry && !mac.may_see_wifi() { mac.ask_location() } }
+            let to = if name.is_empty() { core.add_trigger(app.set, c) } else { core.add_criterion(app.set, name, c) }
+            change(mut app, move to)
+        }
         .SetHotKey { key } => {
             let to = app.set.clone()
             to.hot_key = key
@@ -132,6 +147,7 @@ priv fn choose(mut app: App, move c: core.Choice) -> Option<Ask> needs { Mac } {
         .AskClock => return .Some(.Clock)
         .AskApp => return .Some(.App)
         .AskFile => return .Some(.File)
+        .AskTrigger { name } => return .Some(.Trigger { name })
         .AskHotKey => return .Some(.HotKey)
         .Quit => return .Some(.Quit)
     }
@@ -202,8 +218,27 @@ priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
     let watch = core.watches(app.st, app.set)
     app.read_for = watch
     if watch.t3 { read_t3(mut app, now, fresh) } else { forget_t3(mut app) }
+    let (displays, mirroring) = if watch.displays { mac.displays() } else { (1i64, false) }
+    if watch.cpu && now - app.load_at >= 10 {
+        let load = mac.load()
+        // After a pause the average would be old news.
+        app.w.cpu = if now - app.load_at <= 120 { mac.load_between(app.load, load) } else { 0 }
+        app.load = load
+        app.load_at = now
+    }
+    let wifi = if watch.wifi { mac.wifi_name() } else { "" }
+    app.wifi_problem = if watch.wifi && wifi.is_empty() && !mac.may_see_wifi() { "Wi-Fi triggers need the Location permission" } else { "" }
+    let bluetooth: Vec<str> = if watch.bluetooth { [d.id.clone() for d in mac.bluetooth_devices(true)] } else { [] }
     core.World {
         now
+        displays
+        mirroring
+        cpu: if watch.cpu { app.w.cpu } else { 0 }
+        wifi
+        bluetooth
+        usb: if watch.usb { mac.usb_devices() } else { [] }
+        audio: if watch.audio { mac.audio_output() } else { "" }
+        volumes: if watch.volumes { mac.volumes() } else { [] }
         offset: mac.zone_offset()
         battery: supply.battery
         plugged: supply.plugged
@@ -237,7 +272,7 @@ pub fn file_state(path: str) -> core.FileState needs { std.sys.Fs } {
 }
 
 /// Has macOS announce what the rules watch, and nothing else.
-priv fn listen(mut app: App) needs { mac.Rt, mac.Kit } {
+priv fn listen(mut app: App) needs { Mac } {
     let want = core.watches(app.st, app.set)
     let space = mac.Kit.workspace_center(mac.Kit.shared_workspace(mac.Kit.ns_workspace()))
     let center = mac.Kit.default_center(mac.Kit.ns_notification_center())
@@ -245,7 +280,18 @@ priv fn listen(mut app: App) needs { mac.Rt, mac.Kit } {
     hear(app, space, had.apps, want.apps, ["NSWorkspaceDidLaunchApplicationNotification", "NSWorkspaceDidTerminateApplicationNotification"])
     hear(app, space, had.front, want.front, ["NSWorkspaceDidActivateApplicationNotification"])
     hear(app, center, had.lid, want.lid, ["NSProcessInfoThermalStateDidChangeNotification"])
+    hear(app, center, had.displays, want.displays, ["NSApplicationDidChangeScreenParametersNotification"])
+    hear(app, space, had.volumes, want.volumes, ["NSWorkspaceDidMountNotification", "NSWorkspaceDidUnmountNotification", "NSWorkspaceDidRenameVolumeNotification"])
     app.heard = want
+    if want.usb && !app.wired.usb { mac.watch_usb(Callbacks.usb(), app.me) }
+    if want.audio && !app.wired.audio { mac.watch_audio(Callbacks.audio(), app.me) }
+    if want.wifi && !app.wired.wifi { mac.watch_wifi(Callbacks.wifi(), app.me) }
+    if want.bluetooth && !app.wired.bluetooth { mac.watch_bluetooth(app.target) }
+    app.wired = core.Watches { usb: app.wired.usb || want.usb, audio: app.wired.audio || want.audio, wifi: app.wired.wifi || want.wifi, bluetooth: app.wired.bluetooth || want.bluetooth }
+    if want.bluetooth {
+        for id in app.w.bluetooth { if !app.followed.contains(id) { mac.watch_bluetooth_end(app.target, id) } }
+        app.followed = app.w.bluetooth.clone()
+    }
 }
 
 priv fn hear(app: App, center: mac.Obj, had: bool, want: bool, names: Vec<str>) needs { mac.Rt, mac.Kit } {
@@ -354,7 +400,7 @@ priv fn perform(mut app: App, a: core.Action) needs { Mac } {
 
 pub fn problems(app: App) -> Vec<str> {
     let t3 = if app.w.t3 is .Unreadable { why } { "T3 Code's state can't be read: $why" } else { "" }
-    [p.clone() for p in [app.key_problem.clone(), app.file_problem.clone(), app.socket_problem.clone(), t3, app.lid_problem.clone(), app.act_problem.clone()] if !p.is_empty()]
+    [p.clone() for p in [app.key_problem.clone(), app.file_problem.clone(), app.socket_problem.clone(), t3, app.lid_problem.clone(), app.act_problem.clone(), app.wifi_problem.clone()] if !p.is_empty()]
 }
 
 priv fn fill(mut app: App) needs { mac.Rt, mac.Kit } {

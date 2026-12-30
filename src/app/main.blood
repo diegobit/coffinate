@@ -38,6 +38,7 @@ priv fn answer(h: u64, a: Ask) needs { Mac } {
             let .Some(path) = mac.ask_file("Choose the unfinished download. The Mac stays awake until it stops growing or goes away.", "Keep Awake", folder) else { return }
             deliver(h, .Start { until: .File { path, name: file_name(path), size: file_state(path).size, since: now() } })
         }
+        .Trigger { name } => ask_trigger(h, name)
         .LidSetup => mac.warn("Staying awake with the lid closed needs a one-time setup", "Run setup.sh, in Coffinate.app/Contents/Resources, in Terminal. It says what it changes and asks for an administrator's password. Then turn this on again.")
         .HotKey => {
             match mac.ask_key("Press the new shortcut", "It starts a session of the default length, or turns it off, from any app. Delete removes the shortcut and Esc keeps the old one.") {
@@ -52,6 +53,41 @@ priv fn answer(h: u64, a: Ask) needs { Mac } {
             }
         }
         .Quit => mac.Kit.terminate(mac.Kit.shared_application(mac.Kit.ns_application()), .None)
+    }
+}
+
+/// Asks for a kind of condition, then for its details.
+priv fn ask_trigger(h: u64, name: str) needs { Mac } {
+    let kinds = core.kinds()
+    let title = if name.is_empty() { "Keep awake while…" } else { "“$name” also needs that…" }
+    let .Some(i) = mac.ask_choice(title, "", "Next", [k.1.clone() for k in kinds]) else { return }
+    if i >= kinds.len() { return }
+    let kind = kinds[i].0
+    let there = present(kind)
+    let form = core.criterion_form(kind, there)
+    let missing = core.nothing_there(kind)
+    if there.is_empty() && !missing.is_empty() { return mac.warn(missing, "") }
+    let answers: Vec<str> = []
+    if form.len() > 0 {
+        let .Some(given) = mac.ask_form(kinds[i].1, "", if name.is_empty() { "Add Trigger" } else { "Add Condition" }, form) else { return }
+        answers = given
+    }
+    match try core.read_criterion(kind, there, answers) {
+        .Ok(c) => deliver(h, .AddCriterion { name: name.clone(), c })
+        .Err(bad) => mac.warn(bad.why, "")
+    }
+}
+
+/// What a condition of this kind can be about, now.
+priv fn present(kind: core.CriterionKind) -> Vec<core.Named> needs { Mac } {
+    match kind {
+        .App => [core.Named { id: a.id.clone(), name: a.name.clone() } for a in mac.running_apps(true)]
+        .Usb => [core.Named { id: n.clone(), name: n.clone() } for n in mac.usb_devices()]
+        .Bluetooth => mac.bluetooth_devices(false)
+        .Wifi => [core.Named { id: "", name: n.clone() } for n in [mac.wifi_name()] if !n.is_empty()]
+        .Audio => mac.audio_outputs()
+        .Volume => [core.Named { id: n.clone(), name: n.clone() } for n in mac.volumes()]
+        _ => []
     }
 }
 
@@ -103,6 +139,25 @@ pub fn on_t3(context: Option<std.ffi.Ptr<u8>>) {
     provide { std.Unsafe, Mac } { if context is .Some(p) { deliver(p.raw(), .T3Wrote) } }
 }
 
+@c_fn("coffinate_usb")
+pub fn on_usb(context: Option<std.ffi.Ptr<u8>>, iterator: u32) {
+    provide { std.Unsafe, Mac } {
+        mac.drain(iterator)
+        if context is .Some(p) { deliver(p.raw(), .Tick) }
+    }
+}
+
+/// A block's own first argument is the block; the fifth word is what it captured.
+@c_fn("coffinate_audio")
+pub fn on_audio(block: std.ffi.Ptr<u64>, count: u32, addresses: u64) {
+    provide { std.Unsafe, Mac } { deliver(block.read_at(4), .Tick) }
+}
+
+@c_fn("coffinate_wifi")
+pub fn on_wifi(store: u64, keys: u64, context: Option<std.ffi.Ptr<u8>>) {
+    provide { std.Unsafe, Mac } { if context is .Some(p) { deliver(p.raw(), .Tick) } }
+}
+
 @c_fn("coffinate_close")
 pub fn on_close(fd: Option<std.ffi.Ptr<u8>>) {
     provide { std.Unsafe, Mac } { if fd is .Some(p) { let _ = mac.Sock.close(p.raw().to_i32()) } }
@@ -122,6 +177,9 @@ pub extern service Callbacks {
     @c_symbol("coffinate_tick_c") fn tick_c() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
     @c_symbol("coffinate_knock") fn knock() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
     @c_symbol("coffinate_t3") fn t3() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
+    @c_symbol("coffinate_usb") fn usb() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, u32) -> ()>
+    @c_symbol("coffinate_audio") fn audio() -> std.ffi.CFn<fn(std.ffi.Ptr<u64>, u32, u64) -> ()>
+    @c_symbol("coffinate_wifi") fn wifi() -> std.ffi.CFn<fn(u64, u64, Option<std.ffi.Ptr<u8>>) -> ()>
     @c_symbol("coffinate_close") fn close() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
     @c_symbol("coffinate_key") fn key() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>) -> i32>
 }
@@ -132,6 +190,7 @@ priv fn make_target() -> Option<mac.Obj> needs { mac.Rt, Callbacks } {
     let .Some(cls) = mac.Rt.allocate_class(object, c"CoffinateTarget", 0) else { return .None }
     let ok = mac.Rt.add_method(cls, mac.Rt.sel(c"pick:"), Callbacks.pick(), c"v@:@")
         && mac.Rt.add_method(cls, mac.Rt.sel(c"tick:"), Callbacks.tick(), c"v@:@")
+        && mac.Rt.add_method(cls, mac.Rt.sel(c"tick:device:"), Callbacks.tick(), c"v@:@@")
         && mac.Rt.add_method(cls, mac.Rt.sel(c"note:"), Callbacks.note(), c"v@:@")
         && mac.Rt.add_method(cls, mac.Rt.sel(c"menuNeedsUpdate:"), Callbacks.menu(), c"v@:@")
     mac.Rt.register_class(cls)

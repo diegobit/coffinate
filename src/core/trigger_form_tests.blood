@@ -1,0 +1,47 @@
+namespace core
+
+priv fn things() -> Vec<Named> { [Named { id: "a.b", name: "Alpha" }, Named { id: "c.d", name: "beta" }] }
+
+/// The form's own first answers.
+priv fn untouched(form: Vec<Field>) -> Vec<str> {
+    [match f { .Text { initial, .. } => initial.clone(), .Choice { at, .. } => "$at", .Check { on, .. } => if on { "1" } else { "0" } } for f in form]
+}
+
+test "every kind's form gives a condition as it stands" {
+    for k in kinds() {
+        let made = read_criterion(k.0, things(), untouched(criterion_form(k.0, things()))) ?? Criterion.Usb { name: "refused" }
+        assert describe_criterion(made) != "refused on USB"
+        assert (std.json.decode<Criterion>(std.json.encode(made)) ?? Criterion.Usb { name: "lost" }) == made
+    }
+}
+
+test "answers become conditions" {
+    let none = Criterion.Mirroring
+    assert (read_criterion(.App, things(), ["1", "1"]) ?? none) == .App { id: "c.d", name: "beta", front: true }
+    assert (read_criterion(.Battery, [], ["2", "30"]) ?? none) == .Battery { is: .Under, percent: 30 }
+    assert (read_criterion(.Idle, [], ["1", "5"]) ?? none) == .Idle { is: .Under, minutes: 5 }
+    assert (read_criterion(.Schedule, [], ["1", "22:00", "6:30"]) ?? none) == .Schedule { days: 31, from: 1320, to: 390 }
+}
+
+test "impossible answers are refused" {
+    assert (try read_criterion(.Battery, [], ["0", "130"])) is .Err(_)
+    assert (try read_criterion(.Cpu, [], ["lots"])) is .Err(_)
+    assert (try read_criterion(.Schedule, [], ["0", "25:00", "6:00"])) is .Err(_)
+    assert (try read_criterion(.Usb, [], ["0"])) is .Err(_)
+    assert (try read_criterion(.Wifi, [], [""])) is .Err(_)
+}
+
+test "conditions read well" {
+    assert describe_criterion(.Displays { is: .AtLeast, count: 2 }) == "at least 2 displays"
+    assert describe_criterion(.Schedule { days: 5, from: 540, to: 1080 }) == "Monday, Wednesday, 9:00–18:00"
+    assert describe_criterion(.Idle { is: .AtLeast, minutes: 90 }) == "unused for 1 h 30 min"
+}
+
+test "a new trigger is named after its condition, never like another" {
+    let one = add_trigger(Settings {}, .Power { connected: true })
+    let two = add_trigger(one, .Power { connected: true })
+    assert [t.name.clone() for t in two.triggers] == ["Adapter connected", "Adapter connected (2)"]
+    let more = add_criterion(two, "Adapter connected (2)", .Mirroring)
+    assert more.triggers[0].all.len() == 1
+    assert more.triggers[1].all.len() == 2
+}

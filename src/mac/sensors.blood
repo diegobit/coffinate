@@ -10,6 +10,7 @@ pub extern service Sense {
     fn displays(max: u32, @ptr mut ids: [u32], mut count: u32) -> i32 = "CGGetActiveDisplayList"
     fn builtin(display: u32) -> u32 = "CGDisplayIsBuiltin"
     fn vendor(display: u32) -> u32 = "CGDisplayVendorNumber"
+    fn mirrored(display: u32) -> u32 = "CGDisplayIsInMirrorSet"
     fn session() -> Option<Obj> = "CGSessionCopyCurrentDictionary"
 }
 

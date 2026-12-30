@@ -3,6 +3,7 @@
 // See drive.sh for the commands.
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
+#import <CoreAudio/CoreAudio.h>
 #import <objc/runtime.h>
 
 static NSMutableString *said;
@@ -10,6 +11,14 @@ static NSMutableArray<NSString *> *answers;
 static NSString *dialogPng;
 static NSEvent *nextKey;
 static IMP realNextEvent;
+
+// The app's own listener for the sound output, to call without changing the output.
+static AudioObjectPropertyListenerBlock audioListener;
+static OSStatus keepListener(AudioObjectID o, const AudioObjectPropertyAddress *a, dispatch_queue_t q, AudioObjectPropertyListenerBlock b) {
+  audioListener = b;
+  return AudioObjectAddPropertyListenerBlock(o, a, q, b);
+}
+__attribute__((used, section("__DATA,__interpose"))) static struct { const void *to, *from; } swaps[] = {{(const void *)keepListener, (const void *)AudioObjectAddPropertyListenerBlock}};
 
 static NSStatusItem *statusItem(void) {
   for (NSWindow *w in NSApp.windows)
@@ -62,7 +71,7 @@ static NSModalResponse runModal(NSAlert *a, SEL _cmd) {
       else fields[i].stringValue = parts[i];
     }
   }
-  if (dialogPng) { [a layout]; writePng(a.window.contentView.superview, dialogPng); dialogPng = nil; }
+  if (dialogPng) { [a layout]; a.window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua]; writePng(a.window.contentView, dialogPng); dialogPng = nil; }
   return result;
 }
 
@@ -115,7 +124,10 @@ static void perform(NSString *line) {
     nextKey = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:strtoul([p[1] UTF8String], 0, 0) timestamp:0 windowNumber:0
       context:nil characters:p[2] charactersIgnoringModifiers:p[2] isARepeat:NO keyCode:[p[0] intValue]];
   } else if ([cmd isEqual:@"note"]) [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:arg object:NSWorkspace.sharedWorkspace];
-  else if ([cmd isEqual:@"windows"]) { for (NSWindow *w in NSApp.windows) [said appendFormat:@"%@ visible=%d\n", w.className, w.visible]; }
+  else if ([cmd isEqual:@"audio"]) {
+    if (audioListener) { AudioObjectPropertyAddress a = {kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, 0}; audioListener(1, &a); [said appendString:@"audio announced\n"]; }
+    else [said appendString:@"nobody listens\n"];
+  } else if ([cmd isEqual:@"windows"]) { for (NSWindow *w in NSApp.windows) [said appendFormat:@"%@ visible=%d\n", w.className, w.visible]; }
   else [said appendFormat:@"what? %@\n", line];
 }
 

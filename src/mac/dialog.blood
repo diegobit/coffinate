@@ -18,21 +18,12 @@ pub fn warn(title: str, detail: str) needs { Rt, Kit } {
     Rt.release(a)
 }
 
-/// One line of a form. An empty label leaves its place to the control.
-pub enum Field {
-    Text { label: str, initial: str }
-    /// Answers the index of the choice.
-    Choice { label: str, options: Vec<str>, at: i64 }
-    /// Answers 1 or 0.
-    Check { title: str, on: bool }
-}
-
 priv const ROW: f64 = 32.0
 priv const LABEL: f64 = 110.0
 priv const FORM: f64 = 340.0
 
 /// Asks for several things at once, an answer each; `.None` when cancelled.
-pub fn ask_form(title: str, detail: str, button: str, fields: Vec<Field>) -> Option<Vec<str>> needs { Rt, Kit } {
+pub fn ask_form(title: str, detail: str, button: str, fields: Vec<core.Field>) -> Option<Vec<str>> needs { Rt, Kit } {
     let a = alert(title, detail)
     let _ = Kit.add_button(a, ns(button))
     let _ = Kit.add_button(a, ns("Cancel"))
