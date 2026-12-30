@@ -43,6 +43,10 @@ pub struct App {
     /// The last reading of the processor's counters, and when.
     load: mac.Load = mac.Load { busy: 0, all: 0 }
     load_at: i64 = 0
+    /// Whether macOS was asked to let Coffinate notify.
+    may_notify: bool = false
+    /// Where drives are written to, 0 before the first.
+    drive_queue: u64 = 0
     /// Announcements that, once asked for, go on until the app quits.
     wired: core.Watches = core.Watches {}
     /// Connected Bluetooth devices whose leaving will be announced.
@@ -74,13 +78,14 @@ pub enum Event {
     SetHotKey { key: Option<core.HotKey> }
     /// For the trigger `name`, or a new one without a name.
     AddCriterion { name: str, c: core.Criterion }
+    AddDrive { path: str }
 }
 
 /// A dialog to run once the app is back in its box.
-pub enum Ask { Length, Clock, App, File, Trigger { name: str }, HotKey, LidSetup, Quit }
+pub enum Ask { Length, Clock, App, File, Trigger { name: str }, Drive, HotKey, LidSetup, Quit }
 
 /// The services the app runs on.
-pub layer Mac = { mac.Rt, mac.Kit, mac.Power, mac.Carbon, mac.Dispatch, mac.Sock, mac.Proc, mac.Sqlite, mac.Sense, mac.Act, mac.Devices, mac.Me, Callbacks, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemStdio }
+pub layer Mac = { mac.Rt, mac.Kit, mac.Power, mac.Carbon, mac.Dispatch, mac.Sock, mac.Proc, mac.Sqlite, mac.Sense, mac.Act, mac.Devices, mac.Notices, mac.Disk, mac.Me, Callbacks, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemStdio }
 
 priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
     if e is .T3Wrote {
@@ -118,6 +123,13 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
             let to = if name.is_empty() { core.add_trigger(app.set, c) } else { core.add_criterion(app.set, name, c) }
             change(mut app, move to)
         }
+        .AddDrive { path } => {
+            let to = app.set.clone()
+            to.drives = [d.clone() for d in to.drives if d.path != path]
+            to.drives.push(core.Drive { path })
+            to.drives_on = true
+            change(mut app, move to)
+        }
         .SetHotKey { key } => {
             let to = app.set.clone()
             to.hot_key = key
@@ -142,16 +154,37 @@ priv fn choose(mut app: App, move c: core.Choice) -> Option<Ask> needs { Mac } {
             change(mut app, move to)
             if moves && !app.dry { mac.ask_trust() }
         }
-        .ToggleLogin => mac.set_login(!mac.opens_at_login())
+        .ToggleLogin => {
+            let on = !mac.opens_at_login()
+            mac.set_login(on)
+            app.act_problem = if on && !mac.opens_at_login() { "Allow Coffinate in System Settings, General, Login Items" } else { "" }
+        }
         .AskLength => return .Some(.Length)
         .AskClock => return .Some(.Clock)
         .AskApp => return .Some(.App)
         .AskFile => return .Some(.File)
         .AskTrigger { name } => return .Some(.Trigger { name })
+        .AskDrive => return .Some(.Drive)
+        .Sound { name } => {
+            if !name.is_empty() && !app.dry { mac.play(name) }
+            let to = app.set.clone()
+            to.sound = name
+            change(mut app, move to)
+        }
         .AskHotKey => return .Some(.HotKey)
         .Quit => return .Some(.Quit)
     }
     .None
+}
+
+/// Answers one AppleScript command.
+pub fn script(mut app: App, name: str, for_: Option<str>) -> core.Said needs { Mac } {
+    app.w = read_world(mut app, true)
+    let set = app.set.clone()
+    let said = core.run_script(mut app.st, mut set, app.w, name, for_)
+    if set != app.set { change(mut app, move set) }
+    refresh(mut app)
+    said
 }
 
 /// Answers one terminal command.
@@ -194,7 +227,8 @@ priv fn bury(mut app: App) needs { mac.Proc, mac.Dispatch, Callbacks } {
 }
 
 /// Takes and saves new settings.
-priv fn change(mut app: App, move to: core.Settings) needs { mac.Carbon, std.sys.Fs } {
+priv fn change(mut app: App, move to: core.Settings) needs { Mac } {
+    for d in app.set.drives { if ![e.path.clone() for e in to.drives].contains(d.path) { mac.forget_drive(d.path) } }
     let rebind = to.hot_key != app.set.hot_key
     app.set = to
     if rebind { bind_key(mut app) }
@@ -378,9 +412,9 @@ priv fn schedule(mut app: App) needs { mac.Rt, mac.Kit, std.sys.Clock } {
 priv fn perform_all(mut app: App, move actions: Vec<core.Action>) needs { Mac } {
     for a in actions {
         if app.dry { std.sys.Stdio.eprintln("action: ${std.text.show(a)}") }
-        // A made-up lid is safe to work.
+        // A made-up lid is safe to work, and so are the drives a test names.
         let lid = a is .KeepLidAwake { .. } | .SleepNow
-        if !app.dry || (lid && !app.lid.fake.is_empty()) { perform(mut app, a) }
+        if !app.dry || a is .TouchDrive { .. } || (lid && !app.lid.fake.is_empty()) { perform(mut app, a) }
     }
 }
 
@@ -393,8 +427,17 @@ priv fn perform(mut app: App, a: core.Action) needs { Mac } {
             app.lid_problem = if on { app.lid.awake() } else if app.lid.restore() { "" } else { "Sleep couldn't be turned back on: run `sudo pmset -a disablesleep 0`" }
         }
         .SleepNow => { if app.lid_problem.is_empty() { app.lid.sleep_if_shut() } }
-        // A later stage.
-        .Notify { .. } => {}
+        .TouchDrive { path } => {
+            if app.drive_queue == 0 { app.drive_queue = mac.drive_queue() }
+            mac.touch_drive(path, app.w.now, app.drive_queue)
+        }
+        .Notify { title, text, .. } => {
+            if !app.set.notify { return }
+            if !app.may_notify { mac.ask_notices(Callbacks.allowed()) }
+            app.may_notify = true
+            mac.notify(title, text)
+            if !app.set.sound.is_empty() { mac.play(app.set.sound) }
+        }
     }
 }
 

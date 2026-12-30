@@ -55,6 +55,8 @@ pub struct State {
     pub lid: bool = false
     /// The Mac got hot with the lid closed; cleared once it is cool and open.
     pub lid_hot: bool = false
+    /// When the drives were last written to.
+    pub drives_at: i64 = 0
 }
 
 /// Something to do once. What must simply stay true is in `Wanted`.
@@ -67,6 +69,8 @@ pub enum Action {
     /// Turn sleep with the lid closed off (`on`) or back on.
     KeepLidAwake { on: bool }
     SleepNow
+    /// Write a little to the drive mounted there.
+    TouchDrive { path: str }
 }
 
 @derive(Copy, Eq, Show)
@@ -249,6 +253,7 @@ pub fn step(mut st: State, set: Settings, w: World) -> Vec<Action> {
     out.append_move(step_triggers(mut st, set, w, held.is_some()))
     if attended(st, set, w) { out.append_move(step_idle(mut st, set, w)) }
     out.append_move(step_lid(mut st, set, w))
+    out.append_move(step_drives(mut st, set, w))
     out
 }
 
@@ -407,6 +412,25 @@ priv fn step_lid(mut st: State, set: Settings, w: World) -> Vec<Action> {
     [.KeepLidAwake { on }]
 }
 
+/// The drives to keep spinning now.
+priv fn live_drives(st: State, set: Settings, w: World) -> Vec<str> {
+    if !set.drives_on { return [] }
+    let awake = wanted(st, set, w).system
+    [d.path.clone() for d in set.drives if d.always || awake]
+}
+
+priv fn drives_due(st: State, set: Settings, now: i64) -> i64 {
+    // A clock set back must not stop it for long.
+    if st.drives_at > now { now } else { st.drives_at + std.num.max(set.drive_seconds, 5) }
+}
+
+priv fn step_drives(mut st: State, set: Settings, w: World) -> Vec<Action> {
+    let live = live_drives(st, set, w)
+    if live.is_empty() || w.now < drives_due(st, set, w.now) { return [] }
+    st.drives_at = w.now
+    [Action.TouchDrive { path: p.clone() } for p in live]
+}
+
 // What to read, and when to look again
 
 pub fn watches(st: State, set: Settings) -> Watches {
@@ -455,6 +479,7 @@ pub fn next_check(st: State, set: Settings, w: World) -> Option<i64> {
         }
     }
     for h in st.holds { if h.until is .Some(at) { times.push(at) } }
+    if live_drives(st, set, w).len() > 0 { times.push(drives_due(st, set, w.now)) }
     if set.t3 {
         if w.t3_due is .Some(at) { times.push(at) }
         if w.t3 is .Working { threads } {

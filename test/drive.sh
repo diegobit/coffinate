@@ -3,7 +3,8 @@
 # without showing anything on the screen.
 #   drive.sh start [K=V...]   start it, with its own settings folder and one-off actions only logged
 #   drive.sh do LINE...       send commands: menu | pick A/B | answer TEXT | dialogpng FILE | png FILE |
-#                             hotkey | press CODE FLAGS CHARS | note NAME | audio
+#                             hotkey | press CODE FLAGS CHARS | note NAME | audio |
+#                             event CODE [TEXT]
 #   drive.sh cli WORDS...     run the terminal command against it
 #   drive.sh held             the assertions it holds, from pmset
 #   drive.sh stop
@@ -13,7 +14,7 @@ pid() { cat "$dir/pid" 2>/dev/null; }
 case $1 in
   start)
     shift; "$here/drive.sh" stop; mkdir -p "$dir/home"; rm -f "$dir/in" "$dir/out"; mkfifo "$dir/in" "$dir/out"
-    [ "$dir/puppet.dylib" -nt "$here/puppet.m" ] || clang -dynamiclib -fobjc-arc -framework AppKit -framework Carbon -framework CoreAudio -Wno-deprecated-declarations -o "$dir/puppet.dylib" "$here/puppet.m"
+    [ "$dir/puppet.dylib" -nt "$here/puppet.m" ] || clang -dynamiclib -fobjc-arc -framework AppKit -framework Carbon -framework CoreAudio -framework UserNotifications -Wno-deprecated-declarations -o "$dir/puppet.dylib" "$here/puppet.m"
     env COFFINATE_HOME="$dir/home" COFFINATE_DRY_RUN=1 COFFINATE_PUPPET="$dir" DYLD_INSERT_LIBRARIES="$dir/puppet.dylib" "$@" \
       "$app/Contents/MacOS/coffinate" >"$dir/log" 2>&1 </dev/null &
     echo $! >"$dir/pid"; disown ;;

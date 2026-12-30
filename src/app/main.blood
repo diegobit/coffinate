@@ -39,6 +39,12 @@ priv fn answer(h: u64, a: Ask) needs { Mac } {
             deliver(h, .Start { until: .File { path, name: file_name(path), size: file_state(path).size, since: now() } })
         }
         .Trigger { name } => ask_trigger(h, name)
+        .Drive => {
+            let there = mac.volumes()
+            if there.is_empty() { return mac.warn("No other volume is mounted", "Connect the drive first.") }
+            let .Some(i) = mac.ask_choice("Keep which drive spinning?", "Coffinate writes a few bytes to a hidden file on it.", "Add Drive", there) else { return }
+            if i < there.len() { deliver(h, .AddDrive { path: std.path.join("/Volumes", there[i]) }) }
+        }
         .LidSetup => mac.warn("Staying awake with the lid closed needs a one-time setup", "Run setup.sh, in Coffinate.app/Contents/Resources, in Terminal. It says what it changes and asks for an administrator's password. Then turn this on again.")
         .HotKey => {
             match mac.ask_key("Press the new shortcut", "It starts a session of the default length, or turns it off, from any app. Delete removes the shortcut and Esc keeps the old one.") {
@@ -158,6 +164,37 @@ pub fn on_wifi(store: u64, keys: u64, context: Option<std.ffi.Ptr<u8>>) {
     provide { std.Unsafe, Mac } { if context is .Some(p) { deliver(p.raw(), .Tick) } }
 }
 
+/// Whether notifications are allowed. Nothing to do: macOS drops them if they aren't.
+@c_fn("coffinate_allowed")
+pub fn on_allowed(block: u64, yes: bool, error: u64) {}
+
+@c_fn("coffinate_script")
+pub fn on_script(command: mac.Obj, cmd: mac.Sel) -> Option<mac.Obj> {
+    provide { std.Unsafe, Mac } {
+        let .Some(target) = mac.Kit.delegate(mac.Kit.shared_application(mac.Kit.ns_application())) else { return .None }
+        let h = handle_of(target)
+        let .Claimed { value } = std.hot.try_box_claim<App>(h) else { return .None }
+        let app = value
+        let for_: Option<str> = match mac.Kit.arguments(command) {
+            .Some(all) => match mac.Kit.value(all, mac.ns("for")) { .Some(t) => .Some(mac.text_of(.Some(t))), .None => .None }
+            .None => .None
+        }
+        let said = script(mut app, mac.text_of(.Some(mac.Kit.command_name(mac.Kit.command_description(command)))), for_)
+        std.hot.box_put<App>(h, move app)
+        match said {
+            .Nothing => .None
+            .Truth { is } => .Some(mac.Kit.number(mac.Kit.ns_number(), is))
+            .Number { n } => .Some(mac.Kit.number_from(mac.Kit.ns_number(), n))
+            .Words { text } => .Some(mac.ns(text))
+            .Wrong { why } => {
+                mac.Kit.set_error_number(command, -1704)
+                mac.Kit.set_error_text(command, mac.ns(why))
+                .None
+            }
+        }
+    }
+}
+
 @c_fn("coffinate_close")
 pub fn on_close(fd: Option<std.ffi.Ptr<u8>>) {
     provide { std.Unsafe, Mac } { if fd is .Some(p) { let _ = mac.Sock.close(p.raw().to_i32()) } }
@@ -180,6 +217,8 @@ pub extern service Callbacks {
     @c_symbol("coffinate_usb") fn usb() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, u32) -> ()>
     @c_symbol("coffinate_audio") fn audio() -> std.ffi.CFn<fn(std.ffi.Ptr<u64>, u32, u64) -> ()>
     @c_symbol("coffinate_wifi") fn wifi() -> std.ffi.CFn<fn(u64, u64, Option<std.ffi.Ptr<u8>>) -> ()>
+    @c_symbol("coffinate_allowed") fn allowed() -> std.ffi.CFn<fn(u64, bool, u64) -> ()>
+    @c_symbol("coffinate_script") fn script() -> std.ffi.CFn<fn(mac.Obj, mac.Sel) -> Option<mac.Obj>>
     @c_symbol("coffinate_close") fn close() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
     @c_symbol("coffinate_key") fn key() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>) -> i32>
 }
@@ -197,6 +236,14 @@ priv fn make_target() -> Option<mac.Obj> needs { mac.Rt, Callbacks } {
     if ok { mac.Rt.create(cls, 8) } else { .None }
 }
 
+/// The class behind every command in `Coffinate.sdef`.
+priv fn make_script_class() needs { mac.Rt, Callbacks } {
+    let .Some(parent) = mac.Rt.class(c"NSScriptCommand") else { return }
+    let .Some(cls) = mac.Rt.allocate_class(parent, c"CoffinateCommand", 0) else { return }
+    let _ = mac.Rt.add_answer(cls, mac.Rt.sel(c"performDefaultImplementation"), Callbacks.script(), c"@@:")
+    mac.Rt.register_class(cls)
+}
+
 priv fn run_app() -> u8 needs { std.Unsafe, Mac } {
     let folder = home()
     if mac.dial(socket_path(folder)) is .Some(fd) {
@@ -210,6 +257,9 @@ priv fn run_app() -> u8 needs { std.Unsafe, Mac } {
     let (.Some(open_icon), .Some(closed_icon)) = icons else { return broken("the icons don't load") }
     let .Some(target) = make_target() else { return broken("the Objective-C class can't be made") }
 
+    make_script_class()
+    mac.Kit.set_delegate(nsapp, target)
+
     let item = mac.Kit.retain(mac.Kit.status_item(mac.Kit.system_status_bar(mac.Kit.ns_status_bar()), -1.0))
     let button = mac.Kit.button(item)
     mac.Kit.set_image_position(button, 2)
@@ -219,7 +269,7 @@ priv fn run_app() -> u8 needs { std.Unsafe, Mac } {
     mac.Kit.set_menu(item, menu)
 
     let (set, file_problem) = load_settings(folder)
-    let app = App { st: core.State {}, set, w: core.World {}, home: folder.clone(), dry: std.sys.Env.var("COFFINATE_DRY_RUN").is_some(),
+    let app = App { st: core.State {}, set, w: core.World {}, home: folder.clone(), dry: std.sys.Env.var("COFFINATE_DRY_RUN") == .Some("1"),
         target, item, menu, open_icon, closed_icon, file_problem, t3_home: t3_home(), lid: lid(folder) }
     bind_key(mut app)
     let _ = try std.sys.Fs.make_dir_all(folder)

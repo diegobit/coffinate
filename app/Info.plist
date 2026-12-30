@@ -6,6 +6,7 @@
 	<key>CFBundleName</key><string>Coffinate</string>
 	<key>CFBundleDisplayName</key><string>Coffinate</string>
 	<key>CFBundleExecutable</key><string>coffinate</string>
+	<key>CFBundleIconFile</key><string>Coffinate</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
 	<key>CFBundleShortVersionString</key><string>0.1.0</string>
 	<key>CFBundleVersion</key><string>1</string>
@@ -13,6 +14,8 @@
 	<key>LSUIElement</key><true/>
 	<key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
 	<key>NSHighResolutionCapable</key><true/>
+	<key>NSAppleScriptEnabled</key><true/>
+	<key>OSAScriptingDefinition</key><string>Coffinate.sdef</string>
 	<key>NSBluetoothAlwaysUsageDescription</key><string>Coffinate looks at which Bluetooth devices are connected, for the triggers that need it.</string>
 	<key>NSLocationUsageDescription</key><string>macOS gives the name of the Wi-Fi network only to apps with this permission. Coffinate uses it for Wi-Fi triggers and nothing else.</string>
 	<key>NSLocationWhenInUseUsageDescription</key><string>macOS gives the name of the Wi-Fi network only to apps with this permission. Coffinate uses it for Wi-Fi triggers and nothing else.</string>

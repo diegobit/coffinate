@@ -25,6 +25,7 @@ pub extern service Rt {
     fn add_method(cls: Obj, sel: Sel, imp: std.ffi.CFn<fn(Obj, Sel, Option<Obj>) -> ()>, types: std.ffi.CStr) -> bool = "class_addMethod"
     fn create(cls: Obj, extra: u64) -> Option<Obj> = "class_createInstance"
     fn extra(obj: Obj) -> std.ffi.MutPtr<u64> = "object_getIndexedIvars"
+    fn add_answer(cls: Obj, sel: Sel, imp: std.ffi.CFn<fn(Obj, Sel) -> Option<Obj>>, types: std.ffi.CStr) -> bool = "class_addMethod"
     fn release(obj: Obj) = "CFRelease"
 }
 
@@ -96,6 +97,25 @@ pub extern service Kit {
     @objc("nameOrAddress") fn device_name(d: Obj) -> Option<Obj>
     @objc("registerForConnectNotifications:selector:") fn on_connect(c: Obj, who: Obj, sel: Sel) -> Option<Obj>
     @objc("registerForDisconnectNotification:selector:") fn on_disconnect(d: Obj, who: Obj, sel: Sel) -> Option<Obj>
+
+    @objc_class("NSBundle") fn ns_bundle() -> Obj
+    @objc("mainBundle") fn main_bundle(c: Obj) -> Obj
+    @objc("bundleIdentifier") fn bundle_name(b: Obj) -> Option<Obj>
+    @objc("currentNotificationCenter") fn current_center(c: Obj) -> Obj
+    @objc("setBody:") fn set_body(n: Obj, text: Obj)
+    @objc("requestWithIdentifier:content:trigger:") fn notice(c: Obj, id: Obj, content: Obj, trigger: Option<Obj>) -> Obj
+    @objc("addNotificationRequest:withCompletionHandler:") fn add_notice(c: Obj, request: Obj, done: Option<Obj>)
+    @objc_class("NSSound") fn ns_sound() -> Obj
+    @objc("soundNamed:") fn sound(c: Obj, name: Obj) -> Option<Obj>
+    @objc("play") fn play(s: Obj) -> bool
+    // Script commands
+    @objc("delegate") fn delegate(o: Obj) -> Option<Obj>
+    @objc("commandDescription") fn command_description(c: Obj) -> Obj
+    @objc("commandName") fn command_name(d: Obj) -> Obj
+    @objc("evaluatedArguments") fn arguments(c: Obj) -> Option<Obj>
+    @objc("setScriptErrorNumber:") fn set_error_number(c: Obj, n: i32)
+    @objc("setScriptErrorString:") fn set_error_text(c: Obj, text: Obj)
+    @objc("numberWithLongLong:") fn number_from(c: Obj, n: i64) -> Obj
 
     // The app and its menu
     @objc_class("NSApplication") fn ns_application() -> Obj

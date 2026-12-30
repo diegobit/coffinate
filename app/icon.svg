@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="night" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b2f63"/><stop offset="1" stop-color="#15122b"/></linearGradient>
+    <linearGradient id="wood" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a8683a"/><stop offset="1" stop-color="#6d3d1f"/></linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.42" r="0.62"><stop offset="0" stop-color="#fff3b8"/><stop offset="0.55" stop-color="#ffc64d"/><stop offset="1" stop-color="#e07b1e"/></radialGradient>
+    <radialGradient id="halo" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#ffc64d" stop-opacity="0.45"/><stop offset="1" stop-color="#ffc64d" stop-opacity="0"/></radialGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#night)"/>
+  <ellipse cx="400" cy="500" rx="330" ry="390" fill="url(#halo)"/>
+  <!-- the box, lit from inside -->
+  <path d="M322 236h156l98 148-70 414H294l-70-414z" fill="url(#glow)" stroke="url(#wood)" stroke-width="38" stroke-linejoin="round"/>
+  <!-- the lid, leaning aside -->
+  <g transform="rotate(13 660 540)">
+    <path d="M588 262h148l92 142-66 394H562l-66-394z" fill="url(#wood)" stroke="#4d2a14" stroke-width="16" stroke-linejoin="round"/>
+    <path d="M662 372v230M590 446h144" fill="none" stroke="#f3d9a4" stroke-width="34" stroke-linecap="round"/>
+  </g>
+</svg>

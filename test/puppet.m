@@ -4,6 +4,7 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 #import <CoreAudio/CoreAudio.h>
+#import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
 
 static NSMutableString *said;
@@ -85,6 +86,13 @@ static NSModalResponse runPanel(NSSavePanel *p, SEL _cmd) {
 }
 static NSURL *panelUrl(NSSavePanel *p, SEL _cmd) { return objc_getAssociatedObject(p, "answer"); }
 
+// Notifications are written to the log instead of shown, and nobody is asked for permission.
+static void authorize(id self, SEL _cmd, UNAuthorizationOptions options, void (^done)(BOOL, NSError *)) {
+  fprintf(stderr, "asked to notify\n");
+  dispatch_async(dispatch_get_global_queue(0, 0), ^{ done(YES, nil); });
+}
+static void addNotice(id self, SEL _cmd, UNNotificationRequest *r, id done) { fprintf(stderr, "notice: %s | %s\n", r.content.title.UTF8String, r.content.body.UTF8String); }
+
 static void nothing(id self, SEL _cmd, BOOL force) {}
 static void showHidden(NSWindow *w, SEL _cmd, id sender) { w.alphaValue = 0; w.ignoresMouseEvents = YES; [w orderFrontRegardless]; }
 static NSEvent *nextEvent(id self, SEL _cmd, NSEventMask mask, NSDate *until, NSRunLoopMode mode, BOOL take) {
@@ -124,7 +132,17 @@ static void perform(NSString *line) {
     nextKey = [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:strtoul([p[1] UTF8String], 0, 0) timestamp:0 windowNumber:0
       context:nil characters:p[2] charactersIgnoringModifiers:p[2] isARepeat:NO keyCode:[p[0] intValue]];
   } else if ([cmd isEqual:@"note"]) [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:arg object:NSWorkspace.sharedWorkspace];
-  else if ([cmd isEqual:@"audio"]) {
+  else if ([cmd isEqual:@"event"]) {  // event CODE [TEXT]: the Apple event of a script command, to ourselves
+    OSType code = CFSwapInt32HostToBig(*(const OSType *)[arg substringToIndex:4].UTF8String);
+    NSAppleEventDescriptor *e = [NSAppleEventDescriptor appleEventWithEventClass:'Coff' eventID:code targetDescriptor:NSAppleEventDescriptor.currentProcessDescriptor returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
+    if (arg.length > 5) [e setParamDescriptor:[NSAppleEventDescriptor descriptorWithString:[arg substringFromIndex:5]] forKeyword:'Cfor'];
+    NSError *error = nil;
+    NSAppleEventDescriptor *r = [e sendEventWithOptions:NSAppleEventSendWaitForReply timeout:5 error:&error];
+    NSAppleEventDescriptor *bad = [r paramDescriptorForKeyword:keyErrorNumber], *why = [r paramDescriptorForKeyword:keyErrorString];
+    if (error) [said appendFormat:@"not sent: %@\n", error];
+    else if (bad.int32Value) [said appendFormat:@"error %d: %@\n", bad.int32Value, why.stringValue];
+    else [said appendFormat:@"%@\n", [r paramDescriptorForKeyword:keyDirectObject].stringValue ?: @"nothing"];
+  } else if ([cmd isEqual:@"audio"]) {
     if (audioListener) { AudioObjectPropertyAddress a = {kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, 0}; audioListener(1, &a); [said appendString:@"audio announced\n"]; }
     else [said appendString:@"nobody listens\n"];
   } else if ([cmd isEqual:@"windows"]) { for (NSWindow *w in NSApp.windows) [said appendFormat:@"%@ visible=%d\n", w.className, w.visible]; }
@@ -143,6 +161,8 @@ __attribute__((constructor)) static void begin(void) {
   method_setImplementation(class_getInstanceMethod(NSWindow.class, @selector(makeKeyAndOrderFront:)), (IMP)showHidden);
   method_setImplementation(class_getInstanceMethod(NSSavePanel.class, @selector(runModal)), (IMP)runPanel);
   method_setImplementation(class_getInstanceMethod(NSSavePanel.class, @selector(URL)), (IMP)panelUrl);
+  method_setImplementation(class_getInstanceMethod(UNUserNotificationCenter.class, @selector(requestAuthorizationWithOptions:completionHandler:)), (IMP)authorize);
+  method_setImplementation(class_getInstanceMethod(UNUserNotificationCenter.class, @selector(addNotificationRequest:withCompletionHandler:)), (IMP)addNotice);
   NSString *in = [@(dir) stringByAppendingPathComponent:@"in"], *out = [@(dir) stringByAppendingPathComponent:@"out"];
   [NSThread detachNewThreadWithBlock:^{
     for (;;) {

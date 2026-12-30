@@ -5,7 +5,7 @@ priv fn titles(items: Vec<Item>) -> str { std.text.join([i.title.clone() for i i
 test "the menu at rest offers the default session" {
     let w = World { now: 1798660800, battery: .Some(80) }
     let items = menu(State {}, Settings { t3: false }, w, Extras {})
-    assert titles(items) == "Sleeping normally|-|Keep Awake for 2 h|Keep Awake|-|Allow Display Sleep|Stay Awake While T3 Code Works|Triggers|Settings|-|Quit Coffinate"
+    assert titles(items) == "Sleeping normally|-|Keep Awake for 2 h|Keep Awake|-|Allow Display Sleep|Stay Awake While T3 Code Works|Triggers|Drive Alive|Settings|-|Quit Coffinate"
     assert items[2].choice == .Some(.StartDefault)
 }
 
@@ -15,7 +15,7 @@ test "the menu during a session shows its end and offers more time" {
     let w = World { now: 1798660800, offset: 3600 }
     start_default(mut st, set, w)
     let items = menu(st, set, w, Extras { problems: ["no luck"] })
-    assert titles(items) == "Awake for 2 h, until 23:00|⚠︎ no luck|-|Turn Off|Keep Awake|Extend by|-|Allow Display Sleep|Stay Awake While T3 Code Works|Triggers|Settings|-|Quit Coffinate"
+    assert titles(items) == "Awake for 2 h, until 23:00|⚠︎ no luck|-|Turn Off|Keep Awake|Extend by|-|Allow Display Sleep|Stay Awake While T3 Code Works|Triggers|Drive Alive|Settings|-|Quit Coffinate"
     assert bar_title(st, set, w) == "2:00"
     assert bar_title(st, Settings { show_time: false }, w) == ""
 }

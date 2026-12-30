@@ -1,24 +1,38 @@
 # Coffinate
 
-Keeps your Mac awake from the menu bar. Coffin + `caffeinate`: lid open, awake; lid closed, asleep.
+Keeps your Mac awake from the menu bar. Coffin + `caffeinate`: lid open, awake; lid closed, it may sleep.
 
-Written in [Blood](https://github.com/anomalyco/blood). The app has no Objective-C of its own; a small test helper does. Work in progress; the first stage below works.
+Written in [Blood](https://github.com/anomalyco/blood). No network, no telemetry, no updates by itself.
 
-## Build
+## Install
 
-Needs Blood 0.0.28 and the Xcode command line tools.
+Needs macOS 14, Blood 0.0.28 and the Xcode command line tools.
 
 ```
-./build.sh                    # makes build/Coffinate.app
-open build/Coffinate.app
+./build.sh                                  # makes build/Coffinate.app
+cp -R build/Coffinate.app /Applications/
+ln -s /Applications/Coffinate.app/Contents/MacOS/coffinate ~/.local/bin/    # for the terminal
 ```
+
+The signature is ad hoc, so macOS asks for the Accessibility, Location and Bluetooth permissions again after every build. Only pointer movement, Wi-Fi triggers and Bluetooth triggers need them.
+
+## What it does
+
+- **Sessions**: until turned off, for a while, until a time, while an app is open, while a file downloads. The usual one is 2 hours with the display on, and it ends below 10% battery.
+- **T3 Code**: awake while T3 Code has threads at work on this Mac, and 5 minutes after. A thread that waits for your answer doesn't count.
+- **Triggers**: app, displays, USB, Bluetooth, battery, power adapter, Wi-Fi, sound output, volumes, processor, idle time, schedule. A trigger can have several conditions, which must all hold.
+- **While it keeps the Mac awake**: starts the screen saver, locks the screen or moves the pointer after inactivity, if asked.
+- **Drive Alive**: writes a few bytes to the drives you choose so they don't spin down.
+- A system-wide shortcut, notifications with a system sound, AppleScript (open Coffinate in Script Editor's library for the commands), opening at login.
+
+Turn Off ends everything. T3 Code or a trigger that was keeping the Mac awake counts again only once it has stopped and started anew.
+
+The settings are in `~/Library/Application Support/Coffinate/settings.json`.
 
 ## Terminal
 
-Put the command on your path once: `ln -s "$PWD/build/Coffinate.app/Contents/MacOS/coffinate" ~/.local/bin/`
-
 ```
-coffinate on            # a session of the default length; also 2h, 90 (minutes), 18:30, forever
+coffinate on            # a session of the usual length; also 2h, 90 (minutes), 18:30, forever
 coffinate off
 coffinate status        # or status --json
 coffinate hold build --for 30m      # beside your session, which it never ends
@@ -26,19 +40,30 @@ coffinate release build
 coffinate -- make       # awake until make ends; the exit code is make's
 ```
 
-`on` and `hold` open the app if it isn't running. `--` then uses macOS's `caffeinate` instead, so it always works. Holds and commands keep the Mac awake but let the display sleep, and stop counting on a low battery.
+`on` and `hold` open the app if it isn't running. `--` then uses macOS's `caffeinate` instead, so it always works. Holds and commands let the display sleep, and stop counting on a low battery.
+
+## Lid closed
+
+macOS stays awake with its lid closed only if all sleep is turned off with `pmset disablesleep`, which takes an administrator. `lid/setup.sh` allows your account exactly that command, on and off, without a password, and says so before it asks for yours. `lid/setup.sh --remove` undoes it.
+
+That setting outlives the app, so a second process, the guard, runs while it is on. If Coffinate quits, crashes or stops answering, the guard turns sleep back on within half a minute or so, and puts the Mac to sleep if the lid is closed. launchd starts the guard again if it dies, and at login, which covers a power cut.
+
+With the lid closed the Mac cools worse. Coffinate lets it sleep when macOS reports serious heat, until it has cooled down and been opened, and below 20% battery. Don't put it in a bag while it is awake.
+
+## How it is made
+
+`src/core` has the rules and touches nothing outside its arguments; `src/mac` talks to macOS; `src/app` joins the two. macOS announces most of what triggers watch, so at rest the app does nothing. It looks for itself only at processor load, idle time, a growing file, and T3 Code while it works (once a minute).
+
+T3 Code's state is read from its own database, read-only: a count of threads, never titles or messages. The format is T3 Code's own and may change; then the menu says that it can't be read, and T3 Code no longer keeps the Mac awake.
 
 ## Tests
 
-`blood test` runs the rules with a made-up clock and made-up sensors. `./build.sh build/test/Coffinate.app && test/terminal.sh` checks the commands against real power assertions. `test/drive.sh` works a test instance of the app from the terminal without showing anything on the screen.
+```
+blood test                               # the rules, with a made-up clock and made-up sensors
+./build.sh build/test/Coffinate.app
+test/terminal.sh; test/t3.sh; test/sessions.sh; test/triggers.sh; test/extras.sh
+```
 
-## Planned
-
-1. **Everyday sessions**: indefinitely, for a while (2 hours is the default), or until a set time; extend; display sleep and screen saver on or off; end on low battery or when unplugged; hot key; time left in the menu bar; launch at login.
-2. **Terminal**: `coffinate on 2h`, `off`, `status`, and `coffinate -- make` to stay awake until a command ends.
-3. **T3 Code**: awake while T3 Code has threads running on this Mac.
-4. **More sessions**: while an app is open or a file downloads; lock the screen or move the pointer after inactivity; lid closed.
-5. **Triggers**: app, displays, USB, Bluetooth, battery, power adapter, Wi-Fi, audio output, volumes, CPU, idle time, schedule.
-6. **Drive Alive**, notifications and AppleScript.
+The scripts run a second instance with its own settings, against real power assertions. Nothing shows on the screen, and locking, sleeping and moving the pointer are only logged. `test/puppet.m`, the one Objective-C file, works its menu and dialogs; it isn't part of the app.
 
 Left out on purpose: Cisco VPN, DNS and IP triggers, custom icons and sounds, statistics.

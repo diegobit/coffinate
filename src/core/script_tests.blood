@@ -1,0 +1,42 @@
+namespace core
+
+test "scripts start, read and end a session" {
+    let st = State {}
+    let set = Settings {}
+    let w = World { now: 1798660800, offset: 3600 }
+    assert run_script(mut st, mut set, w, "session time remaining", .None) == .Number { n: -1 }
+    assert run_script(mut st, mut set, w, "start session", .Some("1h")) == .Words { text: "Awake for 1 h, until 22:00" }
+    assert run_script(mut st, mut set, w, "session time remaining", .None) == .Number { n: 3600 }
+    assert run_script(mut st, mut set, w, "start session", .Some("later")) is .Wrong { .. }
+    assert run_script(mut st, mut set, w, "session is active", .None) == .Truth { is: true }
+    assert run_script(mut st, mut set, w, "end session", .None) == .Nothing
+    assert run_script(mut st, mut set, w, "awake", .None) == .Truth { is: false }
+}
+
+test "scripts change settings" {
+    let st = State {}
+    let set = Settings {}
+    let w = World {}
+    let _ = run_script(mut st, mut set, w, "allow display sleep", .None)
+    let _ = run_script(mut st, mut set, w, "disable triggers", .None)
+    let _ = run_script(mut st, mut set, w, "enable Drive Alive", .None)
+    assert set == Settings { display_sleep: true, triggers_on: false, drives_on: true }
+}
+
+test "drives are kept spinning while the Mac is kept awake, or always" {
+    let st = State {}
+    let set = Settings { t3: false, drives_on: true, drive_seconds: 60, drives: [Drive { path: "/Volumes/A" }, Drive { path: "/Volumes/B", always: true }] }
+    let w = World { now: 1798660800 }
+    assert step(mut st, set, w) == [Action.TouchDrive { path: "/Volumes/B" }]
+    assert next_check(st, set, w) == .Some(w.now + 60)
+    w.now += 30
+    assert step(mut st, set, w).is_empty()
+    w.now += 30
+    start(mut st, set, w, .Forever)
+    assert step(mut st, set, w) == [Action.TouchDrive { path: "/Volumes/A" }, Action.TouchDrive { path: "/Volumes/B" }]
+    let off = Settings { drives_on: false, ..set.clone() }
+    assert next_check(st, off, w) == .None
+    // Nothing to do, nothing to wake up for.
+    let only = Settings { t3: false, drives_on: true, drives: [Drive { path: "/Volumes/A" }] }
+    assert next_check(State {}, only, w) == .None
+}

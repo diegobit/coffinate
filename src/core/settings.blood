@@ -66,7 +66,8 @@ pub struct Settings {
     pub pointer_minutes: i64 = 0
     pub lid: bool = false
     pub notify: bool = true
-    pub sounds: bool = false
+    /// The system sound played with a notification, or none.
+    pub sound: str = ""
     pub triggers_on: bool = true
     pub triggers: Vec<Trigger> = []
     pub drives_on: bool = false

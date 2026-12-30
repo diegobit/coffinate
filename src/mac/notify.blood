@@ -1,0 +1,44 @@
+/// Notifications, with a system sound. macOS asks the user for permission at the first one.
+namespace mac
+
+/// A block that captures nothing, and its descriptor.
+@repr(C) pub struct AnswerBlock { isa: u64, flags: i32, reserved: i32, invoke: std.ffi.CFn<fn(u64, bool, u64) -> ()>, descriptor: u64, zero: u64, size: u64 }
+
+pub extern service Notices {
+    fn copy_answer(to: u64, from_: AnswerBlock, size: u64) -> u64 = "memcpy"
+    @objc("requestAuthorizationWithOptions:completionHandler:") fn authorize(c: Obj, options: u64, done: Obj)
+}
+
+priv fn center() -> Option<Obj> needs { Rt, Kit, Act } {
+    // Only an app in its bundle may notify; for a bare program this call would end the process.
+    if text_of(Kit.bundle_name(Kit.main_bundle(Kit.ns_bundle()))).is_empty() { return .None }
+    let .Some(cls) = framework_class(std.ffi.cstr_static("/System/Library/Frameworks/UserNotifications.framework/UserNotifications"), std.ffi.cstr_static("UNUserNotificationCenter")) else { return .None }
+    .Some(Kit.current_center(cls))
+}
+
+/// Has macOS ask for the permission, once; `f` gets the answer, on any thread.
+pub fn ask_notices(f: std.ffi.CFn<fn(u64, bool, u64) -> ()>) needs { Rt, Kit, Act, Dispatch, Devices, Notices } {
+    let .Some(c) = center() else { return }
+    let at = Devices.allocate(1, 48)
+    if at == 0 { return }
+    let isa = Dispatch.symbol(ANY_IMAGE, std.ffi.cstr_static("_NSConcreteGlobalBlock"))
+    let _ = Notices.copy_answer(at, AnswerBlock { isa, flags: 0x1000_0000, reserved: 0, invoke: f, descriptor: at + 32, zero: 0, size: 32 }, 48)
+    // Only alerts: Coffinate plays its own sound.
+    Notices.authorize(c, 4, Obj { raw: at })
+}
+
+/// Shows a notification, in place of Coffinate's last one.
+pub fn notify(title: str, text: str) needs { Rt, Kit, Act } {
+    let .Some(c) = center() else { return }
+    let .Some(content) = Rt.class(std.ffi.cstr_static("UNMutableNotificationContent")) else { return }
+    let .Some(request) = Rt.class(std.ffi.cstr_static("UNNotificationRequest")) else { return }
+    let n = Kit.make(content)
+    Kit.set_title(n, ns(title))
+    Kit.set_body(n, ns(text))
+    Kit.add_notice(c, Kit.notice(request, ns("coffinate"), n, .None), .None)
+    Rt.release(n)
+}
+
+pub fn play(sound: str) needs { Kit } {
+    if Kit.sound(Kit.ns_sound(), ns(sound)) is .Some(s) { let _ = Kit.play(s) }
+}

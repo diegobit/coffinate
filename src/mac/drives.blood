@@ -1,0 +1,25 @@
+/// Keeping an external drive from spinning down, by writing a few bytes to it now and then.
+namespace mac
+
+priv const DRIVE_FILE: str = ".coffinate-drive-alive"
+
+pub extern service Disk {
+    fn create(path: std.ffi.CStr, flags: i32, ...mode: u32) -> i32 = "open"
+    fn queue(name: u64, attributes: u64) -> u64 = "dispatch_queue_create"
+}
+
+/// Where the slow part happens, one drive after another: a drive that has to wake up takes seconds.
+pub fn drive_queue() -> u64 needs { Disk } { Disk.queue(0, 0) }
+
+/// Writes to the drive mounted at `folder`, if it is there.
+pub fn touch_drive(folder: str, stamp: i64, queue: u64) needs { Act, Dispatch, Disk, Sock } {
+    // O_WRONLY | O_CREAT | O_NOFOLLOW | O_CLOEXEC. A missing volume has no folder, so nothing is made.
+    let path = std.path.join(folder, DRIVE_FILE)
+    let fd: i32 = provide { std.mem.Arena } { Disk.create(std.ffi.CStr.from_str(path) ?? std.ffi.cstr_static(""), 0x100_0301, 0x180) }
+    if fd < 0 { return }
+    let _ = Sock.write(fd, std.bytes.of_str("$stamp\n"))
+    Act.soon(queue, fd.to_u64(), Dispatch.symbol(ANY_IMAGE, std.ffi.cstr_static("fsync")))
+    Act.soon(queue, fd.to_u64(), Dispatch.symbol(ANY_IMAGE, std.ffi.cstr_static("close")))
+}
+
+pub fn forget_drive(folder: str) needs { std.sys.Fs } { let _ = try std.sys.Fs.remove(std.path.join(folder, DRIVE_FILE)) }

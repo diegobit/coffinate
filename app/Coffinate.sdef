@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE dictionary SYSTEM "file://localhost/System/Library/DTDs/sdef.dtd">
+<dictionary title="Coffinate">
+	<suite name="Coffinate" code="Coff" description="Keep this Mac awake.">
+		<command name="start session" code="CoffStrt" description="Start a session. The one before, if any, ends.">
+			<cocoa class="CoffinateCommand"/>
+			<parameter name="for" code="Cfor" type="text" optional="yes" description="A length or a time: &quot;2h&quot;, &quot;1h30m&quot;, &quot;45m&quot;, &quot;18:30&quot; or &quot;forever&quot;. Without it, the default length."><cocoa key="for"/></parameter>
+			<result type="text" description="How long the Mac stays awake."/>
+		</command>
+		<command name="end session" code="CoffStop" description="End everything that keeps the Mac awake. A trigger or T3 Code starts again only after it has stopped once."><cocoa class="CoffinateCommand"/></command>
+		<command name="session is active" code="CoffActv" description="Whether there is a session."><cocoa class="CoffinateCommand"/><result type="boolean"/></command>
+		<command name="awake" code="CoffAwak" description="Whether Coffinate keeps the Mac awake now, for any reason."><cocoa class="CoffinateCommand"/><result type="boolean"/></command>
+		<command name="session time remaining" code="CoffLeft" description="Seconds left in the session: 0 when it has no set end, -1 without a session."><cocoa class="CoffinateCommand"/><result type="integer"/></command>
+		<command name="display sleep allowed" code="CoffDsAl" description="Whether the display may sleep during sessions."><cocoa class="CoffinateCommand"/><result type="boolean"/></command>
+		<command name="allow display sleep" code="CoffDsOn" description="Let the display sleep during sessions."><cocoa class="CoffinateCommand"/></command>
+		<command name="prevent display sleep" code="CoffDsOf" description="Keep the display on during sessions."><cocoa class="CoffinateCommand"/></command>
+		<command name="triggers are enabled" code="CoffTrIs" description="Whether triggers are used."><cocoa class="CoffinateCommand"/><result type="boolean"/></command>
+		<command name="enable triggers" code="CoffTrOn" description="Use triggers."><cocoa class="CoffinateCommand"/></command>
+		<command name="disable triggers" code="CoffTrOf" description="Stop using triggers."><cocoa class="CoffinateCommand"/></command>
+		<command name="Drive Alive is enabled" code="CoffDrIs" description="Whether the chosen drives are kept spinning."><cocoa class="CoffinateCommand"/><result type="boolean"/></command>
+		<command name="enable Drive Alive" code="CoffDrOn" description="Keep the chosen drives spinning."><cocoa class="CoffinateCommand"/></command>
+		<command name="disable Drive Alive" code="CoffDrOf" description="Let the chosen drives rest."><cocoa class="CoffinateCommand"/></command>
+	</suite>
+</dictionary>

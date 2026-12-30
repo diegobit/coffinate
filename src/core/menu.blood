@@ -18,6 +18,9 @@ pub enum Choice {
     AskHotKey
     /// A new trigger, or with a name another condition for that one.
     AskTrigger { name: str }
+    AskDrive
+    /// Takes the sound and plays it.
+    Sound { name: str }
     ToggleLogin
     Quit
 }
@@ -103,6 +106,7 @@ pub fn menu(st: State, set: Settings, w: World, extras: Extras) -> Vec<Item> {
     out.push(choose("Allow Display Sleep", set.display_sleep, Settings { display_sleep: !set.display_sleep, ..set.clone() }))
     out.push(choose("Stay Awake While T3 Code Works", set.t3, Settings { t3: !set.t3, ..set.clone() }))
     out.push(submenu("Triggers", trigger_items(set)))
+    out.push(submenu("Drive Alive", drive_items(set)))
     out.push(submenu("Settings", settings_items(set, extras)))
     out.push(line())
     out.push(pick("Quit Coffinate", .Quit))
@@ -121,6 +125,27 @@ priv fn start_items(set: Settings) -> Vec<Item> {
     out.push(pick("Until a Time…", .AskClock))
     out.push(pick("While an App Is Open…", .AskApp))
     out.push(pick("While a File Downloads…", .AskFile))
+    out
+}
+
+priv const EVERY: [i64; 6] = [10, 30, 60, 120, 300, 600]
+priv const SOUNDS: [str; 14] = ["Basso", "Blow", "Bottle", "Frog", "Funk", "Glass", "Hero", "Morse", "Ping", "Pop", "Purr", "Sosumi", "Submarine", "Tink"]
+
+priv fn drive_items(set: Settings) -> Vec<Item> {
+    let out: Vec<Item> = [choose("Keep Drives Spinning", set.drives_on, Settings { drives_on: !set.drives_on, ..set.clone() })]
+    let every: Vec<Item> = [choose(if s < 60 { "$s s" } else { long_left(s) }, set.drive_seconds == s, Settings { drive_seconds: s, ..set.clone() }) for s in EVERY]
+    out.push(submenu("Write Every", every))
+    out.push(line())
+    for i in 0..set.drives.len() {
+        let d = set.drives[i].clone()
+        let parts = d.path.split("/")
+        let always = set.clone()
+        always.drives[i].always = !d.always
+        let gone = Settings { drives: [other.clone() for other in set.drives if other.path != d.path], ..set.clone() }
+        out.push(submenu(parts[parts.len() - 1].clone(), [choose("Even When the Mac May Sleep", d.always, always), choose("Remove", false, gone)]))
+    }
+    if set.drives.len() > 0 { out.push(line()) }
+    out.push(pick("Add Drive…", .AskDrive))
     out
 }
 
@@ -162,6 +187,8 @@ priv fn settings_items(set: Settings, extras: Extras) -> Vec<Item> {
     for m in DELAYS { lock.push(choose(after(m), set.lock_minutes == m, Settings { lock_minutes: m, ..set.clone() })) }
     let pointer: Vec<Item> = [choose("Never", set.pointer_minutes == 0, Settings { pointer_minutes: 0, ..set.clone() })]
     for m in DELAYS { pointer.push(choose(after(m), set.pointer_minutes == m, Settings { pointer_minutes: m, ..set.clone() })) }
+    let sounds: Vec<Item> = [Item { title: "None", choice: .Some(.Sound { name: "" }), on: set.sound.is_empty() }]
+    for s in SOUNDS { sounds.push(Item { title: s.clone(), choice: .Some(.Sound { name: s.clone() }), on: set.sound == s }) }
     let key = if set.hot_key is .Some(k) { "Shortcut: ${k.label}…" } else { "Shortcut…" }
     [
         submenu("Default Length", lengths),
@@ -177,6 +204,8 @@ priv fn settings_items(set: Settings, extras: Extras) -> Vec<Item> {
         choose("End When Put to Sleep", set.end_on_forced_sleep, Settings { end_on_forced_sleep: !set.end_on_forced_sleep, ..set.clone() }),
         line(),
         choose("Show Time Left", set.show_time, Settings { show_time: !set.show_time, ..set.clone() }),
+        choose("Notify When Something Starts or Ends by Itself", set.notify, Settings { notify: !set.notify, ..set.clone() }),
+        submenu("Notification Sound", sounds),
         pick(key, .AskHotKey),
         Item { title: "Open at Login", choice: .Some(.ToggleLogin), on: extras.login },
     ]

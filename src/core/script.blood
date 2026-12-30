@@ -1,0 +1,38 @@
+/// The AppleScript commands. `app/Coffinate.sdef` gives them their names.
+namespace core
+
+@derive(Eq, Show)
+pub enum Said { Nothing, Truth { is: bool }, Number { n: i64 }, Words { text: str }, Wrong { why: str } }
+
+/// Does what the script command `name` asks, with the text after `for`, if any. Settings change in
+/// `set`; the caller saves them.
+pub fn run_script(mut st: State, mut set: Settings, w: World, name: str, for_: Option<str>) -> Said {
+    match name.clone() {
+        "start session" => {
+            let when = if for_ is .Some(text) { parse_when(text) } else { Option.Some(When.Default) }
+            let .Some(at) = when else { return .Wrong { why: "A session lasts for a length or until a time, like \"2h\", \"45m\", \"18:30\" or \"forever\"" } }
+            .Words { text: obey(mut st, set, w, .On { when: at }, []).text }
+        }
+        "end session" => {
+            turn_off(mut st, w)
+            .Nothing
+        }
+        "session is active" => .Truth { is: st.session.is_some() }
+        // The Mac stays awake for any reason.
+        "awake" => .Truth { is: wanted(st, set, w).system }
+        "session time remaining" => {
+            let .Some(s) = st.session else { return .Number { n: -1 } }
+            .Number { n: match s.until { .At { time } => std.num.max(time - w.now, 1), .Forever | .App { .. } | .File { .. } => 0 } }
+        }
+        "display sleep allowed" => .Truth { is: set.display_sleep }
+        "allow display sleep" => { set.display_sleep = true; .Nothing }
+        "prevent display sleep" => { set.display_sleep = false; .Nothing }
+        "triggers are enabled" => .Truth { is: set.triggers_on }
+        "enable triggers" => { set.triggers_on = true; .Nothing }
+        "disable triggers" => { set.triggers_on = false; .Nothing }
+        "Drive Alive is enabled" => .Truth { is: set.drives_on }
+        "enable Drive Alive" => { set.drives_on = true; .Nothing }
+        "disable Drive Alive" => { set.drives_on = false; .Nothing }
+        _ => .Wrong { why: "Coffinate doesn't know “$name”" }
+    }
+}
