@@ -1,7 +1,6 @@
 /// The `coffinate` command: the same program as the app, started with words after its name.
 namespace coffinate
 
-pub const VERSION: str = "0.1.0"
 /// The command failed, as opposed to being wrong (2).
 priv const FAILED: u8 = 1
 
@@ -23,7 +22,7 @@ pub fn run_command() -> u8 needs { Terminal } {
     }
     match core.parse_cli(args) {
         .Help => { say(core.USAGE) }
-        .Version => { say("coffinate $VERSION") }
+        .Version => { say("coffinate ${core.VERSION}") }
         .Wrong { why } => return complain("$why\nTry `coffinate help`.", 2)
         .Run { argv } => return run_awake(argv)
         .Hook { agent } => return run_hook(agent)

@@ -328,6 +328,7 @@ pub fn create_settings_window(target: Obj) -> SettingsWindow needs { Rt, Kit } {
     let sound_on_btn = add_button(g_c3, top_rect(300.0, 84.0, 98.0, 26.0, 148.0), "Play On", target, TAG_SOUND_ON, "sound_preview_on")
     let sound_off_btn = add_button(g_c3, top_rect(406.0, 84.0, 98.0, 26.0, 148.0), "Play Off", target, TAG_SOUND_OFF, "sound_preview_off")
     let _ = add_label(g_c3, top_rect(14.0, 120.0, 488.0, 16.0, 148.0), "Themed sounds play separate open and close clips.", 11.5, true, 0, "")
+    let _ = add_label(g_root, top_rect(MARGIN + 4.0, 447.0, CARD_W - 8.0, 16.0, WIN_H), "Coffinate ${core.VERSION}", 11.0, true, 2, "app_version")
 
     // Tab 1: Sessions
     let s_root = add_tab(tvc, "Sessions", "moon")

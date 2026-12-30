@@ -6,15 +6,39 @@ Written in [Blood](https://github.com/anomalyco/blood). No network, no telemetry
 
 ## Install
 
-Needs macOS 14, Blood 0.0.28 and the Xcode command line tools.
+Needs macOS 14 (Sonoma) or newer on Apple Silicon (`arm64`).
 
+### Homebrew (recommended)
+
+```bash
+brew install --cask diegobit/tap/coffinate
 ```
+
+This installs `/Applications/Coffinate.app` and puts `coffinate` in your `PATH`. Updates work with `brew upgrade --cask coffinate`.
+
+### GitHub Releases
+
+Download `Coffinate-vX.Y.Z-arm64.zip` from [Releases](https://github.com/diegobit/coffinate/releases), unzip it, and move `Coffinate.app` to `/Applications/`. To use the CLI, symlink it:
+
+```bash
+ln -s /Applications/Coffinate.app/Contents/MacOS/coffinate ~/.local/bin/
+```
+
+> **Gatekeeper & permissions:** Coffinate is ad-hoc signed (not notarized). If macOS blocks the first launch, clear the quarantine flag once:
+> ```bash
+> xattr -cr /Applications/Coffinate.app
+> ```
+> Because the signature is ad hoc, macOS asks for the optional Accessibility, Location and Bluetooth permissions again after an update. Only pointer movement, Wi-Fi triggers and Bluetooth triggers need them.
+
+### Build from source
+
+Needs Blood 0.0.28 and the Xcode command line tools:
+
+```bash
 ./build.sh                                  # makes build/Coffinate.app
 cp -R build/Coffinate.app /Applications/
-ln -s /Applications/Coffinate.app/Contents/MacOS/coffinate ~/.local/bin/    # for the terminal
+ln -s /Applications/Coffinate.app/Contents/MacOS/coffinate ~/.local/bin/
 ```
-
-The signature is ad hoc, so macOS asks for the Accessibility, Location and Bluetooth permissions again after every build. Only pointer movement, Wi-Fi triggers and Bluetooth triggers need them.
 
 ## What it does
 
@@ -57,6 +81,10 @@ With the lid closed the Mac cools worse. Coffinate lets it sleep when macOS repo
 `src/core` has the rules and touches nothing outside its arguments; `src/mac` talks to macOS; `src/app` joins the two. macOS announces most of what triggers watch, so at rest the app does nothing. It looks for itself only at processor load, idle time, a growing file, and T3 Code / OpenCode while they work (once a minute).
 
 T3 Code's and OpenCode's states are read from their own databases, read-only: a count of active threads or sessions, never titles or messages. Their formats may change; then the menu says that the state can't be read, and Coffinate stops keeping the Mac awake for that database (OpenCode falls back to its Desktop assertion only when the database is missing or unreadable). Official CLI agent hooks (`coffinate hook`) read only lifecycle event metadata from stdin, bind to the agent's process PID so crashes release immediately, and never store prompts or outputs.
+
+## Releases
+
+`./release.sh <version>` syncs the version across `package.blood`, `src/core/version.blood`, and `app/Info.plist`, runs `blood test`, builds and verifies `build/Coffinate.app`, packages `build/Coffinate-v<version>-arm64.zip` with `ditto` + `.sha256`, tags and publishes the GitHub Release, and updates `Casks/coffinate.rb` in `diegobit/homebrew-tap`. Pass `--no-publish` to build and package locally only.
 
 ## Tests
 
