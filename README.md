@@ -46,7 +46,7 @@ coffinate -- make       # awake until make ends; the exit code is make's
 
 macOS stays awake with its lid closed only if all sleep is turned off with `pmset disablesleep`, which takes an administrator. `lid/setup.sh` allows your account exactly that command, on and off, without a password, and says so before it asks for yours. `lid/setup.sh --remove` undoes it.
 
-That setting outlives the app, so a second process, the guard, runs while it is on. If Coffinate quits, crashes or stops answering, the guard turns sleep back on within half a minute or so, and puts the Mac to sleep if the lid is closed. launchd starts the guard again if it dies, and at login, which covers a power cut.
+That setting outlives the app, so a second process, the guard, runs while it is on. If Coffinate quits, crashes or stops answering, the guard turns sleep back on within a minute, and puts the Mac to sleep if the lid is closed. launchd starts the guard again if it dies, and at login, which covers a power cut.
 
 With the lid closed the Mac cools worse. Coffinate lets it sleep when macOS reports serious heat, until it has cooled down and been opened, and below 20% battery. Don't put it in a bag while it is awake.
 
