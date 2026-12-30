@@ -120,6 +120,31 @@ static void hotKey(void) {
   ReleaseEvent(e);
 }
 
+static NSWindow *settingsWindow(void) {
+  for (NSWindow *w in NSApp.windows)
+    if ([w.identifier isEqual:@"CoffinateSettingsWindow"]) return w;
+  return nil;
+}
+
+static NSView *findView(NSView *v, NSString *ident) {
+  if (!v) return nil;
+  if ([v.identifier isEqual:ident]) return v;
+  for (NSView *s in v.subviews) {
+    NSView *hit = findView(s, ident);
+    if (hit) return hit;
+  }
+  return nil;
+}
+
+static void describeMenuKeys(NSMenu *m, NSString *prefix) {
+  for (NSMenuItem *i in m.itemArray) {
+    if (i.separatorItem) continue;
+    NSString *p = prefix.length ? [NSString stringWithFormat:@"%@/%@", prefix, i.title] : i.title;
+    if (i.keyEquivalent.length) [said appendFormat:@"%@ [%@]\n", p, i.keyEquivalent];
+    if (i.submenu) describeMenuKeys(i.submenu, p);
+  }
+}
+
 static void perform(NSString *line) {
   NSRange r = [line rangeOfString:@" "];
   NSString *cmd = r.length ? [line substringToIndex:r.location] : line, *arg = r.length ? [line substringFromIndex:r.location + 1] : @"";
@@ -163,6 +188,87 @@ static void perform(NSString *line) {
     if (audioListener) { AudioObjectPropertyAddress a = {kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, 0}; audioListener(1, &a); [said appendString:@"audio announced\n"]; }
     else [said appendString:@"nobody listens\n"];
   } else if ([cmd isEqual:@"windows"]) { for (NSWindow *w in NSApp.windows) [said appendFormat:@"%@ visible=%d\n", w.className, w.visible]; }
+  else if ([cmd isEqual:@"mainmenu"]) { if (NSApp.mainMenu) describeMenuKeys(NSApp.mainMenu, @""); }
+  else if ([cmd isEqual:@"tabs"]) {
+    NSWindow *w = settingsWindow();
+    NSTabViewController *tvc = (NSTabViewController *)w.contentViewController;
+    if (!tvc) [said appendString:@"NO SETTINGS\n"];
+    else {
+      NSMutableArray *names = [NSMutableArray array];
+      for (NSTabViewItem *ti in tvc.tabViewItems) [names addObject:ti.label ?: @""];
+      NSString *sel = tvc.tabViewItems[tvc.selectedTabViewItemIndex].label ?: @"";
+      [said appendFormat:@"TABS %@ (selected: %@)\n", [names componentsJoinedByString:@" | "], sel];
+    }
+  } else if ([cmd isEqual:@"tab"]) {
+    NSWindow *w = settingsWindow();
+    NSTabViewController *tvc = (NSTabViewController *)w.contentViewController;
+    if (!tvc) [said appendString:@"NO SETTINGS\n"];
+    else {
+      NSInteger idx = -1;
+      for (NSUInteger i = 0; i < tvc.tabViewItems.count; i++)
+        if ([tvc.tabViewItems[i].label isEqual:arg]) { idx = (NSInteger)i; break; }
+      if (idx < 0) [said appendFormat:@"NO TAB %@\n", arg];
+      else { tvc.selectedTabViewItemIndex = idx; [said appendFormat:@"TAB %@\n", arg]; }
+    }
+  } else if ([cmd isEqual:@"control"]) {
+    NSWindow *w = settingsWindow();
+    NSView *v = findView(w.contentView, arg);
+    if (!v) [said appendFormat:@"NO CONTROL %@\n", arg];
+    else if ([v isKindOfClass:NSPopUpButton.class]) {
+      NSPopUpButton *p = (NSPopUpButton *)v;
+      [said appendFormat:@"POPUP %@ selected=%@ enabled=%d hidden=%d items=%@\n", arg, p.titleOfSelectedItem ?: @"", p.enabled, p.hidden, [p.itemTitles componentsJoinedByString:@" ; "]];
+    } else if ([v isKindOfClass:NSButton.class]) {
+      NSButton *b = (NSButton *)v;
+      [said appendFormat:@"BUTTON %@ title=%@ state=%ld enabled=%d hidden=%d\n", arg, b.title ?: @"", (long)b.state, b.enabled, b.hidden];
+    } else if ([v isKindOfClass:NSTextField.class]) {
+      NSTextField *t = (NSTextField *)v;
+      [said appendFormat:@"LABEL %@ text=%@ hidden=%d\n", arg, t.stringValue ?: @"", t.hidden];
+    } else [said appendFormat:@"VIEW %@ class=%@ hidden=%d\n", arg, v.className, v.hidden];
+  } else if ([cmd isEqual:@"click"]) {
+    NSWindow *w = settingsWindow();
+    NSView *v = findView(w.contentView, arg);
+    if (!v || ![v isKindOfClass:NSButton.class]) [said appendFormat:@"NO BUTTON %@\n", arg];
+    else {
+      NSButton *b = (NSButton *)v;
+      if (!b.enabled) [said appendFormat:@"DISABLED %@\n", arg];
+      else [b performClick:nil];
+    }
+  } else if ([cmd isEqual:@"select"]) {
+    NSRange sp = [arg rangeOfString:@" "];
+    NSString *ident = sp.length ? [arg substringToIndex:sp.location] : arg;
+    NSString *choice = sp.length ? [arg substringFromIndex:sp.location + 1] : @"";
+    NSWindow *w = settingsWindow();
+    NSView *v = findView(w.contentView, ident);
+    if (!v || ![v isKindOfClass:NSPopUpButton.class]) [said appendFormat:@"NO POPUP %@\n", ident];
+    else {
+      NSPopUpButton *p = (NSPopUpButton *)v;
+      [p selectItemWithTitle:choice];
+      if (p.indexOfSelectedItem < 0) [said appendFormat:@"NO CHOICE %@\n", choice];
+      else [NSApp sendAction:p.action to:p.target from:p];
+    }
+  } else if ([cmd isEqual:@"close-settings"]) {
+    NSWindow *w = settingsWindow();
+    if (w) [w performClose:nil];
+  } else if ([cmd isEqual:@"cancel-settings"]) {
+    NSWindow *w = settingsWindow();
+    if (w && [w respondsToSelector:@selector(cancelOperation:)]) [w performSelector:@selector(cancelOperation:) withObject:nil];
+  } else if ([cmd isEqual:@"settingspng"]) {
+    NSRange sp = [arg rangeOfString:@" "];
+    NSString *path = sp.length ? [arg substringToIndex:sp.location] : arg;
+    NSString *mode = sp.length ? [arg substringFromIndex:sp.location + 1] : @"light";
+    NSWindow *w = settingsWindow();
+    if (!w) [said appendString:@"NO SETTINGS\n"];
+    else {
+      NSAppearance *prev = w.appearance;
+      w.appearance = [NSAppearance appearanceNamed:[mode isEqual:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+      [w display];
+      NSView *root = w.contentView.superview ?: w.contentView;
+      [root layoutSubtreeIfNeeded];
+      [said appendFormat:@"PNG %d\n", writePng(root, path)];
+      w.appearance = prev;
+      [w display];
+    }
+  }
   else [said appendFormat:@"what? %@\n", line];
 }
 

@@ -27,9 +27,9 @@ exec 3< <(sqlite3 "$oc/opencode.db" "SELECT 1; SELECT 1 FROM (WITH RECURSIVE x(n
 begin; is "opencode two active (archived excluded)" "$(says)" "Awake: OpenCode, 2 sessions"; is "opencode held" "$($d held)" "held: PreventUserIdleSystemSleep"
 
 # Toggle off then on without restarting: must re-read immediately
-$d do "pick Stay Awake While Working/OpenCode" >/dev/null
+$d do "pick Quick Settings/OpenCode" >/dev/null
 is "opencode toggled off" "$(says)" "Sleeping normally"
-$d do "pick Stay Awake While Working/OpenCode" >/dev/null
+$d do "pick Quick Settings/OpenCode" >/dev/null
 is "opencode toggled back on" "$(says)" "Awake: OpenCode, 2 sessions"
 
 # Valid 0 from SQLite must NOT be overridden by Desktop assertion
@@ -104,8 +104,9 @@ is "codex active" "$(says)" "Awake: Codex"
 kill -9 $crashed; wait $crashed 2>/dev/null || true; sleep 0.3
 is "crash releases hook" "$(says)" "Sleeping normally"
 
-# Copy Hook Prompt menu item
-dlg=$($d do "pick Stay Awake While Working/Copy Hook Prompt for Claude Code…" | head -1)
-is "copy prompt dialog" "$(printf '%s' "$dlg" | cut -c1-31)" "DIALOG Claude Code hook prompt "
+# Copy Hook Prompt button in Settings -> AI Agents (inline confirmation, no modal dialog)
+lbl=$($d do "pick Settings…" "tab AI Agents" "click copy_hook_claude" "control hook_copied_label" | grep '^LABEL hook_copied_label')
+is "copy prompt inline feedback" "$(printf '%s' "$lbl" | grep -c 'Copied Claude Code setup prompt')" 1
+$d do "close-settings" >/dev/null
 
 kill $alive 2>/dev/null || true; exec 3<&-; $d stop; exit $bad

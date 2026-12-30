@@ -18,8 +18,9 @@ The signature is ad hoc, so macOS asks for the Accessibility, Location and Bluet
 
 ## What it does
 
-- **Sessions**: until turned off, for a while, until a time, while an app is open, while a file downloads. The usual one is 2 hours with the display on, and it ends below 10% battery.
-- **AI coding agents**: awake automatically while **T3 Code** or **OpenCode** has active work on this Mac (and 5 minutes after). T3 Code and OpenCode are read directly from their local SQLite databases in read-only mode (active counts only, never titles or messages, with `EVFILT_VNODE` WAL watches for 0% CPU at rest; OpenCode falls back to its Desktop power assertion only if the database is missing or unreadable). For **Claude Code** (CLI, VS Code, Claude Desktop Code tab) and **Codex** (CLI, ChatGPT/Codex app), *Stay Awake While Working* includes a one-click **Copy Hook Prompt…** item that copies a prompt for the agent to wire its official hooks to `coffinate hook <claude|codex>` — silent, fast, zero polling, automatic crash release, and respects `Turn Off`.
+- **Sessions**: until turned off, for a while, until a time, while an app is open, while a file downloads. Right-click (or Control-click) the menu bar icon to toggle the default session. The usual one is 2 hours with the display on, and it ends below 10% battery.
+- **Quick Settings & native Settings window**: everyday toggles live in the flat *Quick Settings* submenu; everything else lives in **Settings…** (`⌘,`), a native 5-tab macOS window (*General*, *Sessions*, *AI Agents*, *Triggers*, *Drives*).
+- **AI coding agents**: awake automatically while **T3 Code** or **OpenCode** has active work on this Mac (and 5 minutes after). T3 Code and OpenCode are read directly from their local SQLite databases in read-only mode (active counts only, never titles or messages, with `EVFILT_VNODE` WAL watches for 0% CPU at rest; OpenCode falls back to its Desktop power assertion only if the database is missing or unreadable). For **Claude Code** (CLI, VS Code, Claude Desktop Code tab) and **Codex** (CLI, ChatGPT/Codex app), *Settings → AI Agents* includes one-click **Copy Setup Prompt** buttons that copy a prompt for the agent to wire its official hooks to `coffinate hook <claude|codex>` — silent, fast, zero polling, automatic crash release, and respects `Turn Off`.
 - **Triggers**: app, displays, USB, Bluetooth, battery, power adapter, Wi-Fi, sound output, volumes, processor, idle time, schedule. A trigger can have several conditions, which must all hold.
 - **While it keeps the Mac awake**: starts the screen saver, locks the screen or moves the pointer after inactivity, if asked.
 - **Drive Alive**: writes a few bytes to the drives you choose so they don't spin down.
@@ -62,7 +63,7 @@ T3 Code's and OpenCode's states are read from their own databases, read-only: a 
 ```
 blood test                               # the rules, with a made-up clock and made-up sensors
 ./build.sh build/test/Coffinate.app
-test/terminal.sh; test/t3.sh; test/ai.sh; test/sessions.sh; test/triggers.sh; test/extras.sh
+test/settings.sh; test/terminal.sh; test/t3.sh; test/ai.sh; test/sessions.sh; test/triggers.sh; test/extras.sh
 ```
 
 The scripts run a second instance with its own settings, against real power assertions. Nothing shows on the screen, and locking, sleeping and moving the pointer are only logged. `test/puppet.m`, the one Objective-C file, works its menu and dialogs; it isn't part of the app.

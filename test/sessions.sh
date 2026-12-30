@@ -28,7 +28,7 @@ file() { part=file; begin '{"t3":false}'; local f=$root/file/big.crdownload; ech
 switch() { part=switch; begin '{"t3":false,"end_on_user_switch":true}'; d cli on 1h >/dev/null
   d do "note NSWorkspaceWillSleepNotification" >/dev/null; is "sleep doesn't end it" "$(d held)" "$both"
   d do "note NSWorkspaceSessionDidResignActiveNotification" >/dev/null; is "another user does" "$(d held)" "$none"
-  d do "pick Settings/End When Put to Sleep" >/dev/null; d cli on 1h >/dev/null
+  d do "pick Settings…" "tab Sessions" "click end_forced_sleep" "close-settings" >/dev/null; d cli on 1h >/dev/null
   d do "note NSWorkspaceWillSleepNotification" >/dev/null; is "sleep does, when asked" "$(d held)" "$none"; d stop; }
 
 lid() { part=lid; mkdir -p $root/lid; local t=$root/lid/tool h=$root/lid/home; rm -f $h/lid-awake
@@ -55,7 +55,7 @@ X
   d cli off >/dev/null; is "stays theirs" "$(cat $root/lid/now)" 1; d stop; }
 
 setup() { part=setup; begin '{"t3":false}'
-  is "the lid needs its setup" "$(d do "pick Settings/Stay Awake with Lid Closed" | cut -c1-79)" "DIALOG Staying awake with the lid closed needs a one-time setup | Run setup.sh,"
+  is "the lid needs its setup" "$(d do "pick Quick Settings/Stay Awake with Lid Closed" | cut -c1-79)" "DIALOG Staying awake with the lid closed needs a one-time setup | Run setup.sh,"
   is "and stays off" "$(grep -c '"lid": true' $root/setup/home/settings.json)" 0; d stop; }
 
 rightclick() { part=rightclick; begin '{"t3":false}'

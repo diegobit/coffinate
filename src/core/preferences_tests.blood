@@ -1,0 +1,61 @@
+namespace core
+
+test "semantic preferences preserve unrelated settings" {
+    let base = Settings { default_minutes: 60, display_sleep: true, battery_floor: 20, t3: false }
+    let next = apply_preference(base, .ShowTime { on: false })
+    assert !next.show_time && next.default_minutes == 60 && next.display_sleep && next.battery_floor == 20 && !next.t3
+    // Concurrent edits compose cleanly without clobbering each other.
+    let both = apply_preference(apply_preference(base, .DisplaySleep { on: false }), .DefaultMinutes { minutes: 240 })
+    assert !both.display_sleep && both.default_minutes == 240
+}
+
+test "unified battery mode maps cleanly to battery_floor and end_when_unplugged" {
+    let s = Settings {}
+    assert battery_mode(s) == 10 && battery_label(10) == "Stay awake down to 10%"
+    let unplugged = apply_preference(s, .BatteryMode { mode: -1 })
+    assert unplugged.end_when_unplugged && unplugged.battery_floor == 10 && battery_mode(unplugged) == -1
+    let any = apply_preference(unplugged, .BatteryMode { mode: 0 })
+    assert !any.end_when_unplugged && any.battery_floor == 0 && battery_mode(any) == 0
+    let floor = apply_preference(any, .BatteryMode { mode: 30 })
+    assert !floor.end_when_unplugged && floor.battery_floor == 30 && battery_mode(floor) == 30
+}
+
+test "trigger and drive preference edits match by name or path" {
+    let s = add_trigger(add_trigger(Settings {}, .Mirroring), .Power { connected: true })
+    let s1 = apply_preference(s, .TriggerOn { name: "Adapter connected", on: false })
+    assert s1.triggers[0].on && !s1.triggers[1].on
+    let s2 = apply_preference(s1, .TriggerDisplaySleep { name: "Displays mirrored", on: true })
+    assert s2.triggers[0].display_sleep && !s2.triggers[1].display_sleep
+    let s3 = apply_preference(s2, .RemoveTrigger { name: "Displays mirrored" })
+    assert [t.name.clone() for t in s3.triggers] == ["Adapter connected"]
+
+    let d = Settings { drives: [Drive { path: "/Volumes/A", always: false }, Drive { path: "/Volumes/B", always: true }] }
+    let d1 = apply_preference(d, .DriveAlways { path: "/Volumes/A", on: true })
+    assert d1.drives[0].always && d1.drives[1].always
+    let d2 = apply_preference(d1, .RemoveDrive { path: "/Volumes/A" })
+    assert d2.drives.len() == 1 && d2.drives[0].path == "/Volumes/B"
+}
+
+test "custom values outside presets are preserved in sorted order" {
+    assert with_custom(5, [10, 30, 60]) == [5, 10, 30, 60]
+    assert with_custom(30, [10, 30, 60]) == [10, 30, 60]
+    assert with_custom(45, [10, 30, 60]) == [10, 30, 45, 60]
+    assert with_custom(90, [10, 30, 60]) == [10, 30, 60, 90]
+}
+
+test "sound resolution and themed pairing" {
+    assert is_themed_sound("Coffin Lid") && is_themed_sound("Nocturne Bell") && !is_themed_sound("Glass")
+    assert sound_resource("Coffin Lid", true) == "CoffinateCoffinLidOn"
+    assert sound_resource("Coffin Lid", false) == "CoffinateCoffinLidOff"
+    assert sound_resource("Glass", false) == "Glass"
+}
+
+test "work status summarizes DB watcher states" {
+    assert work_status(false, .Working { threads: 2 }, "thread", "threads") == "Off"
+    assert work_status(true, .Absent, "thread", "threads") == "Not found"
+    assert work_status(true, .Stopped, "thread", "threads") == "Not running"
+    assert work_status(true, .Working { threads: 0 }, "thread", "threads") == "Idle"
+    assert work_status(true, .Working { threads: 1 }, "thread", "threads") == "1 active thread"
+    assert work_status(true, .Working { threads: 3 }, "session", "sessions") == "3 active sessions"
+    assert work_status(true, .Working { threads: -1 }, "session", "sessions") == "Working"
+}

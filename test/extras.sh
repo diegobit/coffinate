@@ -20,7 +20,7 @@ drives() { part=drives; local a=$root/drives/A; mkdir -p $a; rm -f $a/.coff*
   is "nothing while it may sleep" "$(ls -A $a)" ""; d cli on 1h >/dev/null; sleep 5.5; local one; one=$(cat $a/.coffinate-drive-alive)
   sleep 5.5; local two; two=$(cat $a/.coffinate-drive-alive); is "written again" "$([ "$two" -gt "$one" ] && echo yes)" yes
   is "a missing drive isn't made" "$(ls $root/drives | grep -c missing)" 0; is "no files left open" "$(lsof -p "$(cat $root/drives/pid)" | grep -c drive-alive)" 0
-  d do "pick Drive Alive/A/Remove" >/dev/null; is "removed, with its file" "$(ls -A $a)" ""; d stop; }
+  d do "pick Settings…" "tab Drives" "click drive_remove_0" >/dev/null; is "removed, with its file" "$(ls -A $a)" ""; d stop; }
 
 notices() { part=notices; local f=$root/notices/x.part; mkdir -p $root/notices; echo 1 >$f; begin '{"t3":false}' COFFINATE_DRY_RUN=0
   d do "answer $f" "pick Keep Awake/While a File Downloads…" >/dev/null; rm $f; d cli status >/dev/null; sleep 0.3

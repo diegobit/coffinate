@@ -1,0 +1,799 @@
+/// Native macOS Settings window with toolbar tabs (`NSTabViewController`), grouped `NSBox` cards,
+/// and an invisible `mainMenu` enabling `⌘W` and standard Edit shortcuts without `⌘Q`.
+namespace mac
+
+priv const WIN_W: f64 = 560.0
+priv const WIN_H: f64 = 470.0
+priv const MARGIN: f64 = 20.0
+priv const CARD_W: f64 = 520.0
+
+// Control tags for static controls in the Settings window.
+priv const TAG_LOGIN: i64 = 1
+priv const TAG_SHOW_TIME: i64 = 2
+priv const TAG_HOTKEY_SET: i64 = 3
+priv const TAG_HOTKEY_REMOVE: i64 = 4
+priv const TAG_NOTIFY: i64 = 5
+priv const TAG_SOUND: i64 = 6
+priv const TAG_SOUND_ON: i64 = 7
+priv const TAG_SOUND_OFF: i64 = 8
+priv const TAG_DEFAULT_LEN: i64 = 10
+priv const TAG_DISPLAY_SLEEP: i64 = 11
+priv const TAG_SAVER: i64 = 12
+priv const TAG_LOCK: i64 = 13
+priv const TAG_POINTER: i64 = 14
+priv const TAG_BATTERY: i64 = 15
+priv const TAG_USER_SWITCH: i64 = 16
+priv const TAG_FORCED_SLEEP: i64 = 17
+priv const TAG_LID: i64 = 18
+priv const TAG_LID_SETUP: i64 = 19
+priv const TAG_T3: i64 = 20
+priv const TAG_OPENCODE: i64 = 21
+priv const TAG_GRACE: i64 = 22
+priv const TAG_HOOK_CLAUDE: i64 = 23
+priv const TAG_HOOK_CODEX: i64 = 24
+priv const TAG_TRIGGERS_ON: i64 = 30
+priv const TAG_ADD_TRIGGER: i64 = 31
+priv const TAG_DRIVES_ON: i64 = 40
+priv const TAG_DRIVE_EVERY: i64 = 41
+priv const TAG_ADD_DRIVE: i64 = 42
+
+priv const TAG_TRIGGER_BASE: i64 = 1000
+priv const TAG_DRIVE_BASE: i64 = 10000
+
+/// Values rendered into the Settings window by `sync_settings`.
+pub struct SettingsView {
+    pub st: core.State
+    pub set: core.Settings
+    pub w: core.World
+    pub login: bool
+    pub lid_ready: bool
+    pub key_problem: str
+    pub lid_problem: str
+    pub hook_copied_note: str
+}
+
+/// The singleton native Settings window and handles to its controls for live in-place updates.
+pub struct SettingsWindow {
+    pub window: Obj
+    pub tabs: Obj
+    pub opened_once: bool = false
+    target: Obj
+    // General tab
+    login_chk: Obj
+    show_time_chk: Obj
+    hotkey_btn: Obj
+    hotkey_remove_btn: Obj
+    hotkey_note: Obj
+    notify_chk: Obj
+    sound_pop: Obj
+    sound_on_btn: Obj
+    sound_off_btn: Obj
+    // Sessions tab
+    default_len_pop: Obj
+    display_sleep_chk: Obj
+    saver_pop: Obj
+    lock_pop: Obj
+    pointer_pop: Obj
+    pointer_note: Obj
+    battery_pop: Obj
+    user_switch_chk: Obj
+    forced_sleep_chk: Obj
+    lid_chk: Obj
+    lid_setup_btn: Obj
+    lid_ready_lbl: Obj
+    lid_note: Obj
+    // AI Agents tab
+    t3_chk: Obj
+    t3_status: Obj
+    opencode_chk: Obj
+    opencode_status: Obj
+    grace_pop: Obj
+    claude_status: Obj
+    codex_status: Obj
+    hook_copied_lbl: Obj
+    // Triggers tab
+    triggers_on_chk: Obj
+    triggers_scroll: Obj
+    // Drives tab
+    drives_on_chk: Obj
+    drive_every_pop: Obj
+    drives_scroll: Obj
+    // Current popup option values (preserved so custom settings.json values round-trip cleanly).
+    sound_values: Vec<str> = []
+    length_values: Vec<i64> = []
+    saver_values: Vec<i64> = []
+    lock_values: Vec<i64> = []
+    pointer_values: Vec<i64> = []
+    battery_values: Vec<i64> = []
+    grace_values: Vec<i64> = []
+    every_values: Vec<i64> = []
+    // Last rendered list snapshots to avoid rebuilding scroll views unless the list changed.
+    shown_triggers: Vec<core.Trigger> = []
+    shown_active: Vec<str> = []
+    triggers_built: bool = false
+    shown_drives: Vec<core.Drive> = []
+    drives_built: bool = false
+}
+
+/// Installs an invisible `mainMenu` on the accessory app so `⌘W`, `⌘,` and Edit shortcuts work
+/// inside the Settings window and dialogs without adding a `⌘Q` shortcut.
+pub fn install_main_menu(nsapp: Obj, target: Obj) needs { Rt, Kit } {
+    let bar = Kit.make(Kit.ns_menu())
+    // App menu
+    let app_item = Kit.make(Kit.ns_menu_item())
+    let app_menu = Kit.make(Kit.ns_menu())
+    let open_set = Kit.init_item(Kit.alloc(Kit.ns_menu_item()), ns("Settings…"), .Some(Rt.sel(c"openSettings:")), ns(","))
+    Kit.set_target(open_set, target)
+    Kit.add_item(app_menu, open_set)
+    Rt.release(open_set)
+    Kit.set_submenu(app_item, app_menu)
+    Kit.add_item(bar, app_item)
+    Rt.release(app_menu)
+    Rt.release(app_item)
+
+    // File menu: Close Window (⌘W)
+    let file_item = Kit.make(Kit.ns_menu_item())
+    let file_menu = Kit.make(Kit.ns_menu())
+    let close = Kit.init_item(Kit.alloc(Kit.ns_menu_item()), ns("Close Window"), .Some(Rt.sel(c"performClose:")), ns("w"))
+    Kit.add_item(file_menu, close)
+    Rt.release(close)
+    Kit.set_submenu(file_item, file_menu)
+    Kit.add_item(bar, file_item)
+    Rt.release(file_menu)
+    Rt.release(file_item)
+
+    // Edit menu: Cut / Copy / Paste / Select All
+    let edit_item = Kit.make(Kit.ns_menu_item())
+    let edit_menu = Kit.make(Kit.ns_menu())
+    add_responder_item(edit_menu, "Cut", c"cut:", "x")
+    add_responder_item(edit_menu, "Copy", c"copy:", "c")
+    add_responder_item(edit_menu, "Paste", c"paste:", "v")
+    add_responder_item(edit_menu, "Select All", c"selectAll:", "a")
+    Kit.set_submenu(edit_item, edit_menu)
+    Kit.add_item(bar, edit_item)
+    Rt.release(edit_menu)
+    Rt.release(edit_item)
+
+    Kit.set_main_menu(nsapp, bar)
+    Rt.release(bar)
+}
+
+priv fn add_responder_item(menu: Obj, title: str, sel: std.ffi.CStr, key: str) needs { Rt, Kit } {
+    let item = Kit.init_item(Kit.alloc(Kit.ns_menu_item()), ns(title), .Some(Rt.sel(sel)), ns(key))
+    Kit.add_item(menu, item)
+    Rt.release(item)
+}
+
+/// Top-down frame helper for AppKit's bottom-up coordinate system.
+priv fn top_rect(x: f64, top_y: f64, width: f64, height: f64, parent_h: f64) -> Rect {
+    Rect { x, y: parent_h - top_y - height, width, height }
+}
+
+priv fn add_section_header(parent: Obj, parent_h: f64, top_y: f64, title: str) needs { Kit } {
+    let lbl = Kit.label(Kit.ns_text_field(), ns(title))
+    Kit.set_font(lbl, Kit.system_font_weight(Kit.ns_font(), 13.0, 0.30))
+    Kit.set_text_color(lbl, Kit.label_color(Kit.ns_color()))
+    Kit.set_frame(lbl, top_rect(MARGIN + 4.0, top_y, CARD_W - 8.0, 18.0, parent_h))
+    Kit.add_subview(parent, lbl)
+}
+
+/// Creates a grouped macOS card (`NSBoxPrimary`, `NSNoTitle`) and returns its `contentView`.
+priv fn add_card(parent: Obj, parent_h: f64, top_y: f64, height: f64) -> Obj needs { Rt, Kit } {
+    let box = Kit.init_frame(Kit.alloc(Kit.ns_box()), top_rect(MARGIN, top_y, CARD_W, height, parent_h))
+    Kit.set_box_type(box, 0)
+    Kit.set_title_position(box, 0)
+    Kit.set_box_margins(box, Size { width: 0.0, height: 0.0 })
+    Kit.add_subview(parent, box)
+    let content = Kit.content_view(box)
+    Rt.release(box)
+    content
+}
+
+priv fn add_divider(card: Obj, card_h: f64, top_y: f64) needs { Rt, Kit } {
+    let sep = Kit.init_frame(Kit.alloc(Kit.ns_box()), top_rect(14.0, top_y, CARD_W - 28.0, 1.0, card_h))
+    Kit.set_box_type(sep, 2)
+    Kit.add_subview(card, sep)
+    Rt.release(sep)
+}
+
+priv fn add_label(parent: Obj, frame: Rect, text: str, size: f64, secondary: bool, align: i64, id: str) -> Obj needs { Kit } {
+    let lbl = Kit.label(Kit.ns_text_field(), ns(text))
+    Kit.set_font(lbl, Kit.system_font(Kit.ns_font(), size))
+    Kit.set_text_color(lbl, if secondary { Kit.secondary_label_color(Kit.ns_color()) } else { Kit.label_color(Kit.ns_color()) })
+    Kit.set_alignment(lbl, align)
+    Kit.set_frame(lbl, frame)
+    if !id.is_empty() { Kit.set_identifier(lbl, ns(id)) }
+    Kit.add_subview(parent, lbl)
+    lbl
+}
+
+priv fn add_wrapping_label(parent: Obj, frame: Rect, text: str, size: f64, secondary: bool, id: str) -> Obj needs { Kit } {
+    let lbl = Kit.wrapping_label(Kit.ns_text_field(), ns(text))
+    Kit.set_font(lbl, Kit.system_font(Kit.ns_font(), size))
+    Kit.set_text_color(lbl, if secondary { Kit.secondary_label_color(Kit.ns_color()) } else { Kit.label_color(Kit.ns_color()) })
+    Kit.set_frame(lbl, frame)
+    if !id.is_empty() { Kit.set_identifier(lbl, ns(id)) }
+    Kit.add_subview(parent, lbl)
+    lbl
+}
+
+priv fn add_checkbox(parent: Obj, frame: Rect, title: str, target: Obj, tag: i64, id: str) -> Obj needs { Rt, Kit } {
+    let btn = Kit.init_frame(Kit.alloc(Kit.ns_button()), frame)
+    Kit.set_button_type(btn, 3)
+    Kit.set_title(btn, ns(title))
+    Kit.set_font(btn, Kit.system_font(Kit.ns_font(), 13.0))
+    Kit.set_target(btn, target)
+    Kit.set_action(btn, Rt.sel(c"pref:"))
+    Kit.set_tag(btn, tag)
+    if !id.is_empty() { Kit.set_identifier(btn, ns(id)) }
+    Kit.add_subview(parent, btn)
+    Rt.release(btn)
+    btn
+}
+
+priv fn add_button(parent: Obj, frame: Rect, title: str, target: Obj, tag: i64, id: str) -> Obj needs { Rt, Kit } {
+    let btn = Kit.init_frame(Kit.alloc(Kit.ns_button()), frame)
+    Kit.set_button_type(btn, 7)
+    Kit.set_bezel_style(btn, 1)
+    Kit.set_title(btn, ns(title))
+    Kit.set_font(btn, Kit.system_font(Kit.ns_font(), 12.5))
+    Kit.set_target(btn, target)
+    Kit.set_action(btn, Rt.sel(c"pref:"))
+    Kit.set_tag(btn, tag)
+    if !id.is_empty() { Kit.set_identifier(btn, ns(id)) }
+    Kit.add_subview(parent, btn)
+    Rt.release(btn)
+    btn
+}
+
+priv fn add_popup(parent: Obj, frame: Rect, target: Obj, tag: i64, id: str) -> Obj needs { Rt, Kit } {
+    let pop = Kit.init_pop_up(Kit.alloc(Kit.ns_pop_up()), frame, false)
+    Kit.set_font(pop, Kit.system_font(Kit.ns_font(), 13.0))
+    Kit.set_target(pop, target)
+    Kit.set_action(pop, Rt.sel(c"pref:"))
+    Kit.set_tag(pop, tag)
+    if !id.is_empty() { Kit.set_identifier(pop, ns(id)) }
+    Kit.add_subview(parent, pop)
+    Rt.release(pop)
+    pop
+}
+
+priv fn add_tab(tvc: Obj, title: str, symbol: str) -> Obj needs { Rt, Kit } {
+    let vc = Kit.make(Kit.ns_view_controller())
+    Kit.set_title(vc, ns(title))
+    let root = Kit.init_frame(Kit.alloc(Kit.ns_view()), Rect { x: 0.0, y: 0.0, width: WIN_W, height: WIN_H })
+    Kit.set_view(vc, root)
+    Kit.set_preferred_size(vc, Size { width: WIN_W, height: WIN_H })
+    let item = Kit.tab_item(Kit.ns_tab_view_item(), vc)
+    Kit.set_label(item, ns(title))
+    if Kit.symbol(Kit.ns_image(), ns(symbol), .None) is .Some(img) { Kit.set_image(item, img) }
+    Kit.add_tab_item(tvc, item)
+    Rt.release(root)
+    Rt.release(vc)
+    root
+}
+
+/// Creates the singleton native Settings window (hidden until `present_settings_window`).
+pub fn create_settings_window(target: Obj) -> SettingsWindow needs { Rt, Kit } {
+    let tvc = Kit.make(Kit.ns_tab_view_controller())
+    // NSTabViewControllerTabStyleToolbar = 2
+    Kit.set_tab_style(tvc, 2)
+
+    // Tab 0: General
+    let g_root = add_tab(tvc, "General", "gearshape")
+    add_section_header(g_root, WIN_H, 16.0, "Startup & Menu Bar")
+    let g_c1 = add_card(g_root, WIN_H, 40.0, 96.0)
+    let login_chk = add_checkbox(g_c1, top_rect(14.0, 12.0, 488.0, 22.0, 96.0), "Open Coffinate at login", target, TAG_LOGIN, "open_at_login")
+    add_divider(g_c1, 96.0, 42.0)
+    let show_time_chk = add_checkbox(g_c1, top_rect(14.0, 50.0, 488.0, 22.0, 96.0), "Show time left in menu bar", target, TAG_SHOW_TIME, "show_time")
+    let _ = add_label(g_c1, top_rect(34.0, 73.0, 468.0, 16.0, 96.0), "Right-click the menu bar icon to start or stop a session.", 11.5, true, 0, "")
+
+    add_section_header(g_root, WIN_H, 152.0, "Keyboard Shortcut")
+    let g_c2 = add_card(g_root, WIN_H, 176.0, 78.0)
+    let _ = add_label(g_c2, top_rect(14.0, 16.0, 220.0, 18.0, 78.0), "Toggle default session:", 13.0, false, 0, "")
+    let hotkey_btn = add_button(g_c2, top_rect(256.0, 11.0, 156.0, 28.0, 78.0), "Record Shortcut…", target, TAG_HOTKEY_SET, "shortcut_btn")
+    let hotkey_remove_btn = add_button(g_c2, top_rect(420.0, 11.0, 84.0, 28.0, 78.0), "Remove", target, TAG_HOTKEY_REMOVE, "shortcut_remove")
+    let hotkey_note = add_label(g_c2, top_rect(14.0, 48.0, 488.0, 18.0, 78.0), "Starts or ends a session from any app.", 11.5, true, 0, "shortcut_note")
+
+    add_section_header(g_root, WIN_H, 270.0, "Notifications & Sound")
+    let g_c3 = add_card(g_root, WIN_H, 294.0, 148.0)
+    let notify_chk = add_checkbox(g_c3, top_rect(14.0, 12.0, 488.0, 22.0, 148.0), "Show notifications when sessions start or end", target, TAG_NOTIFY, "notify")
+    add_divider(g_c3, 148.0, 42.0)
+    let _ = add_label(g_c3, top_rect(14.0, 56.0, 200.0, 18.0, 148.0), "Sound:", 13.0, false, 0, "")
+    let sound_pop = add_popup(g_c3, top_rect(300.0, 51.0, 204.0, 26.0, 148.0), target, TAG_SOUND, "sound_popup")
+    let sound_on_btn = add_button(g_c3, top_rect(300.0, 84.0, 98.0, 26.0, 148.0), "Play On", target, TAG_SOUND_ON, "sound_preview_on")
+    let sound_off_btn = add_button(g_c3, top_rect(406.0, 84.0, 98.0, 26.0, 148.0), "Play Off", target, TAG_SOUND_OFF, "sound_preview_off")
+    let _ = add_label(g_c3, top_rect(14.0, 120.0, 488.0, 16.0, 148.0), "Themed sounds play separate open and close clips.", 11.5, true, 0, "")
+
+    // Tab 1: Sessions
+    let s_root = add_tab(tvc, "Sessions", "moon")
+    add_section_header(s_root, WIN_H, 14.0, "Session Behavior")
+    let s_c1 = add_card(s_root, WIN_H, 38.0, 82.0)
+    let _ = add_label(s_c1, top_rect(14.0, 14.0, 220.0, 18.0, 82.0), "Default length:", 13.0, false, 0, "")
+    let default_len_pop = add_popup(s_c1, top_rect(304.0, 9.0, 200.0, 26.0, 82.0), target, TAG_DEFAULT_LEN, "default_length")
+    add_divider(s_c1, 82.0, 42.0)
+    let display_sleep_chk = add_checkbox(s_c1, top_rect(14.0, 50.0, 488.0, 22.0, 82.0), "Allow display sleep during sessions", target, TAG_DISPLAY_SLEEP, "display_sleep")
+
+    add_section_header(s_root, WIN_H, 132.0, "When Inactive")
+    let s_c2 = add_card(s_root, WIN_H, 156.0, 118.0)
+    let _ = add_label(s_c2, top_rect(14.0, 13.0, 220.0, 18.0, 118.0), "Start screen saver:", 13.0, false, 0, "")
+    let saver_pop = add_popup(s_c2, top_rect(304.0, 8.0, 200.0, 26.0, 118.0), target, TAG_SAVER, "saver_minutes")
+    let _ = add_label(s_c2, top_rect(14.0, 43.0, 220.0, 18.0, 118.0), "Lock screen:", 13.0, false, 0, "")
+    let lock_pop = add_popup(s_c2, top_rect(304.0, 38.0, 200.0, 26.0, 118.0), target, TAG_LOCK, "lock_minutes")
+    let _ = add_label(s_c2, top_rect(14.0, 73.0, 220.0, 18.0, 118.0), "Move pointer:", 13.0, false, 0, "")
+    let pointer_pop = add_popup(s_c2, top_rect(304.0, 68.0, 200.0, 26.0, 118.0), target, TAG_POINTER, "pointer_minutes")
+    let pointer_note = add_label(s_c2, top_rect(14.0, 96.0, 488.0, 16.0, 118.0), "Moving the pointer requires Accessibility permission.", 11.5, true, 0, "pointer_note")
+
+    add_section_header(s_root, WIN_H, 286.0, "Power & Closed Lid")
+    let s_c3 = add_card(s_root, WIN_H, 310.0, 148.0)
+    let _ = add_label(s_c3, top_rect(14.0, 13.0, 220.0, 18.0, 148.0), "On battery:", 13.0, false, 0, "")
+    let battery_pop = add_popup(s_c3, top_rect(294.0, 8.0, 210.0, 26.0, 148.0), target, TAG_BATTERY, "battery_mode")
+    add_divider(s_c3, 148.0, 40.0)
+    let user_switch_chk = add_checkbox(s_c3, top_rect(14.0, 46.0, 488.0, 20.0, 148.0), "End session when switching users", target, TAG_USER_SWITCH, "end_user_switch")
+    let forced_sleep_chk = add_checkbox(s_c3, top_rect(14.0, 68.0, 488.0, 20.0, 148.0), "End session when the Mac is put to sleep", target, TAG_FORCED_SLEEP, "end_forced_sleep")
+    add_divider(s_c3, 148.0, 94.0)
+    let lid_chk = add_checkbox(s_c3, top_rect(14.0, 100.0, 360.0, 22.0, 148.0), "Stay awake with lid closed", target, TAG_LID, "lid")
+    let lid_setup_btn = add_button(s_c3, top_rect(414.0, 98.0, 90.0, 26.0, 148.0), "Set Up…", target, TAG_LID_SETUP, "lid_setup")
+    let lid_ready_lbl = add_label(s_c3, top_rect(414.0, 102.0, 90.0, 18.0, 148.0), "Ready", 12.0, true, 2, "lid_ready_label")
+    let lid_note = add_label(s_c3, top_rect(14.0, 126.0, 488.0, 16.0, 148.0), "Sleeps anyway below 20% battery or when the Mac gets hot.", 11.5, true, 0, "lid_note")
+
+    // Tab 2: AI Agents
+    let a_root = add_tab(tvc, "AI Agents", "terminal")
+    add_section_header(a_root, WIN_H, 16.0, "Automatic Detection")
+    let a_c1 = add_card(a_root, WIN_H, 40.0, 128.0)
+    let t3_chk = add_checkbox(a_c1, top_rect(14.0, 12.0, 210.0, 22.0, 128.0), "T3 Code", target, TAG_T3, "t3")
+    let t3_status = add_label(a_c1, top_rect(230.0, 14.0, 274.0, 18.0, 128.0), "", 12.0, true, 2, "t3_status")
+    add_divider(a_c1, 128.0, 42.0)
+    let opencode_chk = add_checkbox(a_c1, top_rect(14.0, 50.0, 210.0, 22.0, 128.0), "OpenCode", target, TAG_OPENCODE, "opencode")
+    let opencode_status = add_label(a_c1, top_rect(230.0, 52.0, 274.0, 18.0, 128.0), "", 12.0, true, 2, "opencode_status")
+    add_divider(a_c1, 128.0, 80.0)
+    let _ = add_label(a_c1, top_rect(14.0, 93.0, 290.0, 18.0, 128.0), "Keep awake after work finishes:", 13.0, false, 0, "")
+    let grace_pop = add_popup(a_c1, top_rect(334.0, 88.0, 170.0, 26.0, 128.0), target, TAG_GRACE, "grace_minutes")
+
+    add_section_header(a_root, WIN_H, 184.0, "Terminal Agent Hooks")
+    let a_c2 = add_card(a_root, WIN_H, 208.0, 134.0)
+    let _ = add_wrapping_label(a_c2, top_rect(14.0, 10.0, 490.0, 32.0, 134.0), "Copy a setup prompt and paste it into your CLI agent to configure its official hooks for Coffinate.", 12.0, true, "")
+    add_divider(a_c2, 134.0, 48.0)
+    let _ = add_label(a_c2, top_rect(14.0, 60.0, 150.0, 18.0, 134.0), "Claude Code", 13.0, false, 0, "")
+    let claude_status = add_label(a_c2, top_rect(170.0, 61.0, 160.0, 18.0, 134.0), "", 12.0, true, 2, "claude_hook_status")
+    let _ = add_button(a_c2, top_rect(342.0, 55.0, 162.0, 26.0, 134.0), "Copy Setup Prompt", target, TAG_HOOK_CLAUDE, "copy_hook_claude")
+    add_divider(a_c2, 134.0, 89.0)
+    let _ = add_label(a_c2, top_rect(14.0, 101.0, 150.0, 18.0, 134.0), "Codex", 13.0, false, 0, "")
+    let codex_status = add_label(a_c2, top_rect(170.0, 102.0, 160.0, 18.0, 134.0), "", 12.0, true, 2, "codex_hook_status")
+    let _ = add_button(a_c2, top_rect(342.0, 96.0, 162.0, 26.0, 134.0), "Copy Setup Prompt", target, TAG_HOOK_CODEX, "copy_hook_codex")
+
+    let hook_copied_lbl = add_wrapping_label(a_root, top_rect(MARGIN + 4.0, 352.0, CARD_W - 8.0, 38.0, WIN_H), "", 12.0, false, "hook_copied_label")
+    let _ = add_wrapping_label(a_root, top_rect(MARGIN + 4.0, 408.0, CARD_W - 8.0, 36.0, WIN_H), "Coffinate reads only active run counts and hook lifecycle events—never chat titles or messages.", 11.5, true, "")
+
+    // Tab 3: Triggers
+    let t_root = add_tab(tvc, "Triggers", "bolt")
+    let triggers_on_chk = add_checkbox(t_root, top_rect(MARGIN + 4.0, 18.0, 340.0, 22.0, WIN_H), "Use triggers", target, TAG_TRIGGERS_ON, "triggers_on")
+    let _ = add_button(t_root, top_rect(WIN_W - MARGIN - 134.0, 15.0, 134.0, 28.0, WIN_H), "+ Add Trigger…", target, TAG_ADD_TRIGGER, "add_trigger")
+    let _ = add_label(t_root, top_rect(MARGIN + 4.0, 46.0, CARD_W - 8.0, 16.0, WIN_H), "Keep your Mac awake automatically while all conditions of a trigger match.", 11.5, true, 0, "")
+    let triggers_scroll = Kit.init_frame(Kit.alloc(Kit.ns_scroll_view()), top_rect(MARGIN, 70.0, CARD_W + 16.0, 380.0, WIN_H))
+    Kit.set_has_vscroller(triggers_scroll, true)
+    Kit.set_draws_bg(triggers_scroll, false)
+    Kit.set_border_type(triggers_scroll, 0)
+    Kit.add_subview(t_root, triggers_scroll)
+    Rt.release(triggers_scroll)
+
+    // Tab 4: Drives
+    let d_root = add_tab(tvc, "Drives", "externaldrive")
+    add_section_header(d_root, WIN_H, 16.0, "Drive Alive")
+    let d_c1 = add_card(d_root, WIN_H, 40.0, 84.0)
+    let drives_on_chk = add_checkbox(d_c1, top_rect(14.0, 12.0, 340.0, 22.0, 84.0), "Keep drives spinning", target, TAG_DRIVES_ON, "drives_on")
+    let _ = add_button(d_c1, top_rect(384.0, 9.0, 120.0, 26.0, 84.0), "+ Add Drive…", target, TAG_ADD_DRIVE, "add_drive")
+    add_divider(d_c1, 84.0, 42.0)
+    let _ = add_label(d_c1, top_rect(14.0, 54.0, 220.0, 18.0, 84.0), "Write every:", 13.0, false, 0, "")
+    let drive_every_pop = add_popup(d_c1, top_rect(334.0, 49.0, 170.0, 26.0, 84.0), target, TAG_DRIVE_EVERY, "drive_seconds")
+
+    add_section_header(d_root, WIN_H, 138.0, "Selected Drives")
+    let drives_scroll = Kit.init_frame(Kit.alloc(Kit.ns_scroll_view()), top_rect(MARGIN, 162.0, CARD_W + 16.0, 250.0, WIN_H))
+    Kit.set_has_vscroller(drives_scroll, true)
+    Kit.set_draws_bg(drives_scroll, false)
+    Kit.set_border_type(drives_scroll, 0)
+    Kit.add_subview(d_root, drives_scroll)
+    Rt.release(drives_scroll)
+    let _ = add_wrapping_label(d_root, top_rect(MARGIN + 4.0, 422.0, CARD_W - 8.0, 32.0, WIN_H), "Writes a few bytes to a hidden file on each selected volume so external disks don't spin down.", 11.5, true, "")
+
+    // Window
+    let win_cls = Rt.class(c"CoffinateWindow") ?? (Rt.class(c"NSWindow") ?? tvc)
+    let window = Kit.retain(Kit.window_with_vc(win_cls, tvc))
+    // NSWindowStyleMaskTitled (1) | NSWindowStyleMaskClosable (2) = 3 (fixed-size Settings window).
+    Kit.set_style_mask(window, 3)
+    // NSWindowToolbarStylePreference = 2
+    Kit.set_toolbar_style(window, 2)
+    Kit.set_released_when_closed(window, false)
+    // NSWindowCollectionBehaviorMoveToActiveSpace = 2
+    Kit.set_collection_behavior(window, 2)
+    Kit.set_content_size(window, Size { width: WIN_W, height: WIN_H })
+    Kit.set_identifier(window, ns("CoffinateSettingsWindow"))
+    Kit.set_delegate(window, target)
+
+    SettingsWindow {
+        window, tabs: tvc, target,
+        login_chk, show_time_chk, hotkey_btn, hotkey_remove_btn, hotkey_note,
+        notify_chk, sound_pop, sound_on_btn, sound_off_btn,
+        default_len_pop, display_sleep_chk, saver_pop, lock_pop, pointer_pop, pointer_note,
+        battery_pop, user_switch_chk, forced_sleep_chk, lid_chk, lid_setup_btn, lid_ready_lbl, lid_note,
+        t3_chk, t3_status, opencode_chk, opencode_status, grace_pop, claude_status, codex_status, hook_copied_lbl,
+        triggers_on_chk, triggers_scroll,
+        drives_on_chk, drive_every_pop, drives_scroll
+    }
+}
+
+pub fn select_settings_tab(win: SettingsWindow, index: i64) needs { Kit } {
+    Kit.select_tab(win.tabs, index)
+}
+
+/// Brings the Settings window to the front. Call only while the app state box is NOT claimed.
+pub fn present_settings_window(window: Obj, first_open: bool) needs { Kit } {
+    Kit.activate(Kit.shared_application(Kit.ns_application()), true)
+    if first_open { Kit.center(window) }
+    Kit.show(window, .None)
+}
+
+/// Synchronizes all controls in the Settings window with the current app state.
+pub fn sync_settings(mut win: SettingsWindow, view: SettingsView) needs { Rt, Kit } {
+    let set = view.set
+    // General
+    Kit.set_state(win.login_chk, if view.login { 1 } else { 0 })
+    Kit.set_state(win.show_time_chk, if set.show_time { 1 } else { 0 })
+    if set.hot_key is .Some(k) {
+        Kit.set_title(win.hotkey_btn, ns(k.label))
+        Kit.set_enabled(win.hotkey_remove_btn, true)
+    } else {
+        Kit.set_title(win.hotkey_btn, ns("Record Shortcut…"))
+        Kit.set_enabled(win.hotkey_remove_btn, false)
+    }
+    if view.key_problem.is_empty() {
+        Kit.set_text(win.hotkey_note, ns("Starts or ends a session from any app."))
+        Kit.set_text_color(win.hotkey_note, Kit.secondary_label_color(Kit.ns_color()))
+    } else {
+        Kit.set_text(win.hotkey_note, ns(view.key_problem))
+        Kit.set_text_color(win.hotkey_note, Kit.red_color(Kit.ns_color()))
+    }
+    Kit.set_state(win.notify_chk, if set.notify { 1 } else { 0 })
+    sync_sound_popup(mut win, set.sound)
+    if set.sound.is_empty() {
+        Kit.set_hidden(win.sound_on_btn, true)
+        Kit.set_hidden(win.sound_off_btn, true)
+    } else if core.is_themed_sound(set.sound) {
+        Kit.set_title(win.sound_on_btn, ns("Play On"))
+        Kit.set_hidden(win.sound_on_btn, false)
+        Kit.set_hidden(win.sound_off_btn, false)
+    } else {
+        Kit.set_title(win.sound_on_btn, ns("Preview"))
+        Kit.set_hidden(win.sound_on_btn, false)
+        Kit.set_hidden(win.sound_off_btn, true)
+    }
+
+    // Sessions
+    let len_presets: Vec<i64> = [0]
+    for m in core.LENGTHS { len_presets.push(m) }
+    let len_want = core.with_custom(set.default_minutes, len_presets)
+    win.length_values = sync_exact_int_popup(win.default_len_pop, win.length_values, set.default_minutes, len_want.clone(), [core.length_label(v) for v in len_want])
+    Kit.set_state(win.display_sleep_chk, if set.display_sleep { 1 } else { 0 })
+
+    let delay_presets: Vec<i64> = [0]
+    for m in core.DELAYS { delay_presets.push(m) }
+    let saver_want = core.with_custom(set.saver_minutes, delay_presets.clone())
+    win.saver_values = sync_exact_int_popup(win.saver_pop, win.saver_values, set.saver_minutes, saver_want.clone(), [core.delay_label(v) for v in saver_want])
+    let lock_want = core.with_custom(set.lock_minutes, delay_presets.clone())
+    win.lock_values = sync_exact_int_popup(win.lock_pop, win.lock_values, set.lock_minutes, lock_want.clone(), [core.delay_label(v) for v in lock_want])
+    let pointer_want = core.with_custom(set.pointer_minutes, delay_presets)
+    win.pointer_values = sync_exact_int_popup(win.pointer_pop, win.pointer_values, set.pointer_minutes, pointer_want.clone(), [core.delay_label(v) for v in pointer_want])
+    // Moving the pointer prevents the screen saver from ever triggering.
+    Kit.set_enabled(win.saver_pop, set.pointer_minutes == 0)
+    Kit.set_text(win.pointer_note, ns(if set.pointer_minutes > 0 {
+        "Screen saver is disabled while Move pointer is active. Needs Accessibility permission."
+    } else {
+        "Moving the pointer prevents the screen saver and needs Accessibility permission."
+    }))
+
+    let bat_presets: Vec<i64> = [0]
+    for p in core.FLOORS { bat_presets.push(p) }
+    let bat_list = core.with_custom(if set.end_when_unplugged { 0 } else { set.battery_floor }, bat_presets)
+    bat_list.push(-1)
+    let bat_mode = core.battery_mode(set)
+    win.battery_values = sync_exact_int_popup(win.battery_pop, win.battery_values, bat_mode, bat_list.clone(), [core.battery_label(v) for v in bat_list])
+
+    Kit.set_state(win.user_switch_chk, if set.end_on_user_switch { 1 } else { 0 })
+    Kit.set_state(win.forced_sleep_chk, if set.end_on_forced_sleep { 1 } else { 0 })
+    Kit.set_state(win.lid_chk, if set.lid { 1 } else { 0 })
+    Kit.set_hidden(win.lid_setup_btn, view.lid_ready)
+    Kit.set_hidden(win.lid_ready_lbl, !view.lid_ready)
+    if view.lid_problem.is_empty() {
+        Kit.set_text(win.lid_note, ns("Sleeps anyway below 20% battery or when the Mac gets hot."))
+        Kit.set_text_color(win.lid_note, Kit.secondary_label_color(Kit.ns_color()))
+    } else {
+        Kit.set_text(win.lid_note, ns(view.lid_problem))
+        Kit.set_text_color(win.lid_note, Kit.red_color(Kit.ns_color()))
+    }
+
+    // AI Agents
+    Kit.set_state(win.t3_chk, if set.t3 { 1 } else { 0 })
+    Kit.set_text(win.t3_status, ns(core.work_status(set.t3, view.w.t3, "thread", "threads")))
+    Kit.set_state(win.opencode_chk, if set.opencode { 1 } else { 0 })
+    Kit.set_text(win.opencode_status, ns(core.work_status(set.opencode, view.w.opencode, "session", "sessions")))
+    let grace_presets: Vec<i64> = [0]
+    for m in core.GRACES { grace_presets.push(m) }
+    let grace_want = core.with_custom(set.t3_grace_minutes, grace_presets)
+    win.grace_values = sync_exact_int_popup(win.grace_pop, win.grace_values, set.t3_grace_minutes, grace_want.clone(), [core.grace_label(v) for v in grace_want])
+    Kit.set_text(win.claude_status, ns(hook_status(view.st, "claude")))
+    Kit.set_text(win.codex_status, ns(hook_status(view.st, "codex")))
+    Kit.set_text(win.hook_copied_lbl, ns(view.hook_copied_note))
+
+    // Triggers
+    Kit.set_state(win.triggers_on_chk, if set.triggers_on { 1 } else { 0 })
+    if !win.triggers_built || win.shown_triggers != set.triggers || win.shown_active != view.st.active {
+        rebuild_triggers(win, set.triggers, view.st.active)
+        win.shown_triggers = set.triggers.clone()
+        win.shown_active = view.st.active.clone()
+        win.triggers_built = true
+    }
+
+    // Drives
+    Kit.set_state(win.drives_on_chk, if set.drives_on { 1 } else { 0 })
+    let every_presets: Vec<i64> = [s for s in core.EVERY]
+    let every_want = core.with_custom(set.drive_seconds, every_presets)
+    win.every_values = sync_exact_int_popup(win.drive_every_pop, win.every_values, set.drive_seconds, every_want.clone(), [core.drive_every_label(v) for v in every_want])
+    if !win.drives_built || win.shown_drives != set.drives {
+        rebuild_drives(win, set.drives)
+        win.shown_drives = set.drives.clone()
+        win.drives_built = true
+    }
+}
+
+priv fn hook_status(st: core.State, agent: str) -> str {
+    let active: i64 = 0
+    let paused: i64 = 0
+    for t in st.agents {
+        if t.agent == agent && !t.muted {
+            if t.paused { paused += 1 } else { active += 1 }
+        }
+    }
+    if active == 1 { return "1 active turn" }
+    if active > 1 { return "$active active turns" }
+    if paused > 0 { return "Waiting for answer" }
+    for g in st.agent_grace { if g.agent == agent { return "Grace period" } }
+    ""
+}
+
+priv fn sync_sound_popup(mut win: SettingsWindow, current: str) needs { Rt, Kit } {
+    let want: Vec<str> = ["", "-"]
+    for s in core.THEMED_SOUNDS { want.push(s.clone()) }
+    want.push("-")
+    for s in core.SYSTEM_SOUNDS { want.push(s.clone()) }
+    if !current.is_empty() && !want.contains(current) { want.push(current.clone()) }
+
+    if win.sound_values != want {
+        Kit.remove_all_popup_items(win.sound_pop)
+        let menu = Kit.menu_of(win.sound_pop)
+        for v in want {
+            if v == "-" {
+                Kit.add_item(menu, Kit.separator(Kit.ns_menu_item()))
+            } else {
+                let title = if v.is_empty() { "None" } else { v.clone() }
+                let item = Kit.init_item(Kit.alloc(Kit.ns_menu_item()), ns(title), .None, ns(""))
+                Kit.add_item(menu, item)
+                Rt.release(item)
+            }
+        }
+        win.sound_values = want
+    }
+    for i in 0..win.sound_values.len() {
+        if win.sound_values[i] == current {
+            Kit.select_item(win.sound_pop, i.to_i64())
+            return
+        }
+    }
+}
+
+priv fn sync_exact_int_popup(pop: Obj, prev: Vec<i64>, current: i64, want: Vec<i64>, labels: Vec<str>) -> Vec<i64> needs { Rt, Kit } {
+    if prev != want {
+        Kit.remove_all_popup_items(pop)
+        let menu = Kit.menu_of(pop)
+        for text in labels {
+            let item = Kit.init_item(Kit.alloc(Kit.ns_menu_item()), ns(text), .None, ns(""))
+            Kit.add_item(menu, item)
+            Rt.release(item)
+        }
+    }
+    for i in 0..want.len() {
+        if want[i] == current {
+            Kit.select_item(pop, i.to_i64())
+            break
+        }
+    }
+    want.clone()
+}
+
+priv fn rebuild_triggers(win: SettingsWindow, triggers: Vec<core.Trigger>, active: Vec<str>) needs { Rt, Kit } {
+    let scroll_h = 380.0
+    if triggers.is_empty() {
+        let doc = Kit.init_frame(Kit.alloc(Kit.ns_view()), Rect { x: 0.0, y: 0.0, width: CARD_W, height: scroll_h })
+        let box = Kit.init_frame(Kit.alloc(Kit.ns_box()), top_rect(0.0, 0.0, CARD_W, 110.0, scroll_h))
+        Kit.set_box_type(box, 0)
+        Kit.set_title_position(box, 0)
+        Kit.set_box_margins(box, Size { width: 0.0, height: 0.0 })
+        Kit.add_subview(doc, box)
+        let c = Kit.content_view(box)
+        let _ = add_label(c, top_rect(16.0, 32.0, CARD_W - 32.0, 20.0, 110.0), "No triggers configured", 13.0, false, 1, "triggers_empty")
+        let _ = add_label(c, top_rect(16.0, 56.0, CARD_W - 32.0, 18.0, 110.0), "Click “+ Add Trigger…” above to create an automatic keep-awake rule.", 11.5, true, 1, "")
+        Rt.release(box)
+        Kit.set_document_view(win.triggers_scroll, doc)
+        Rt.release(doc)
+        return
+    }
+    let gap = 10.0
+    let heights: Vec<f64> = []
+    let total = 4.0
+    for t in triggers {
+        let conds = if t.all.len() > 0 { t.all.len().to_f64() } else { 1.0 }
+        let h = 76.0 + conds * 18.0
+        heights.push(h)
+        total += h + gap
+    }
+    let doc_h = std.num.max(scroll_h, total)
+    let doc_w = CARD_W
+    let doc = Kit.init_frame(Kit.alloc(Kit.ns_view()), Rect { x: 0.0, y: 0.0, width: doc_w, height: doc_h })
+    let y = 4.0
+    for i in 0..triggers.len() {
+        let t = triggers[i]
+        let h = heights[i]
+        let box = Kit.init_frame(Kit.alloc(Kit.ns_box()), top_rect(0.0, y, doc_w, h, doc_h))
+        Kit.set_box_type(box, 0)
+        Kit.set_title_position(box, 0)
+        Kit.set_box_margins(box, Size { width: 0.0, height: 0.0 })
+        Kit.add_subview(doc, box)
+        let c = Kit.content_view(box)
+        let base = TAG_TRIGGER_BASE + i.to_i64() * 4
+        let on_chk = add_checkbox(c, top_rect(12.0, 10.0, doc_w - 170.0, 22.0, h), t.name, win.target, base, "trigger_on_$i")
+        Kit.set_state(on_chk, if t.on { 1 } else { 0 })
+        if active.contains(t.name) {
+            let _ = add_label(c, top_rect(doc_w - 156.0, 12.0, 62.0, 18.0, h), "Active", 11.5, true, 2, "trigger_active_$i")
+        }
+        let _ = add_button(c, top_rect(doc_w - 88.0, 8.0, 74.0, 24.0, h), "Remove", win.target, base + 3, "trigger_remove_$i")
+        let cy = 36.0
+        for cond in t.all {
+            let _ = add_label(c, top_rect(32.0, cy, doc_w - 48.0, 16.0, h), "• ${core.describe_criterion(cond)}", 11.5, true, 0, "")
+            cy += 18.0
+        }
+        let disp_chk = add_checkbox(c, top_rect(12.0, h - 30.0, 220.0, 20.0, h), "Allow display sleep", win.target, base + 1, "trigger_display_$i")
+        Kit.set_state(disp_chk, if t.display_sleep { 1 } else { 0 })
+        let _ = add_button(c, top_rect(doc_w - 146.0, h - 32.0, 132.0, 24.0, h), "+ Add Condition…", win.target, base + 2, "trigger_add_cond_$i")
+        Rt.release(box)
+        y += h + gap
+    }
+    Kit.set_document_view(win.triggers_scroll, doc)
+    let clip = Kit.clip_view(win.triggers_scroll)
+    Kit.scroll_to(clip, Size { width: 0.0, height: std.num.max(0.0, doc_h - scroll_h) })
+    Kit.reflect_clip(win.triggers_scroll, clip)
+    Rt.release(doc)
+}
+
+priv fn rebuild_drives(win: SettingsWindow, drives: Vec<core.Drive>) needs { Rt, Kit } {
+    let scroll_h = 250.0
+    if drives.is_empty() {
+        let doc = Kit.init_frame(Kit.alloc(Kit.ns_view()), Rect { x: 0.0, y: 0.0, width: CARD_W, height: scroll_h })
+        let box = Kit.init_frame(Kit.alloc(Kit.ns_box()), top_rect(0.0, 0.0, CARD_W, 100.0, scroll_h))
+        Kit.set_box_type(box, 0)
+        Kit.set_title_position(box, 0)
+        Kit.set_box_margins(box, Size { width: 0.0, height: 0.0 })
+        Kit.add_subview(doc, box)
+        let c = Kit.content_view(box)
+        let _ = add_label(c, top_rect(16.0, 28.0, CARD_W - 32.0, 20.0, 100.0), "No drives added", 13.0, false, 1, "drives_empty")
+        let _ = add_label(c, top_rect(16.0, 52.0, CARD_W - 32.0, 18.0, 100.0), "Click “+ Add Drive…” above to keep an external disk awake.", 11.5, true, 1, "")
+        Rt.release(box)
+        Kit.set_document_view(win.drives_scroll, doc)
+        Rt.release(doc)
+        return
+    }
+    let row_h = 58.0
+    let gap = 8.0
+    let total = 4.0 + drives.len().to_f64() * (row_h + gap)
+    let doc_h = std.num.max(scroll_h, total)
+    let doc_w = CARD_W
+    let doc = Kit.init_frame(Kit.alloc(Kit.ns_view()), Rect { x: 0.0, y: 0.0, width: doc_w, height: doc_h })
+    let y = 4.0
+    for i in 0..drives.len() {
+        let d = drives[i]
+        let box = Kit.init_frame(Kit.alloc(Kit.ns_box()), top_rect(0.0, y, doc_w, row_h, doc_h))
+        Kit.set_box_type(box, 0)
+        Kit.set_title_position(box, 0)
+        Kit.set_box_margins(box, Size { width: 0.0, height: 0.0 })
+        Kit.add_subview(doc, box)
+        let c = Kit.content_view(box)
+        let name = drive_label(d.path)
+        let _ = add_label(c, top_rect(14.0, 10.0, doc_w - 204.0, 18.0, row_h), name, 13.0, false, 0, "drive_name_$i")
+        let _ = add_label(c, top_rect(14.0, 31.0, doc_w - 204.0, 16.0, row_h), d.path, 11.0, true, 0, "")
+        let base = TAG_DRIVE_BASE + i.to_i64() * 2
+        let alw = add_checkbox(c, top_rect(doc_w - 180.0, 18.0, 82.0, 22.0, row_h), "Always", win.target, base, "drive_always_$i")
+        Kit.set_state(alw, if d.always { 1 } else { 0 })
+        let _ = add_button(c, top_rect(doc_w - 88.0, 16.0, 74.0, 24.0, row_h), "Remove", win.target, base + 1, "drive_remove_$i")
+        Rt.release(box)
+        y += row_h + gap
+    }
+    Kit.set_document_view(win.drives_scroll, doc)
+    let clip = Kit.clip_view(win.drives_scroll)
+    Kit.scroll_to(clip, Size { width: 0.0, height: std.num.max(0.0, doc_h - scroll_h) })
+    Kit.reflect_clip(win.drives_scroll, clip)
+    Rt.release(doc)
+}
+
+priv fn drive_label(path: str) -> str {
+    let parts = path.split("/")
+    let last = if parts.is_empty() { "" } else { parts[parts.len() - 1].clone() }
+    if last.is_empty() { path.clone() } else { last }
+}
+
+/// Maps a click or selection on a control in the Settings window to a `core.Choice`.
+pub fn choice_for_control(win: SettingsWindow, sender: Obj) -> Option<core.Choice> needs { Kit } {
+    let tag = Kit.tag(sender)
+    if tag >= TAG_DRIVE_BASE {
+        let rel = (tag - TAG_DRIVE_BASE).to_u64()
+        let idx = rel / 2
+        let kind = rel % 2
+        if idx >= win.shown_drives.len() { return .None }
+        let path = win.shown_drives[idx].path.clone()
+        return if kind == 0 { .Some(.Edit { pref: .DriveAlways { path, on: Kit.state(sender) == 1 } }) }
+        else { .Some(.Edit { pref: .RemoveDrive { path } }) }
+    }
+    if tag >= TAG_TRIGGER_BASE {
+        let rel = (tag - TAG_TRIGGER_BASE).to_u64()
+        let idx = rel / 4
+        let kind = rel % 4
+        if idx >= win.shown_triggers.len() { return .None }
+        let name = win.shown_triggers[idx].name.clone()
+        return match kind {
+            0 => .Some(.Edit { pref: .TriggerOn { name, on: Kit.state(sender) == 1 } })
+            1 => .Some(.Edit { pref: .TriggerDisplaySleep { name, on: Kit.state(sender) == 1 } })
+            2 => .Some(.AskTrigger { name })
+            _ => .Some(.Edit { pref: .RemoveTrigger { name } })
+        }
+    }
+    match tag {
+        TAG_LOGIN => .Some(.ToggleLogin)
+        TAG_SHOW_TIME => .Some(.Edit { pref: .ShowTime { on: Kit.state(sender) == 1 } })
+        TAG_HOTKEY_SET => .Some(.AskHotKey)
+        TAG_HOTKEY_REMOVE => .Some(.RemoveHotKey)
+        TAG_NOTIFY => .Some(.Edit { pref: .Notify { on: Kit.state(sender) == 1 } })
+        TAG_SOUND => {
+            let i = Kit.selected_item(sender)
+            if i < 0 || i.to_u64() >= win.sound_values.len() { return .None }
+            let name = win.sound_values[i.to_u64()].clone()
+            if name == "-" { return .None }
+            .Some(.Edit { pref: .Sound { name } })
+        }
+        TAG_SOUND_ON => .Some(.PreviewSound { start: true })
+        TAG_SOUND_OFF => .Some(.PreviewSound { start: false })
+        TAG_DEFAULT_LEN => if popup_i64(sender, win.length_values) is .Some(minutes) { .Some(.Edit { pref: .DefaultMinutes { minutes } }) } else { .None }
+        TAG_DISPLAY_SLEEP => .Some(.Edit { pref: .DisplaySleep { on: Kit.state(sender) == 1 } })
+        TAG_SAVER => if popup_i64(sender, win.saver_values) is .Some(minutes) { .Some(.Edit { pref: .SaverMinutes { minutes } }) } else { .None }
+        TAG_LOCK => if popup_i64(sender, win.lock_values) is .Some(minutes) { .Some(.Edit { pref: .LockMinutes { minutes } }) } else { .None }
+        TAG_POINTER => if popup_i64(sender, win.pointer_values) is .Some(minutes) { .Some(.Edit { pref: .PointerMinutes { minutes } }) } else { .None }
+        TAG_BATTERY => if popup_i64(sender, win.battery_values) is .Some(mode) { .Some(.Edit { pref: .BatteryMode { mode } }) } else { .None }
+        TAG_USER_SWITCH => .Some(.Edit { pref: .EndOnUserSwitch { on: Kit.state(sender) == 1 } })
+        TAG_FORCED_SLEEP => .Some(.Edit { pref: .EndOnForcedSleep { on: Kit.state(sender) == 1 } })
+        TAG_LID => .Some(.Edit { pref: .Lid { on: Kit.state(sender) == 1 } })
+        TAG_LID_SETUP => .Some(.ShowLidSetup)
+        TAG_T3 => .Some(.Edit { pref: .T3 { on: Kit.state(sender) == 1 } })
+        TAG_OPENCODE => .Some(.Edit { pref: .OpenCode { on: Kit.state(sender) == 1 } })
+        TAG_GRACE => if popup_i64(sender, win.grace_values) is .Some(minutes) { .Some(.Edit { pref: .GraceMinutes { minutes } }) } else { .None }
+        TAG_HOOK_CLAUDE => .Some(.CopyHookPrompt { agent: "claude" })
+        TAG_HOOK_CODEX => .Some(.CopyHookPrompt { agent: "codex" })
+        TAG_TRIGGERS_ON => .Some(.Edit { pref: .TriggersOn { on: Kit.state(sender) == 1 } })
+        TAG_ADD_TRIGGER => .Some(.AskTrigger { name: "" })
+        TAG_DRIVES_ON => .Some(.Edit { pref: .DrivesOn { on: Kit.state(sender) == 1 } })
+        TAG_DRIVE_EVERY => if popup_i64(sender, win.every_values) is .Some(seconds) { .Some(.Edit { pref: .DriveSeconds { seconds } }) } else { .None }
+        TAG_ADD_DRIVE => .Some(.AskDrive)
+        _ => .None
+    }
+}
+
+priv fn popup_i64(sender: Obj, values: Vec<i64>) -> Option<i64> needs { Kit } {
+    let i = Kit.selected_item(sender)
+    if i < 0 || i.to_u64() >= values.len() { return .None }
+    .Some(values[i.to_u64()])
+}

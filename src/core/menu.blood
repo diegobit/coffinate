@@ -1,7 +1,7 @@
 /// The menu as data, so tests can read it. `src/mac` turns it into an `NSMenu`.
 namespace core
 
-/// What choosing an item does.
+/// What choosing a menu item or Settings control does.
 @derive(Eq, Show)
 pub enum Choice {
     StartDefault
@@ -13,16 +13,20 @@ pub enum Choice {
     AskFile
     Extend { minutes: i64 }
     TurnOff
-    /// Replaces the settings; the item says what differs.
-    Change { to: Settings }
+    /// Semantic preference edit applied onto current settings.
+    Edit { pref: Preference }
+    /// Opens the native Settings window, optionally to a specific tab.
+    OpenSettings { tab: Option<SettingsTab> }
     AskHotKey
+    RemoveHotKey
     /// A new trigger, or with a name another condition for that one.
     AskTrigger { name: str }
     AskDrive
-    /// Takes the sound and plays it.
-    Sound { name: str }
+    /// Plays the current sound (`start` = On, `!start` = Off) without changing settings.
+    PreviewSound { start: bool }
     /// Copies a ready-to-paste hook setup prompt for a CLI coding agent.
     CopyHookPrompt { agent: str }
+    ShowLidSetup
     ToggleLogin
     Quit
 }
@@ -34,6 +38,8 @@ pub struct Item {
     /// Without a choice or children the item is shown as plain text.
     pub choice: Option<Choice> = .None
     pub on: bool = false
+    /// Key equivalent (e.g. `","` for ⌘,).
+    pub key: str = ""
     pub children: Vec<Item> = []
 }
 
@@ -45,14 +51,10 @@ pub struct Extras {
     pub problems: Vec<str> = []
 }
 
-priv const LENGTHS: [i64; 7] = [15, 30, 60, 120, 240, 480, 720]
-priv const DELAYS: [i64; 7] = [1, 2, 5, 10, 15, 30, 60]
-priv const FLOORS: [i64; 10] = [5, 10, 15, 20, 30, 40, 50, 60, 70, 80]
-
 priv fn line() -> Item { Item { title: "-" } }
 priv fn note(move title: str) -> Item { Item { title } }
 priv fn pick(move title: str, move choice: Choice) -> Item { Item { title, choice: .Some(choice) } }
-priv fn choose(move title: str, on: bool, move to: Settings) -> Item { Item { title, choice: .Some(.Change { to }), on } }
+priv fn toggle(move title: str, on: bool, move pref: Preference) -> Item { Item { title, choice: .Some(.Edit { pref }), on } }
 priv fn submenu(move title: str, move children: Vec<Item>) -> Item { Item { title, children } }
 
 /// The first line: whether the Mac stays awake, and until when.
@@ -107,35 +109,45 @@ pub fn menu(st: State, set: Settings, w: World, extras: Extras) -> Vec<Item> {
     out.push(line())
     if all.len() > 0 { out.push(pick("Turn Off", .TurnOff)) }
     if st.session.is_none() { out.push(pick(default_title(set), .StartDefault)) }
-    out.push(submenu("Keep Awake", start_items(set)))
+    out.push(submenu("Keep Awake", start_items()))
     let ends = if st.session is .Some(s) { s.until is .At { .. } } else { false }
     if ends { out.push(submenu("Extend by", [pick(long_left(m * MINUTE), .Extend { minutes: m }) for m in LENGTHS])) }
     out.push(line())
-    out.push(choose("Allow Display Sleep", set.display_sleep, Settings { display_sleep: !set.display_sleep, ..set.clone() }))
-    out.push(submenu("Stay Awake While Working", working_items(set)))
-    out.push(submenu("Triggers", trigger_items(set)))
-    out.push(submenu("Drive Alive", drive_items(set)))
-    out.push(submenu("Settings", settings_items(set, extras)))
+    out.push(submenu("Quick Settings", quick_items(set)))
+    out.push(Item { title: "Settings…", choice: .Some(.OpenSettings { tab: .None }), key: "," })
     out.push(line())
     out.push(pick("Quit Coffinate", .Quit))
     out
 }
 
-priv fn working_items(set: Settings) -> Vec<Item> {
-    [
-        choose("T3 Code", set.t3, Settings { t3: !set.t3, ..set.clone() }),
-        choose("OpenCode", set.opencode, Settings { opencode: !set.opencode, ..set.clone() }),
+priv fn quick_items(set: Settings) -> Vec<Item> {
+    let out: Vec<Item> = [
+        toggle("Allow Display Sleep", set.display_sleep, .DisplaySleep { on: !set.display_sleep }),
+        toggle("Show Time Left", set.show_time, .ShowTime { on: !set.show_time }),
+        toggle("Stay Awake with Lid Closed", set.lid, .Lid { on: !set.lid }),
         line(),
-        pick("Copy Hook Prompt for Claude Code…", .CopyHookPrompt { agent: "claude" }),
-        pick("Copy Hook Prompt for Codex…", .CopyHookPrompt { agent: "codex" }),
+        toggle("T3 Code", set.t3, .T3 { on: !set.t3 }),
+        toggle("OpenCode", set.opencode, .OpenCode { on: !set.opencode }),
+        line(),
     ]
+    if set.triggers.len() > 0 {
+        out.push(toggle("Use Triggers", set.triggers_on, .TriggersOn { on: !set.triggers_on }))
+    } else {
+        out.push(pick("Set Up Triggers…", .OpenSettings { tab: .Some(.Triggers) }))
+    }
+    if set.drives.len() > 0 {
+        out.push(toggle("Drive Alive", set.drives_on, .DrivesOn { on: !set.drives_on }))
+    } else {
+        out.push(pick("Set Up Drive Alive…", .OpenSettings { tab: .Some(.Drives) }))
+    }
+    out
 }
 
 priv fn default_title(set: Settings) -> str {
-    if set.default_minutes <= 0 { "Keep Awake" } else { "Keep Awake for ${long_left(set.default_minutes * MINUTE)}" }
+    if set.default_minutes <= 0 { "Keep Awake Until Turned Off" } else { "Keep Awake for ${long_left(set.default_minutes * MINUTE)}" }
 }
 
-priv fn start_items(set: Settings) -> Vec<Item> {
+priv fn start_items() -> Vec<Item> {
     let out = [pick("Until Turned Off", .Start { minutes: 0 }), line()]
     for m in LENGTHS { out.push(pick(long_left(m * MINUTE), .Start { minutes: m })) }
     out.push(line())
@@ -144,101 +156,4 @@ priv fn start_items(set: Settings) -> Vec<Item> {
     out.push(pick("While an App Is Open…", .AskApp))
     out.push(pick("While a File Downloads…", .AskFile))
     out
-}
-
-priv const EVERY: [i64; 6] = [10, 30, 60, 120, 300, 600]
-pub const THEMED_SOUNDS: [str; 2] = ["Coffin Lid", "Nocturne Bell"]
-pub const SYSTEM_SOUNDS: [str; 5] = ["Glass", "Pop", "Purr", "Submarine", "Tink"]
-
-/// The `NSSound` name to play for `sound` when waking (`start`) or ending (`!start`).
-pub fn sound_resource(sound: str, start: bool) -> str {
-    if sound == "Coffin Lid" {
-        return if start { "CoffinateCoffinLidOn" } else { "CoffinateCoffinLidOff" }
-    }
-    if sound == "Nocturne Bell" {
-        return if start { "CoffinateNocturneBellOn" } else { "CoffinateNocturneBellOff" }
-    }
-    sound.clone()
-}
-
-priv fn drive_items(set: Settings) -> Vec<Item> {
-    let out: Vec<Item> = [choose("Keep Drives Spinning", set.drives_on, Settings { drives_on: !set.drives_on, ..set.clone() })]
-    let every: Vec<Item> = [choose(if s < 60 { "$s s" } else { long_left(s) }, set.drive_seconds == s, Settings { drive_seconds: s, ..set.clone() }) for s in EVERY]
-    out.push(submenu("Write Every", every))
-    out.push(line())
-    for i in 0..set.drives.len() {
-        let d = set.drives[i].clone()
-        let parts = d.path.split("/")
-        let always = set.clone()
-        always.drives[i].always = !d.always
-        let gone = Settings { drives: [other.clone() for other in set.drives if other.path != d.path], ..set.clone() }
-        out.push(submenu(parts[parts.len() - 1].clone(), [choose("Even When the Mac May Sleep", d.always, always), choose("Remove", false, gone)]))
-    }
-    if set.drives.len() > 0 { out.push(line()) }
-    out.push(pick("Add Drive…", .AskDrive))
-    out
-}
-
-priv fn trigger_items(set: Settings) -> Vec<Item> {
-    let out: Vec<Item> = [choose("Use Triggers", set.triggers_on, Settings { triggers_on: !set.triggers_on, ..set.clone() }), line()]
-    for i in 0..set.triggers.len() {
-        let t = set.triggers[i].clone()
-        let on = set.clone()
-        on.triggers[i].on = !t.on
-        let sleep = set.clone()
-        sleep.triggers[i].display_sleep = !t.display_sleep
-        let gone = set.clone()
-        gone.triggers = [other.clone() for other in set.triggers if other.name != t.name]
-        let lines: Vec<Item> = [note(if t.all.len() > 1 { "Awake while all of these hold:" } else { "Awake while this holds:" })]
-        for c in t.all { lines.push(note("   ${describe_criterion(c)}")) }
-        lines.push(pick("Add Condition…", .AskTrigger { name: t.name.clone() }))
-        lines.push(line())
-        lines.push(choose("On", t.on, on))
-        lines.push(choose("Allow Display Sleep", t.display_sleep, sleep))
-        lines.push(line())
-        lines.push(choose("Remove", false, gone))
-        out.push(Item { title: t.name.clone(), on: t.on, children: lines })
-    }
-    if set.triggers.len() > 0 { out.push(line()) }
-    out.push(pick("New Trigger…", .AskTrigger { name: "" }))
-    out
-}
-
-priv fn after(minutes: i64) -> str { "After ${long_left(minutes * MINUTE)}" }
-
-priv fn settings_items(set: Settings, extras: Extras) -> Vec<Item> {
-    let lengths: Vec<Item> = [choose("Until Turned Off", set.default_minutes == 0, Settings { default_minutes: 0, ..set.clone() })]
-    for m in LENGTHS { lengths.push(choose(long_left(m * MINUTE), set.default_minutes == m, Settings { default_minutes: m, ..set.clone() })) }
-    let floors: Vec<Item> = [choose("Never", set.battery_floor == 0, Settings { battery_floor: 0, ..set.clone() })]
-    for p in FLOORS { floors.push(choose("$p%", set.battery_floor == p, Settings { battery_floor: p, ..set.clone() })) }
-    let saver: Vec<Item> = [choose("Never", set.saver_minutes == 0, Settings { saver_minutes: 0, ..set.clone() })]
-    for m in DELAYS { saver.push(choose(after(m), set.saver_minutes == m, Settings { saver_minutes: m, ..set.clone() })) }
-    let lock: Vec<Item> = [choose("Never", set.lock_minutes == 0, Settings { lock_minutes: 0, ..set.clone() })]
-    for m in DELAYS { lock.push(choose(after(m), set.lock_minutes == m, Settings { lock_minutes: m, ..set.clone() })) }
-    let pointer: Vec<Item> = [choose("Never", set.pointer_minutes == 0, Settings { pointer_minutes: 0, ..set.clone() })]
-    for m in DELAYS { pointer.push(choose(after(m), set.pointer_minutes == m, Settings { pointer_minutes: m, ..set.clone() })) }
-    let sounds: Vec<Item> = [Item { title: "None", choice: .Some(.Sound { name: "" }), on: set.sound.is_empty() }, line()]
-    for s in THEMED_SOUNDS { sounds.push(Item { title: s.clone(), choice: .Some(.Sound { name: s.clone() }), on: set.sound == s }) }
-    sounds.push(line())
-    for s in SYSTEM_SOUNDS { sounds.push(Item { title: s.clone(), choice: .Some(.Sound { name: s.clone() }), on: set.sound == s }) }
-    let key = if set.hot_key is .Some(k) { "Shortcut: ${k.label}…" } else { "Shortcut…" }
-    [
-        submenu("Default Length", lengths),
-        line(),
-        submenu("Start Screen Saver", saver),
-        submenu("Lock Screen", lock),
-        submenu("Move Pointer", pointer),
-        choose("Stay Awake with Lid Closed", set.lid, Settings { lid: !set.lid, ..set.clone() }),
-        line(),
-        submenu("End on Battery Below", floors),
-        choose("End When Unplugged", set.end_when_unplugged, Settings { end_when_unplugged: !set.end_when_unplugged, ..set.clone() }),
-        choose("End on User Switch", set.end_on_user_switch, Settings { end_on_user_switch: !set.end_on_user_switch, ..set.clone() }),
-        choose("End When Put to Sleep", set.end_on_forced_sleep, Settings { end_on_forced_sleep: !set.end_on_forced_sleep, ..set.clone() }),
-        line(),
-        choose("Show Time Left", set.show_time, Settings { show_time: !set.show_time, ..set.clone() }),
-        choose("Notify When Something Starts or Ends by Itself", set.notify, Settings { notify: !set.notify, ..set.clone() }),
-        submenu("Sound", sounds),
-        pick(key, .AskHotKey),
-        Item { title: "Open at Login", choice: .Some(.ToggleLogin), on: extras.login },
-    ]
 }

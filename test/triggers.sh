@@ -8,21 +8,21 @@ line() { d cli status | head -1; }
 none='held: none'; both='held: PreventUserIdleDisplaySleep PreventUserIdleSystemSleep'
 
 # Each kind that is already true here holds; removing it lets go.
-make() { d do "answer $1" "answer $2" "pick Triggers/New Trigger…" >$root/$part/said; }
+make() { d do "pick Settings…" "tab Triggers" "answer $1" "answer $2" "click add_trigger" >$root/$part/said; }
 kinds() { part=kinds; begin '{"t3":false}'
   make "A number of displays is in use" "At least;1"; is displays "$(line)" "Awake: trigger At least 1 display"
-  d do "pick Triggers/At least 1 display/On" >/dev/null; is "turned off" "$(d held)" "$none"
-  d do "pick Triggers/At least 1 display/Remove" >/dev/null; is removed "$(grep -c '"triggers": \[\]' $root/kinds/home/settings.json)" 1
-  make "The battery is at a level" "At least;0"; is battery "$(line)" "Awake: trigger Battery at least 0%"; d do "pick Triggers/Battery at least 0%/Allow Display Sleep" >/dev/null
-  is "display may sleep" "$(d held)" "held: PreventUserIdleSystemSleep"; d do "pick Triggers/Battery at least 0%/Remove" >/dev/null
+  d do "click trigger_on_0" >/dev/null; is "turned off" "$(d held)" "$none"
+  d do "click trigger_remove_0" >/dev/null; is removed "$(grep -c '"triggers": \[\]' $root/kinds/home/settings.json)" 1
+  make "The battery is at a level" "At least;0"; is battery "$(line)" "Awake: trigger Battery at least 0%"; d do "click trigger_display_0" >/dev/null
+  is "display may sleep" "$(d held)" "held: PreventUserIdleSystemSleep"; d do "click trigger_remove_0" >/dev/null
   make "It is a certain time" "Every day;0:00;0:00"; is time "$(line)" "Awake: trigger Every day"
-  d do "answer The battery is at a level" "answer Less than;0" "pick Triggers/Every day/Add Condition…" >/dev/null; is "both must hold" "$(d held)" "$none"
-  d do "pick Triggers/Every day/Remove" >/dev/null
+  d do "answer The battery is at a level" "answer Less than;0" "click trigger_add_cond_0" >/dev/null; is "both must hold" "$(d held)" "$none"
+  d do "click trigger_remove_0" >/dev/null
   make "The battery is at a level" "Exactly;200"; is "a wrong number" "$(tail -1 $root/kinds/said)" "DIALOG The battery goes from 0 to 100 | "
   d stop; }
 things() { part=things; begin '{"t3":false}'
   local usb; make "A USB device is connected" "" ; usb=$(sed -n 's/.*CHOICES \([^;]*\) ;.*/\1/p' $root/things/said | tail -1)
-  is "usb ($usb)" "$(line)" "Awake: trigger $usb on USB"; d do "pick Triggers/$usb on USB/Remove" >/dev/null
+  is "usb ($usb)" "$(line)" "Awake: trigger $usb on USB"; d do "click trigger_remove_0" >/dev/null
   # The dialog offers every output; try the one in use.
   local out; out=$(system_profiler SPAudioDataType 2>/dev/null | awk '/^        [^ ].*:$/{n=$0} /Default Output Device: Yes/{gsub(/^ +|:$/,"",n); print n; exit}')
   make "Sound plays through an output" "$out"; is "audio" "$(line)" "Awake: trigger Sound on $out"

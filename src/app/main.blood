@@ -49,24 +49,68 @@ priv fn answer(h: u64, a: Ask) needs { Mac } {
         .CopyHookPrompt { agent } => {
             let bin = std.sys.Process.self_path() catch { _ => "/Applications/Coffinate.app/Contents/MacOS/coffinate" }
             let (title, prompt) = core.hook_prompt(agent, bin)
-            if !mac.copy_text(prompt) { return mac.warn("Couldn't copy the $title hook prompt", "") }
-            let tip = if bin.contains("/build/") { " Tip: move Coffinate.app to /Applications first so the command path stays permanent." } else { "" }
-            mac.warn("$title hook prompt copied", "Paste it into $title so it configures its official hooks for Coffinate.$tip")
+            let copied = mac.copy_text(prompt)
+            let tip = if bin.contains("/build/") { " Move Coffinate.app to /Applications first so the path stays permanent." } else { "" }
+            if settings_visible(h) {
+                let note = if copied { "Copied $title setup prompt — paste it into $title.$tip" } else { "Couldn't copy the $title setup prompt." }
+                deliver(h, .HookPromptCopied { note })
+            } else if !copied {
+                mac.warn("Couldn't copy the $title hook prompt", "")
+            } else {
+                mac.warn("$title hook prompt copied", "Paste it into $title so it configures its official hooks for Coffinate.$tip")
+            }
+        }
+        .OpenSettings { tab } => {
+            if prepare_settings(h, tab) is .Some(pair) {
+                mac.present_settings_window(pair.0, pair.1)
+            }
         }
         .HotKey => {
+            deliver(h, .SuspendHotKey)
             match mac.ask_key("Press the new shortcut", "It starts a session of the default length, or turns it off, from any app. Delete removes the shortcut and Esc keeps the old one.") {
-                .Cancelled => {}
+                .Cancelled => deliver(h, .ResumeHotKey)
                 .Removed => deliver(h, .SetHotKey { key: .None })
                 .Pressed { code, flags, text } => {
                     let mods = mac.carbon_mods(flags)
                     // Shift alone would swallow a capital letter in every app.
-                    if mods & ~0x200 == 0 { return mac.warn("That shortcut needs ⌘, ⌥ or ⌃", "") }
+                    if mods & ~0x200 == 0 {
+                        deliver(h, .ResumeHotKey)
+                        return mac.warn("That shortcut needs ⌘, ⌥ or ⌃", "")
+                    }
                     deliver(h, .SetHotKey { key: .Some(core.HotKey { key: code, mods, label: mac.key_label(mods, text, code) }) })
                 }
             }
         }
         .Quit => mac.Kit.terminate(mac.Kit.shared_application(mac.Kit.ns_application()), .None)
     }
+}
+
+priv fn settings_visible(h: u64) -> bool needs { mac.Kit } {
+    let .Claimed { value } = std.hot.try_box_claim<App>(h) else { return false }
+    let vis = if value.settings_win is .Some(win) { mac.Kit.is_visible(win.window) } else { false }
+    std.hot.box_put<App>(h, move value)
+    vis
+}
+
+priv fn prepare_settings(h: u64, tab: Option<core.SettingsTab>) -> Option<(mac.Obj, bool)> needs { Mac } {
+    let .Claimed { value } = std.hot.try_box_claim<App>(h) else { return .None }
+    let app = value
+    if app.settings_win.is_none() {
+        app.settings_win = .Some(mac.create_settings_window(app.target))
+    }
+    app.w = read_world(mut app, true)
+    sync_window(mut app)
+    let out: Option<(mac.Obj, bool)> = .None
+    if app.settings_win is .Some(win) {
+        let w = win.clone()
+        if tab is .Some(t) { mac.select_settings_tab(w, core.tab_index(t)) }
+        let first = !w.opened_once
+        w.opened_once = true
+        out = .Some((w.window, first))
+        app.settings_win = .Some(w)
+    }
+    std.hot.box_put<App>(h, move app)
+    out
 }
 
 /// Asks for a kind of condition, then for its details.
@@ -115,6 +159,28 @@ pub fn on_pick(this: mac.Obj, cmd: mac.Sel, sender: Option<mac.Obj>) {
     provide { std.Unsafe, Mac } {
         if sender is .Some(item) { deliver(handle_of(this), .Pick { index: mac.Kit.tag(item).to_u64() }) }
     }
+}
+
+@c_fn("coffinate_pref")
+pub fn on_pref(this: mac.Obj, cmd: mac.Sel, sender: Option<mac.Obj>) {
+    provide { std.Unsafe, Mac } {
+        if sender is .Some(ctrl) { deliver(handle_of(this), .SettingControl { sender: ctrl }) }
+    }
+}
+
+@c_fn("coffinate_open_settings")
+pub fn on_open_settings(this: mac.Obj, cmd: mac.Sel, sender: Option<mac.Obj>) {
+    provide { std.Unsafe, Mac } { deliver(handle_of(this), .OpenSettings { tab: .None }) }
+}
+
+@c_fn("coffinate_win_key")
+pub fn on_win_key(this: mac.Obj, cmd: mac.Sel, note: Option<mac.Obj>) {
+    provide { std.Unsafe, Mac } { deliver(handle_of(this), .SettingsFocus) }
+}
+
+@c_fn("coffinate_cancel")
+pub fn on_cancel(this: mac.Obj, cmd: mac.Sel, sender: Option<mac.Obj>) {
+    provide { std.Unsafe, Mac } { mac.Kit.perform_close(this, .None) }
 }
 
 @c_fn("coffinate_tick")
@@ -252,6 +318,10 @@ pub fn on_key(next: Option<std.ffi.Ptr<u8>>, event: Option<std.ffi.Ptr<u8>>, con
 
 pub extern service Callbacks {
     @c_symbol("coffinate_pick") fn pick() -> std.ffi.CFn<fn(mac.Obj, mac.Sel, Option<mac.Obj>) -> ()>
+    @c_symbol("coffinate_pref") fn pref() -> std.ffi.CFn<fn(mac.Obj, mac.Sel, Option<mac.Obj>) -> ()>
+    @c_symbol("coffinate_open_settings") fn open_settings() -> std.ffi.CFn<fn(mac.Obj, mac.Sel, Option<mac.Obj>) -> ()>
+    @c_symbol("coffinate_win_key") fn win_key() -> std.ffi.CFn<fn(mac.Obj, mac.Sel, Option<mac.Obj>) -> ()>
+    @c_symbol("coffinate_cancel") fn cancel() -> std.ffi.CFn<fn(mac.Obj, mac.Sel, Option<mac.Obj>) -> ()>
     @c_symbol("coffinate_tick") fn tick() -> std.ffi.CFn<fn(mac.Obj, mac.Sel, Option<mac.Obj>) -> ()>
     @c_symbol("coffinate_menu") fn menu() -> std.ffi.CFn<fn(mac.Obj, mac.Sel, Option<mac.Obj>) -> ()>
     @c_symbol("coffinate_click") fn click() -> std.ffi.CFn<fn(mac.Obj, mac.Sel, Option<mac.Obj>) -> ()>
@@ -274,6 +344,9 @@ priv fn make_target() -> Option<mac.Obj> needs { mac.Rt, Callbacks } {
     let .Some(object) = mac.Rt.class(c"NSObject") else { return .None }
     let .Some(cls) = mac.Rt.allocate_class(object, c"CoffinateTarget", 0) else { return .None }
     let ok = mac.Rt.add_method(cls, mac.Rt.sel(c"pick:"), Callbacks.pick(), c"v@:@")
+        && mac.Rt.add_method(cls, mac.Rt.sel(c"pref:"), Callbacks.pref(), c"v@:@")
+        && mac.Rt.add_method(cls, mac.Rt.sel(c"openSettings:"), Callbacks.open_settings(), c"v@:@")
+        && mac.Rt.add_method(cls, mac.Rt.sel(c"windowDidBecomeKey:"), Callbacks.win_key(), c"v@:@")
         && mac.Rt.add_method(cls, mac.Rt.sel(c"tick:"), Callbacks.tick(), c"v@:@")
         && mac.Rt.add_method(cls, mac.Rt.sel(c"tick:device:"), Callbacks.tick(), c"v@:@@")
         && mac.Rt.add_method(cls, mac.Rt.sel(c"note:"), Callbacks.note(), c"v@:@")
@@ -281,6 +354,14 @@ priv fn make_target() -> Option<mac.Obj> needs { mac.Rt, Callbacks } {
         && mac.Rt.add_method(cls, mac.Rt.sel(c"click:"), Callbacks.click(), c"v@:@")
     mac.Rt.register_class(cls)
     if ok { mac.Rt.create(cls, 8) } else { .None }
+}
+
+/// `NSWindow` subclass so pressing Escape closes the Settings window cleanly.
+priv fn make_window_class() needs { mac.Rt, Callbacks } {
+    let .Some(parent) = mac.Rt.class(c"NSWindow") else { return }
+    let .Some(cls) = mac.Rt.allocate_class(parent, c"CoffinateWindow", 0) else { return }
+    let _ = mac.Rt.add_method(cls, mac.Rt.sel(c"cancelOperation:"), Callbacks.cancel(), c"v@:@")
+    mac.Rt.register_class(cls)
 }
 
 /// The class behind every command in `Coffinate.sdef`.
@@ -305,7 +386,9 @@ priv fn run_app() -> u8 needs { std.Unsafe, Mac } {
     let .Some(target) = make_target() else { return broken("the Objective-C class can't be made") }
 
     make_script_class()
+    make_window_class()
     mac.Kit.set_delegate(nsapp, target)
+    mac.install_main_menu(nsapp, target)
 
     let item = mac.Kit.retain(mac.Kit.status_item(mac.Kit.system_status_bar(mac.Kit.ns_status_bar()), -1.0))
     let button = mac.Kit.button(item)

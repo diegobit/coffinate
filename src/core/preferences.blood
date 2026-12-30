@@ -1,0 +1,154 @@
+/// Semantic preference edits, shared presets and pure status formatting for the Settings window
+/// and Quick Settings menu.
+namespace core
+
+pub const LENGTHS: [i64; 7] = [15, 30, 60, 120, 240, 480, 720]
+pub const DELAYS: [i64; 7] = [1, 2, 5, 10, 15, 30, 60]
+pub const FLOORS: [i64; 10] = [5, 10, 15, 20, 30, 40, 50, 60, 70, 80]
+pub const EVERY: [i64; 6] = [10, 30, 60, 120, 300, 600]
+pub const GRACES: [i64; 7] = [1, 2, 5, 10, 15, 30, 60]
+
+/// The tabs of the native Settings window.
+@derive(Copy, Eq, Show)
+pub enum SettingsTab { General, Sessions, Agents, Triggers, Drives }
+
+pub fn tab_index(tab: SettingsTab) -> i64 {
+    match tab { .General => 0, .Sessions => 1, .Agents => 2, .Triggers => 3, .Drives => 4 }
+}
+
+/// One semantic change applied onto the current `Settings`, so concurrent changes from Quick
+/// Settings, AppleScript or the Settings window never overwrite each other.
+@derive(Eq, Show)
+pub enum Preference {
+    DefaultMinutes { minutes: i64 }
+    DisplaySleep { on: bool }
+    SaverMinutes { minutes: i64 }
+    LockMinutes { minutes: i64 }
+    PointerMinutes { minutes: i64 }
+    /// Unified battery rule: `-1` = never on battery (`end_when_unplugged = true`),
+    /// `0` = any level, `5..80` = stay awake down to this percentage.
+    BatteryMode { mode: i64 }
+    EndOnUserSwitch { on: bool }
+    EndOnForcedSleep { on: bool }
+    Lid { on: bool }
+    ShowTime { on: bool }
+    Notify { on: bool }
+    Sound { name: str }
+    T3 { on: bool }
+    OpenCode { on: bool }
+    GraceMinutes { minutes: i64 }
+    TriggersOn { on: bool }
+    TriggerOn { name: str, on: bool }
+    TriggerDisplaySleep { name: str, on: bool }
+    RemoveTrigger { name: str }
+    DrivesOn { on: bool }
+    DriveSeconds { seconds: i64 }
+    DriveAlways { path: str, on: bool }
+    RemoveDrive { path: str }
+}
+
+pub fn apply_preference(set: Settings, pref: Preference) -> Settings {
+    let to = set.clone()
+    match pref {
+        .DefaultMinutes { minutes } => { to.default_minutes = minutes }
+        .DisplaySleep { on } => { to.display_sleep = on }
+        .SaverMinutes { minutes } => { to.saver_minutes = minutes }
+        .LockMinutes { minutes } => { to.lock_minutes = minutes }
+        .PointerMinutes { minutes } => { to.pointer_minutes = minutes }
+        .BatteryMode { mode } => {
+            if mode < 0 {
+                to.end_when_unplugged = true
+            } else {
+                to.end_when_unplugged = false
+                to.battery_floor = mode
+            }
+        }
+        .EndOnUserSwitch { on } => { to.end_on_user_switch = on }
+        .EndOnForcedSleep { on } => { to.end_on_forced_sleep = on }
+        .Lid { on } => { to.lid = on }
+        .ShowTime { on } => { to.show_time = on }
+        .Notify { on } => { to.notify = on }
+        .Sound { name } => { to.sound = name.clone() }
+        .T3 { on } => { to.t3 = on }
+        .OpenCode { on } => { to.opencode = on }
+        .GraceMinutes { minutes } => { to.t3_grace_minutes = minutes }
+        .TriggersOn { on } => { to.triggers_on = on }
+        .TriggerOn { name, on } => {
+            for i in 0..to.triggers.len() { if to.triggers[i].name == name { to.triggers[i].on = on } }
+        }
+        .TriggerDisplaySleep { name, on } => {
+            for i in 0..to.triggers.len() { if to.triggers[i].name == name { to.triggers[i].display_sleep = on } }
+        }
+        .RemoveTrigger { name } => {
+            to.triggers = [t.clone() for t in to.triggers if t.name != name]
+        }
+        .DrivesOn { on } => { to.drives_on = on }
+        .DriveSeconds { seconds } => { to.drive_seconds = seconds }
+        .DriveAlways { path, on } => {
+            for i in 0..to.drives.len() { if to.drives[i].path == path { to.drives[i].always = on } }
+        }
+        .RemoveDrive { path } => {
+            to.drives = [d.clone() for d in to.drives if d.path != path]
+        }
+    }
+    to
+}
+
+/// Encodes `end_when_unplugged` and `battery_floor` into the single battery popup value.
+pub fn battery_mode(set: Settings) -> i64 {
+    if set.end_when_unplugged { -1 } else { set.battery_floor }
+}
+
+/// Includes `current` in sorted order if a custom value in `settings.json` isn't in `presets`.
+pub fn with_custom(current: i64, presets: Vec<i64>) -> Vec<i64> {
+    if presets.contains(current) { return presets.clone() }
+    let out: Vec<i64> = []
+    let placed = false
+    for v in presets {
+        if !placed && current < v {
+            out.push(current)
+            placed = true
+        }
+        out.push(v)
+    }
+    if !placed { out.push(current) }
+    out
+}
+
+pub fn length_label(minutes: i64) -> str {
+    if minutes <= 0 { "Until Turned Off" } else { long_left(minutes * MINUTE) }
+}
+
+pub fn delay_label(minutes: i64) -> str {
+    if minutes <= 0 { "Never" } else { "After ${long_left(minutes * MINUTE)}" }
+}
+
+pub fn grace_label(minutes: i64) -> str {
+    if minutes <= 0 { "Immediately" } else { long_left(minutes * MINUTE) }
+}
+
+pub fn battery_label(mode: i64) -> str {
+    if mode < 0 { "Never on battery" }
+    else if mode == 0 { "Stay awake at any level" }
+    else { "Stay awake down to $mode%" }
+}
+
+pub fn drive_every_label(seconds: i64) -> str {
+    if seconds < 60 { "$seconds s" } else { long_left(seconds) }
+}
+
+/// Short live status shown next to T3 Code or OpenCode in the AI Agents tab.
+pub fn work_status(on: bool, state: T3, singular: str, plural: str) -> str {
+    if !on { return "Off" }
+    match state {
+        .Absent => "Not found"
+        .Stopped => "Not running"
+        .Working { threads } => {
+            if threads == 0 { "Idle" }
+            else if threads < 0 { "Working" }
+            else if threads == 1 { "1 active $singular" }
+            else { "$threads active $plural" }
+        }
+        .Unreadable { why } => "Unavailable: $why"
+    }
+}

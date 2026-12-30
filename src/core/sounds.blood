@@ -1,0 +1,29 @@
+/// Curated themed ON/OFF sounds and macOS system sounds.
+namespace core
+
+pub const THEMED_SOUNDS: [str; 2] = ["Coffin Lid", "Nocturne Bell"]
+pub const SYSTEM_SOUNDS: [str; 5] = ["Glass", "Pop", "Purr", "Submarine", "Tink"]
+
+/// Whether `sound` has distinct wake (On) and end (Off) clips.
+pub fn is_themed_sound(sound: str) -> bool {
+    sound == "Coffin Lid" || sound == "Nocturne Bell"
+}
+
+/// The `NSSound` name to play for `sound` when waking (`start`) or ending (`!start`).
+pub fn sound_resource(sound: str, start: bool) -> str {
+    if sound == "Coffin Lid" {
+        return if start { "CoffinateCoffinLidOn" } else { "CoffinateCoffinLidOff" }
+    }
+    if sound == "Nocturne Bell" {
+        return if start { "CoffinateNocturneBellOn" } else { "CoffinateNocturneBellOff" }
+    }
+    sound.clone()
+}
+
+/// All selectable sound values in popup order (`""` is None).
+pub fn all_sounds() -> Vec<str> {
+    let out: Vec<str> = [""]
+    for s in THEMED_SOUNDS { out.push(s.clone()) }
+    for s in SYSTEM_SOUNDS { out.push(s.clone()) }
+    out
+}

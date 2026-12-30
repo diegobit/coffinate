@@ -10,7 +10,7 @@ pub fn fill_menu(menu: Obj, items: Vec<core.Item>, target: Obj, mut choices: Vec
             Kit.add_item(menu, Kit.separator(Kit.ns_menu_item()))
         } else {
             let action: Option<Sel> = if i.choice.is_some() { .Some(Rt.sel(c"pick:")) } else { .None }
-            let item = Kit.init_item(Kit.alloc(Kit.ns_menu_item()), ns(i.title), action, ns(""))
+            let item = Kit.init_item(Kit.alloc(Kit.ns_menu_item()), ns(i.title), action, ns(i.key))
             if i.choice is .Some(c) {
                 Kit.set_target(item, target)
                 Kit.set_tag(item, choices.len().to_i64())

@@ -127,6 +127,7 @@ pub extern service Kit {
     @objc_class("NSApplication") fn ns_application() -> Obj
     @objc("sharedApplication") fn shared_application(c: Obj) -> Obj
     @objc("setActivationPolicy:") fn set_activation_policy(a: Obj, policy: i64) -> bool
+    @objc("setMainMenu:") fn set_main_menu(a: Obj, menu: Obj)
     @objc("setDelegate:") fn set_delegate(o: Obj, delegate: Obj)
     @objc("activateIgnoringOtherApps:") fn activate(a: Obj, force: bool)
     @objc("run") fn run(a: Obj)
@@ -154,9 +155,16 @@ pub extern service Kit {
     @objc("setAccessibilityLabel:") fn set_accessibility_label(b: Obj, text: Obj)
     @objc_class("NSFont") fn ns_font() -> Obj
     @objc("monospacedDigitSystemFontOfSize:weight:") fn digit_font(c: Obj, size: f64, weight: f64) -> Obj
+    @objc("systemFontOfSize:") fn system_font(c: Obj, size: f64) -> Obj
+    @objc("systemFontOfSize:weight:") fn system_font_weight(c: Obj, size: f64, weight: f64) -> Obj
+    @objc_class("NSColor") fn ns_color() -> Obj
+    @objc("labelColor") fn label_color(c: Obj) -> Obj
+    @objc("secondaryLabelColor") fn secondary_label_color(c: Obj) -> Obj
+    @objc("systemRedColor") fn red_color(c: Obj) -> Obj
     @objc_class("NSImage") fn ns_image() -> Obj
     @objc("initWithData:") fn init_data(i: Obj, data: Obj) -> Option<Obj>
     @objc("setTemplate:") fn set_template(i: Obj, on: bool)
+    @objc("imageWithSystemSymbolName:accessibilityDescription:") fn symbol(c: Obj, name: Obj, desc: Option<Obj>) -> Option<Obj>
     @objc_class("NSMenu") fn ns_menu() -> Obj
     @objc("removeAllItems") fn remove_all_items(m: Obj)
     @objc("setAutoenablesItems:") fn set_autoenables(m: Obj, on: bool)
@@ -187,23 +195,62 @@ pub extern service Kit {
     @objc("makeKeyAndOrderFront:") fn show(w: Obj, sender: Option<Obj>)
     @objc("orderOut:") fn hide(w: Obj, sender: Option<Obj>)
     @objc("isVisible") fn is_visible(w: Obj) -> bool
+    @objc("windowWithContentViewController:") fn window_with_vc(c: Obj, vc: Obj) -> Obj
+    @objc("setStyleMask:") fn set_style_mask(w: Obj, mask: u64)
+    @objc("setToolbarStyle:") fn set_toolbar_style(w: Obj, style: i64)
+    @objc("setReleasedWhenClosed:") fn set_released_when_closed(w: Obj, on: bool)
+    @objc("setCollectionBehavior:") fn set_collection_behavior(w: Obj, behavior: u64)
+    @objc("setContentSize:") fn set_content_size(w: Obj, move size: Size)
+    @objc("performClose:") fn perform_close(w: Obj, sender: Option<Obj>)
+    @objc_class("NSTabViewController") fn ns_tab_view_controller() -> Obj
+    @objc("setTabStyle:") fn set_tab_style(t: Obj, style: i64)
+    @objc("addTabViewItem:") fn add_tab_item(t: Obj, item: Obj)
+    @objc("selectedTabViewItemIndex") fn selected_tab(t: Obj) -> i64
+    @objc("setSelectedTabViewItemIndex:") fn select_tab(t: Obj, index: i64)
+    @objc_class("NSTabViewItem") fn ns_tab_view_item() -> Obj
+    @objc("tabViewItemWithViewController:") fn tab_item(c: Obj, vc: Obj) -> Obj
+    @objc("setLabel:") fn set_label(i: Obj, text: Obj)
+    @objc_class("NSViewController") fn ns_view_controller() -> Obj
+    @objc("setView:") fn set_view(vc: Obj, view: Obj)
+    @objc("setPreferredContentSize:") fn set_preferred_size(vc: Obj, move size: Size)
+    @objc_class("NSBox") fn ns_box() -> Obj
+    @objc("setBoxType:") fn set_box_type(b: Obj, kind: u64)
+    @objc("setTitlePosition:") fn set_title_position(b: Obj, pos: u64)
+    @objc("setContentViewMargins:") fn set_box_margins(b: Obj, move size: Size)
+    @objc("contentView") fn content_view(b: Obj) -> Obj
+    @objc_class("NSScrollView") fn ns_scroll_view() -> Obj
+    @objc("setDocumentView:") fn set_document_view(s: Obj, view: Obj)
+    @objc("setHasVerticalScroller:") fn set_has_vscroller(s: Obj, on: bool)
+    @objc("setDrawsBackground:") fn set_draws_bg(s: Obj, on: bool)
+    @objc("setBorderType:") fn set_border_type(s: Obj, kind: u64)
+    @objc("contentView") fn clip_view(s: Obj) -> Obj
+    @objc("scrollToPoint:") fn scroll_to(clip: Obj, move point: Size)
+    @objc("reflectScrolledClipView:") fn reflect_clip(s: Obj, clip: Obj)
     @objc_class("NSTextField") fn ns_text_field() -> Obj
     @objc("initWithFrame:") fn init_frame(v: Obj, move frame: Rect) -> Obj
     @objc("setStringValue:") fn set_text(v: Obj, text: Obj)
     @objc("stringValue") fn text(v: Obj) -> Obj
+    @objc("setTextColor:") fn set_text_color(v: Obj, color: Obj)
+    @objc("wrappingLabelWithString:") fn wrapping_label(c: Obj, text: Obj) -> Obj
 
     @objc_class("NSView") fn ns_view() -> Obj
     @objc("addSubview:") fn add_subview(v: Obj, sub: Obj)
+    @objc("removeFromSuperview") fn remove_from_superview(v: Obj)
+    @objc("subviews") fn subviews(v: Obj) -> Obj
+    @objc("setHidden:") fn set_hidden(v: Obj, on: bool)
+    @objc("setIdentifier:") fn set_identifier(v: Obj, id: Obj)
     @objc("labelWithString:") fn label(c: Obj, text: Obj) -> Obj
     @objc("setFrame:") fn set_frame(v: Obj, move frame: Rect)
     @objc("setAlignment:") fn set_alignment(v: Obj, alignment: i64)
     @objc_class("NSPopUpButton") fn ns_pop_up() -> Obj
     @objc("initWithFrame:pullsDown:") fn init_pop_up(v: Obj, move frame: Rect, pulls: bool) -> Obj
+    @objc("removeAllItems") fn remove_all_popup_items(p: Obj)
     @objc("selectItemAtIndex:") fn select_item(p: Obj, i: i64)
     @objc("indexOfSelectedItem") fn selected_item(p: Obj) -> i64
     @objc("menu") fn menu_of(p: Obj) -> Obj
     @objc_class("NSButton") fn ns_button() -> Obj
     @objc("setButtonType:") fn set_button_type(b: Obj, kind: u64)
+    @objc("setBezelStyle:") fn set_bezel_style(b: Obj, style: u64)
     @objc("state") fn state(b: Obj) -> i64
     @objc_class("NSOpenPanel") fn ns_open_panel() -> Obj
     @objc("openPanel") fn open_panel(c: Obj) -> Obj

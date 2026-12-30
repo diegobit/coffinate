@@ -1,0 +1,94 @@
+#!/bin/bash
+# End-to-end tests for Quick Settings, the native 5-tab Settings window, live sync, mainMenu,
+# and visual screenshot capture in Light & Dark mode.
+cd "$(dirname "$0")"; d=./drive.sh; bad=0; dir=${COFFINATE_TEST_DIR:-/tmp/coffinate-test}
+shots=${COFFINATE_SHOTS:-/tmp/coffinate-settings-shots}
+is() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got «$2», wanted «$3»"; bad=1; fi; }
+has() { if printf '%s\n' "$2" | grep -Fq "$3"; then echo "ok   $1"; else echo "FAIL $1: missing «$3» in «$2»"; bad=1; fi; }
+
+mkdir -p "$dir/home" "$shots"
+echo '{"t3":false,"opencode":false,"sound":"Coffin Lid","triggers":[{"name":"At least 1 display","on":true,"display_sleep":false,"all":[{"Displays":{"is":"AtLeast","count":1}}]}],"drives_on":false,"drives":[{"path":"/Volumes/Backup","always":false}]}' >"$dir/home/settings.json"
+$d stop
+$d start COFFINATE_T3="$dir/no-t3" COFFINATE_OPENCODE="$dir/no-oc"
+for _ in $(seq 60); do $d cli status >/dev/null && break; sleep 0.05; done
+
+# 1. Slim menu + Quick Settings + invisible mainMenu (⌘W and Edit, no ⌘Q)
+menu=$($d do menu)
+has "slim menu has Quick Settings" "$menu" "Quick Settings"
+has "slim menu has Settings…" "$menu" "Settings…"
+is "slim menu has no old Settings submenu" "$(printf '%s\n' "$menu" | grep -cx 'Settings')" 0
+mm=$($d do mainmenu)
+has "mainMenu has Close Window ⌘W" "$mm" "Close Window [w]"
+has "mainMenu has Copy ⌘C" "$mm" "Copy [c]"
+is "mainMenu has no ⌘Q" "$(printf '%s\n' "$mm" | grep -c '\[q\]')" 0
+
+# 2. Singleton Settings window + 5 tabs
+$d do "pick Settings…" >/dev/null
+tabs=$($d do tabs)
+is "5 tabs created" "$tabs" "TABS General | Sessions | AI Agents | Triggers | Drives (selected: General)"
+$d do "pick Settings…" >/dev/null
+wins=$($d do windows | grep -c 'CoffinateWindow visible=1')
+is "singleton window (only 1)" "$wins" 1
+
+# 3. General tab: sound popup & preview buttons, shortcut record & remove
+has "themed sound shows Play On" "$($d do 'control sound_preview_on')" "title=Play On state=0 enabled=1 hidden=0"
+has "themed sound shows Play Off" "$($d do 'control sound_preview_off')" "title=Play Off state=0 enabled=1 hidden=0"
+$d do "select sound_popup Glass" >/dev/null
+has "system sound switches to Preview" "$($d do 'control sound_preview_on')" "title=Preview state=0 enabled=1 hidden=0"
+has "system sound hides Play Off" "$($d do 'control sound_preview_off')" "hidden=1"
+$d do "select sound_popup None" >/dev/null
+has "None hides preview buttons" "$($d do 'control sound_preview_on')" "hidden=1"
+$d do "select sound_popup Coffin Lid" >/dev/null
+
+# 4. Sessions tab: live sync with Quick Settings & AppleScript, unified battery, Move Pointer disables Screen Saver
+$d do "tab Sessions" >/dev/null
+has "display_sleep starts unchecked" "$($d do 'control display_sleep')" "state=0"
+$d do "pick Quick Settings/Allow Display Sleep" >/dev/null
+has "Quick Settings syncs into window" "$($d do 'control display_sleep')" "state=1"
+$d do "event DsOf" >/dev/null
+has "AppleScript syncs into window" "$($d do 'control display_sleep')" "state=0"
+$d do "select battery_mode Never on battery" >/dev/null
+is "unified battery writes end_when_unplugged" "$(grep -c '"end_when_unplugged": true' "$dir/home/settings.json")" 1
+$d do "select battery_mode Stay awake down to 20%" >/dev/null
+is "unified battery clears end_when_unplugged" "$(grep -c '"end_when_unplugged": false' "$dir/home/settings.json")" 1
+is "unified battery sets floor 20" "$(grep -c '"battery_floor": 20' "$dir/home/settings.json")" 1
+
+has "screen saver enabled initially" "$($d do 'control saver_minutes')" "enabled=1"
+$d do "select pointer_minutes After 5 min" >/dev/null
+has "Move Pointer disables Screen Saver popup" "$($d do 'control saver_minutes')" "enabled=0"
+$d do "select pointer_minutes Never" >/dev/null
+has "disabling Move Pointer re-enables Screen Saver" "$($d do 'control saver_minutes')" "enabled=1"
+
+# 5. AI Agents tab: live status + inline hook prompt feedback
+$d do "tab AI Agents" >/dev/null
+has "T3 status Off" "$($d do 'control t3_status')" "text=Off"
+$d do "click t3" >/dev/null
+has "T3 status Not found when on" "$($d do 'control t3_status')" "text=Not found"
+$d do "click copy_hook_codex" >/dev/null
+has "Codex prompt copied inline" "$($d do 'control hook_copied_label')" "Copied Codex setup prompt"
+
+# 6. Capture screenshots of all 5 tabs in Light and Dark mode for visual inspection
+for tab in General Sessions "AI Agents" Triggers Drives; do
+  slug=$(printf '%s' "$tab" | tr ' A-Z' '-a-z')
+  $d do "tab $tab" "settingspng $shots/${slug}-light.png light" "settingspng $shots/${slug}-dark.png dark" >/dev/null
+done
+
+# 7. Esc (cancelOperation:) closes window; reopening remembers last tab (Drives)
+$d do cancel-settings >/dev/null
+is "Esc closes Settings window" "$($d do windows | grep -c 'CoffinateWindow visible=1')" 0
+$d do "pick Settings…" >/dev/null
+is "reopening remembers last tab" "$($d do tabs)" "TABS General | Sessions | AI Agents | Triggers | Drives (selected: Drives)"
+$d do close-settings >/dev/null
+is "Close closes Settings window" "$($d do windows | grep -c 'CoffinateWindow visible=1')" 0
+
+# 8. Empty Triggers & Drives -> Quick Settings offers Set Up… opening the right tab
+$d do "pick Settings…" "tab Triggers" "click trigger_remove_0" "tab Drives" "click drive_remove_0" "close-settings" >/dev/null
+menu2=$($d do menu)
+has "empty triggers shows Set Up Triggers…" "$menu2" "Set Up Triggers…"
+has "empty drives shows Set Up Drive Alive…" "$menu2" "Set Up Drive Alive…"
+$d do "pick Quick Settings/Set Up Triggers…" >/dev/null
+is "Set Up Triggers opens Triggers tab" "$($d do tabs)" "TABS General | Sessions | AI Agents | Triggers | Drives (selected: Triggers)"
+$d do "close-settings" >/dev/null
+
+$d stop
+exit $bad
