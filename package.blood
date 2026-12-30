@@ -1,0 +1,9 @@
+/// Coffinate keeps the Mac awake from the menu bar. `src/core` holds the rules and touches nothing
+/// outside its arguments; `src/mac` talks to macOS; `src/app` joins the two.
+Package {
+    name: "coffinate"
+    version: "0.1.0"
+    toolchain: "0.0.28"
+    entry: "coffinate.main"
+    src: "src"
+}

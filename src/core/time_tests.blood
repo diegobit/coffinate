@@ -1,0 +1,53 @@
+namespace coffinate.core
+
+test "lengths read as minutes, hours and seconds" {
+    assert parse_length("90")? == 5400
+    assert parse_length("2h")? == 7200
+    assert parse_length("1h30m")? == 5400
+    assert parse_length("45m")? == 2700
+    assert parse_length("30s")? == 30
+    for bad in ["", "0", "h", "1h30", "2x", "-5", "1.5h", "999999999999999999999", "31h99999h"] {
+        assert (parse_length(bad) ?? -1) == -1
+    }
+}
+
+test "clock times" {
+    assert parse_clock("18:30")? == 1110
+    assert parse_clock("0:00")? == 0
+    for bad in ["24:00", "12:60", "12", "1230", "12:5", "a:30", "012:30", ""] {
+        assert (parse_clock(bad) ?? -1) == -1
+    }
+}
+
+test "local time, weekday and the next occurrence" {
+    // Wednesday 30 December 2026, 20:15 UTC, 21:15 in Rome.
+    let now: i64 = 1798661700
+    let rome: i64 = 3600
+    assert clock(now, rome) == "21:15"
+    assert weekday(now, rome) == 2
+    assert weekday(now + 3 * HOUR, rome) == 3
+    assert next_clock(22 * 60, now, rome) == now + 45 * MINUTE
+    assert next_clock(21 * 60 + 15, now, rome) == now + DAY
+    assert next_clock(9 * 60, now, rome) == now + 11 * HOUR + 45 * MINUTE
+    // West of UTC, near midnight.
+    assert clock(now, -21 * HOUR) == "23:15"
+    assert weekday(now, -21 * HOUR) == 1
+}
+
+test "time left rounds up to the minute" {
+    assert short_left(7200) == "2:00"
+    assert short_left(7199) == "2:00"
+    assert short_left(7140) == "1:59"
+    assert short_left(1) == "0:01"
+    assert long_left(7200) == "2 h"
+    assert long_left(5400) == "1 h 30 min"
+    assert long_left(61) == "2 min"
+}
+
+test "the shown time changes once a minute" {
+    assert next_minute_change(7200, 0) == 60
+    assert next_minute_change(7200, 60) == 120
+    assert next_minute_change(7200, 61) == 120
+    assert short_left(7200 - 60) == "1:59"
+    assert short_left(7200 - 59) == "2:00"
+}

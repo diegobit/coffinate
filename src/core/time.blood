@@ -1,0 +1,109 @@
+namespace coffinate.core
+
+pub const MINUTE: i64 = 60
+pub const HOUR: i64 = 3600
+pub const DAY: i64 = 86400
+/// The longest session or hold: 30 days.
+pub const LONGEST: i64 = 2592000
+
+@derive(Copy, Eq, Show)
+pub struct BadTime {}
+
+/// Seconds in `90` (minutes), `45s`, `15m`, `2h` or `1h30m`, from 1 second to 30 days.
+pub fn parse_length(text: str) -> i64 fails { BadTime } {
+    let total: i64 = 0
+    let number: i64 = 0
+    let digits = false
+    let units = false
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        if c >= '0' && c <= '9' {
+            number = number * 10 + (c - '0').to_i64()
+            digits = true
+            if number > LONGEST { fail BadTime {} }
+        } else {
+            if !digits { fail BadTime {} }
+            total += number * unit_seconds(c)?
+            number = 0
+            digits = false
+            units = true
+        }
+    }
+    if digits {
+        // A bare number is minutes; digits after a unit (`1h30`) are ambiguous.
+        if units { fail BadTime {} }
+        total = number * MINUTE
+    }
+    if total <= 0 || total > LONGEST { fail BadTime {} }
+    total
+}
+
+priv fn unit_seconds(c: u8) -> i64 fails { BadTime } {
+    if c == 'h' { return HOUR }
+    if c == 'm' { return MINUTE }
+    if c == 's' { return 1 }
+    fail BadTime {}
+}
+
+/// Minutes after midnight in `18:30` or `9:05`.
+pub fn parse_clock(text: str) -> i64 fails { BadTime } {
+    let parts = text.split(":")
+    if parts.len() != 2 || parts[0].len() > 2 || parts[1].len() != 2 { fail BadTime {} }
+    let hour = std.num.parse_u64(parts[0]) catch { _ => fail BadTime {} }
+    let minute = std.num.parse_u64(parts[1]) catch { _ => fail BadTime {} }
+    if hour > 23 || minute > 59 { fail BadTime {} }
+    (hour * 60 + minute).to_i64()
+}
+
+/// `a` modulo `n`, never negative.
+priv fn wrap(a: i64, n: i64) -> i64 { ((a % n) + n) % n }
+
+/// Local minutes after midnight, with `offset` seconds east of UTC.
+pub fn minute_of_day(now: i64, offset: i64) -> i64 { wrap(now + offset, DAY) / MINUTE }
+
+/// Local weekday: 0 is Monday.
+pub fn weekday(now: i64, offset: i64) -> i64 {
+    // 1 January 1970 was a Thursday.
+    wrap((now + offset - wrap(now + offset, DAY)) / DAY + 3, 7)
+}
+
+/// The next moment the local clock shows `minute`, always after `now`.
+pub fn next_clock(minute: i64, now: i64, offset: i64) -> i64 {
+    let midnight = now - wrap(now + offset, DAY)
+    let today = midnight + minute * MINUTE
+    if today > now { today } else { today + DAY }
+}
+
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// `18:05`, the local time of `at`.
+pub fn clock(at: i64, offset: i64) -> str {
+    let minute = minute_of_day(at, offset)
+    "${minute / 60}:${two(minute % 60)}"
+}
+
+/// Whole minutes left, rounded up, so a two-hour session starts at 2:00 and never shows 0:00.
+priv fn minutes_left(seconds: i64) -> i64 { (std.num.max(seconds, 0) + MINUTE - 1) / MINUTE }
+
+/// `1:59` for the menu bar.
+pub fn short_left(seconds: i64) -> str {
+    let minutes = minutes_left(seconds)
+    "${minutes / 60}:${two(minutes % 60)}"
+}
+
+/// `2 h`, `45 min` or `1 h 30 min`.
+pub fn long_left(seconds: i64) -> str {
+    let minutes = minutes_left(seconds)
+    let hours = minutes / 60
+    let rest = minutes % 60
+    if hours == 0 { return "$rest min" }
+    if rest == 0 { return "$hours h" }
+    "$hours h $rest min"
+}
+
+/// When `short_left` next changes for a session ending at `until`.
+pub fn next_minute_change(until: i64, now: i64) -> i64 {
+    let left = until - now
+    if left <= 0 { return now }
+    now + (left - 1) % MINUTE + 1
+}

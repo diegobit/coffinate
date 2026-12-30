@@ -1,0 +1,66 @@
+namespace coffinate.core
+
+/// What T3 Code on this Mac is doing.
+@derive(Eq, Show)
+pub enum T3 {
+    /// Not looked at: turned off, or T3 Code has never run here.
+    Absent
+    /// Its server isn't running, so rows left "running" by a crash count for nothing.
+    Stopped
+    /// The server is alive with this many threads at work.
+    Working { threads: i64 }
+    Unreadable { why: str }
+}
+
+/// The file a session waits for.
+@derive(Copy, Eq, Show)
+pub struct FileState { pub exists: bool, pub size: i64 }
+
+/// The state of the Mac at one moment. Facts nobody asked for (see `watches`) keep these defaults.
+@derive(Eq, Show)
+pub struct World {
+    pub now: i64 = 0
+    /// Local time's seconds east of UTC.
+    pub offset: i64 = 0
+    /// `.None` without a battery.
+    pub battery: Option<i64> = .None
+    pub plugged: bool = true
+    /// Seconds since the last input, including what Coffinate itself posts.
+    pub idle: i64 = 0
+    pub locked: bool = false
+    /// Serious or critical thermal pressure.
+    pub hot: bool = false
+    /// The lid is closed and no external display is in use.
+    pub lid_shut: bool = false
+    /// Bundle identifiers of the running apps.
+    pub apps: Vec<str> = []
+    pub front: str = ""
+    pub displays: i64 = 1
+    pub mirroring: bool = false
+    pub usb: Vec<str> = []
+    pub bluetooth: Vec<str> = []
+    pub wifi: str = ""
+    pub audio: str = ""
+    pub volumes: Vec<str> = []
+    pub cpu: i64 = 0
+    pub t3: T3 = .Absent
+    pub file: FileState = FileState { exists: false, size: 0 }
+}
+
+/// Which facts the rules need now. The rest is neither read nor observed.
+@derive(Copy, Eq, Show)
+pub struct Watches {
+    pub apps: bool = false
+    pub front: bool = false
+    pub displays: bool = false
+    pub usb: bool = false
+    pub bluetooth: bool = false
+    pub wifi: bool = false
+    pub audio: bool = false
+    pub volumes: bool = false
+    pub cpu: bool = false
+    pub idle: bool = false
+    pub t3: bool = false
+    pub file: bool = false
+    pub lid: bool = false
+}

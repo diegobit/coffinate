@@ -1,0 +1,506 @@
+/// Who keeps the Mac awake, and until when. Every function takes the settings and the state of the
+/// Mac as arguments, so the tests drive them with a made-up clock and made-up sensors.
+namespace coffinate.core
+
+/// How long a watched file must stop growing before its download counts as done.
+pub const FILE_QUIET: i64 = 120
+/// Below this battery level a closed lid lets the Mac sleep, whatever the other settings say.
+pub const LID_BATTERY_FLOOR: i64 = 20
+/// Once the pointer is being moved, how often.
+pub const POINTER_EVERY: i64 = 60
+/// How often a condition that macOS doesn't announce is read again.
+pub const POLL: i64 = 30
+priv const T3_RECHECK: i64 = 60
+priv const T3_RETRY: i64 = 300
+/// How far a busy trigger's CPU load may dip before the trigger ends.
+priv const CPU_SLACK: i64 = 5
+
+@derive(Eq, Show)
+pub enum Until {
+    Forever
+    At { time: i64 }
+    App { id: str, name: str }
+    /// `size` was last seen changing at `since`.
+    File { path: str, name: str, size: i64, since: i64 }
+}
+
+/// What the user turned on by hand.
+@derive(Eq, Show)
+pub struct Session {
+    pub until: Until
+    /// Started while a rule already said to stop: that rule waits until its cause has cleared.
+    pub defiant: bool = false
+}
+
+/// A named request from the command line. `conn` is the connection it lasts for, 0 for none.
+@derive(Eq, Show)
+pub struct Hold { pub name: str, pub until: Option<i64> = .None, pub conn: u64 = 0 }
+
+@derive(Eq, Show)
+pub struct State {
+    pub session: Option<Session> = .None
+    pub holds: Vec<Hold> = []
+    /// When T3 Code last had a thread at work.
+    pub t3_busy_at: Option<i64> = .None
+    /// Turned off by hand until T3 Code goes quiet.
+    pub t3_muted: bool = false
+    /// Triggers in force, by name.
+    pub active: Vec<str> = []
+    /// Triggers turned off by hand until their conditions lapse.
+    pub muted: Vec<str> = []
+    /// The last input that Coffinate didn't post itself.
+    pub input_at: i64 = 0
+    pub moved_at: i64 = 0
+    pub saver_at: i64 = 0
+    pub locked_at: i64 = 0
+    /// Sleep with the lid closed is off.
+    pub lid: bool = false
+    /// The Mac got hot with the lid closed; cleared once it is cool and open.
+    pub lid_hot: bool = false
+}
+
+/// Something to do once. What must simply stay true is in `Wanted`.
+@derive(Eq, Show)
+pub enum Action {
+    Notify { title: str, text: str, start: bool }
+    StartScreenSaver
+    LockScreen
+    MovePointer
+    /// Turn sleep with the lid closed off (`on`) or back on.
+    KeepLidAwake { on: bool }
+    SleepNow
+}
+
+@derive(Copy, Eq, Show)
+pub enum Kind { Session, Hold, T3, Trigger }
+
+/// One thing that keeps the Mac awake now.
+@derive(Eq, Show)
+pub struct Reason {
+    pub kind: Kind
+    pub name: str
+    pub until: Option<i64>
+    /// Keeps the display on too.
+    pub display: bool
+}
+
+/// The power assertions that must exist now.
+@derive(Copy, Eq, Show)
+pub struct Wanted { pub system: bool, pub display: bool }
+
+// Reasons
+
+/// Why nothing may keep the Mac awake now, if anything.
+pub fn held_back(set: Settings, w: World) -> Option<str> {
+    if w.plugged { return .None }
+    if w.battery is .Some(level) {
+        if set.battery_floor > 0 && level < set.battery_floor { return .Some("battery below ${set.battery_floor}%") }
+    }
+    if set.end_when_unplugged { return .Some("power adapter unplugged") }
+    .None
+}
+
+priv fn t3_active(st: State, set: Settings, w: World) -> bool {
+    if !set.t3 || st.t3_muted { return false }
+    match w.t3 {
+        .Working { threads } => {
+            if threads > 0 { return true }
+            match st.t3_busy_at {
+                .Some(at) => w.now < at + set.t3_grace_minutes * MINUTE
+                .None => false
+            }
+        }
+        .Absent | .Stopped | .Unreadable { .. } => false
+    }
+}
+
+/// Everything that keeps the Mac awake now, the session first.
+pub fn reasons(st: State, set: Settings, w: World) -> Vec<Reason> {
+    let out: Vec<Reason> = []
+    let held = held_back(set, w).is_some()
+    if st.session is .Some(s) {
+        if !held || s.defiant {
+            let until: Option<i64> = match s.until {
+                .At { time } => .Some(time)
+                .Forever | .App { .. } | .File { .. } => .None
+            }
+            let name = match s.until {
+                .App { name, .. } => "while $name is open"
+                .File { name, .. } => "while $name downloads"
+                .Forever | .At { .. } => ""
+            }
+            out.push(Reason { kind: .Session, name, until, display: !set.display_sleep })
+        }
+    }
+    if held { return out }
+    for h in st.holds {
+        out.push(Reason { kind: .Hold, name: h.name.clone(), until: h.until, display: false })
+    }
+    if t3_active(st, set, w) {
+        let name = match w.t3 {
+            .Working { threads } => if threads == 0 { "T3 Code just finished" } else if threads == 1 { "T3 Code: 1 thread" } else { "T3 Code: $threads threads" }
+            .Absent | .Stopped | .Unreadable { .. } => "T3 Code"
+        }
+        out.push(Reason { kind: .T3, name, until: .None, display: false })
+    }
+    for t in set.triggers {
+        if st.active.contains(t.name) {
+            out.push(Reason { kind: .Trigger, name: t.name.clone(), until: .None, display: !t.display_sleep })
+        }
+    }
+    out
+}
+
+pub fn wanted(st: State, set: Settings, w: World) -> Wanted {
+    let all = reasons(st, set, w)
+    let display = false
+    for r in all { if r.display { display = true } }
+    Wanted { system: all.len() > 0, display }
+}
+
+/// Locking, the pointer and the screen saver follow a session or a trigger, not background work.
+priv fn attended(st: State, set: Settings, w: World) -> bool {
+    for r in reasons(st, set, w) { if r.kind is .Session | .Trigger { return true } }
+    false
+}
+
+// Changes made by hand
+
+pub fn start(mut st: State, set: Settings, w: World, move until: Until) {
+    st.session = .Some(Session { until, defiant: held_back(set, w).is_some() })
+}
+
+/// A session of the default length.
+pub fn start_default(mut st: State, set: Settings, w: World) {
+    start(mut st, set, w, if set.default_minutes <= 0 { .Forever } else { .At { time: w.now + set.default_minutes * MINUTE } })
+}
+
+/// Adds time to a session that has an end; answers whether there was one.
+pub fn extend(mut st: State, seconds: i64, now: i64) -> bool {
+    let .Some(s) = st.session else { return false }
+    let .At { time } = s.until else { return false }
+    let defiant = s.defiant
+    st.session = .Some(Session { until: .At { time: std.num.min(time + seconds, now + LONGEST) }, defiant })
+    true
+}
+
+/// Ends the session and the holds. What runs by itself (T3 Code, triggers) stays off until its
+/// cause has lapsed once, or it would turn straight back on.
+pub fn turn_off(mut st: State, w: World) {
+    st.session = .None
+    st.holds.clear()
+    st.t3_busy_at = .None
+    if w.t3 is .Working { threads } { if threads > 0 { st.t3_muted = true } }
+    for name in st.active.clone() { if !st.muted.contains(name) { st.muted.push(name.clone()) } }
+    st.active.clear()
+}
+
+/// Adds the hold, or renews the one of the same name. A command's holds are told apart by `conn`.
+pub fn hold(mut st: State, move h: Hold) {
+    if h.conn == 0 { release(mut st, h.name) }
+    st.holds.push(move h)
+}
+
+/// Ends the named hold; answers whether there was one.
+pub fn release(mut st: State, name: str) -> bool {
+    let before = st.holds.len()
+    st.holds.retain { h => h.conn != 0 || h.name != name }
+    st.holds.len() < before
+}
+
+/// A command ended or its process died.
+pub fn hang_up(mut st: State, conn: u64) { st.holds.retain { h => h.conn != conn } }
+
+pub fn user_switched(mut st: State, set: Settings) -> Vec<Action> {
+    if set.end_on_user_switch { end_session(mut st, "another user logged in") } else { [] }
+}
+
+pub fn forced_sleep(mut st: State, set: Settings) -> Vec<Action> {
+    if set.end_on_forced_sleep { end_session(mut st, "the Mac was put to sleep") } else { [] }
+}
+
+priv fn end_session(mut st: State, why: str) -> Vec<Action> {
+    if st.session.is_none() { return [] }
+    st.session = .None
+    [Action.Notify { title: "Session ended", text: sentence(why), start: false }]
+}
+
+priv fn sentence(s: str) -> str {
+    // Only our own words start lower-case; a file or app name keeps its first letter.
+    if s.is_empty() || s.byte(0) > 127 { return "$s." }
+    let first = std.text.ascii_upper_str(s[0..1].clone())
+    let rest = s[1..s.len()].clone()
+    "$first$rest."
+}
+
+// Time passing
+
+/// Brings the state up to date with the Mac and answers what to do once.
+pub fn step(mut st: State, set: Settings, w: World) -> Vec<Action> {
+    let out: Vec<Action> = []
+    note_input(mut st, w)
+    let held = held_back(set, w)
+    out.append_move(step_session(mut st, held, w))
+    st.holds.retain { h => match h.until { .Some(at) => at > w.now, .None => true } }
+    step_t3(mut st, w)
+    out.append_move(step_triggers(mut st, set, w, held.is_some()))
+    if attended(st, set, w) { out.append_move(step_idle(mut st, set, w)) }
+    out.append_move(step_lid(mut st, set, w))
+    out
+}
+
+priv fn note_input(mut st: State, w: World) {
+    let at = w.now - w.idle
+    // The clock went back: forget what lies in the future.
+    if st.input_at > w.now { st.input_at = at }
+    let ours = st.moved_at > 0 && at >= st.moved_at - 1 && at <= st.moved_at + 2
+    if at > st.input_at && !ours { st.input_at = at }
+}
+
+priv fn step_session(mut st: State, held: Option<str>, w: World) -> Vec<Action> {
+    let .Some(old) = st.session else { return [] }
+    let s = old.clone()
+    if held is .Some(why) {
+        if !s.defiant { return end_session(mut st, why) }
+    } else {
+        s.defiant = false
+    }
+    match s.until.clone() {
+        .Forever => {}
+        .At { time } => { if w.now >= time { return end_session(mut st, "time is up") } }
+        .App { id, name } => { if !w.apps.contains(id) { return end_session(mut st, "$name quit") } }
+        .File { path, name, size, since } => {
+            if !w.file.exists { return end_session(mut st, "$name is no longer downloading") }
+            if w.file.size != size {
+                s.until = .File { path, name, size: w.file.size, since: w.now }
+            } else if w.now - since >= FILE_QUIET {
+                return end_session(mut st, "$name stopped growing")
+            }
+        }
+    }
+    st.session = .Some(s)
+    []
+}
+
+priv fn step_t3(mut st: State, w: World) {
+    match w.t3 {
+        .Working { threads } => {
+            if threads > 0 {
+                if !st.t3_muted { st.t3_busy_at = .Some(w.now) }
+            } else {
+                st.t3_muted = false
+            }
+        }
+        // No grace when the state can't be trusted.
+        .Absent | .Stopped | .Unreadable { .. } => {
+            st.t3_busy_at = .None
+            st.t3_muted = false
+        }
+    }
+}
+
+priv fn step_triggers(mut st: State, set: Settings, w: World, held: bool) -> Vec<Action> {
+    let out: Vec<Action> = []
+    let met: Vec<str> = []
+    if set.triggers_on {
+        for t in set.triggers {
+            if t.on && trigger_met(t, st, w) { met.push(t.name.clone()) }
+        }
+    }
+    st.muted.retain { name => met.contains(name) }
+    let now_active: Vec<str> = []
+    for name in met {
+        if !st.muted.contains(name) {
+            if !st.active.contains(name) && !held { out.push(.Notify { title: "Trigger started", text: name.clone(), start: true }) }
+            now_active.push(name.clone())
+        }
+    }
+    for name in st.active {
+        if !now_active.contains(name) && !held { out.push(.Notify { title: "Trigger ended", text: name.clone(), start: false }) }
+    }
+    st.active = now_active
+    out
+}
+
+pub fn trigger_met(t: Trigger, st: State, w: World) -> bool {
+    if t.all.is_empty() { return false }
+    let was = st.active.contains(t.name)
+    for c in t.all { if !criterion_met(c, st, w, was) { return false } }
+    true
+}
+
+priv fn compare(is: Compare, value: i64, than: i64) -> bool {
+    match is {
+        .AtLeast => value >= than
+        .Exactly => value == than
+        .Under => value < than
+    }
+}
+
+priv fn criterion_met(c: Criterion, st: State, w: World, was: bool) -> bool {
+    match c {
+        .App { id, front, .. } => if front { w.front == id } else { w.apps.contains(id) }
+        .Displays { is, count } => compare(is, w.displays, count)
+        .Mirroring => w.mirroring
+        .Usb { name } => w.usb.contains(name)
+        .Bluetooth { id, .. } => w.bluetooth.contains(id)
+        .Battery { is, percent } => match w.battery { .Some(level) => compare(is, level, percent), .None => false }
+        .Power { connected } => w.plugged == connected
+        .Wifi { name } => !name.is_empty() && w.wifi == name
+        .Audio { id, .. } => !id.is_empty() && w.audio == id
+        .Volume { name } => w.volumes.contains(name)
+        .Cpu { percent } => w.cpu >= (if was { percent - CPU_SLACK } else { percent })
+        .Idle { is, minutes } => compare(is, w.now - st.input_at, minutes * MINUTE)
+        .Schedule { days, from, to } => in_schedule(days, from, to, w)
+    }
+}
+
+priv fn in_schedule(days: i64, from: i64, to: i64, w: World) -> bool {
+    let minute = minute_of_day(w.now, w.offset)
+    let today = weekday(w.now, w.offset)
+    if from == to { return has_day(days, today) }
+    if from < to { return has_day(days, today) && minute >= from && minute < to }
+    (has_day(days, today) && minute >= from) || (has_day(days, today + 6) && minute < to)
+}
+
+/// Whether `days` includes `day`, 0 for Monday.
+pub fn has_day(days: i64, day: i64) -> bool { (days >> (day % 7)) & 1 == 1 }
+
+priv fn step_idle(mut st: State, set: Settings, w: World) -> Vec<Action> {
+    let out: Vec<Action> = []
+    if w.locked { return out }
+    let idle = w.now - st.input_at
+    if set.lock_minutes > 0 && idle >= set.lock_minutes * MINUTE && st.locked_at <= st.input_at {
+        st.locked_at = w.now
+        out.push(.LockScreen)
+        return out
+    }
+    if set.pointer_minutes > 0 {
+        if idle >= set.pointer_minutes * MINUTE && w.now - st.moved_at >= POINTER_EVERY {
+            st.moved_at = w.now
+            out.push(.MovePointer)
+        }
+    } else if set.saver_minutes > 0 && idle >= set.saver_minutes * MINUTE && st.saver_at <= st.input_at && wanted(st, set, w).display {
+        st.saver_at = w.now
+        out.push(.StartScreenSaver)
+    }
+    out
+}
+
+/// Whether the Mac may stay awake with its lid closed.
+pub fn lid_safe(st: State, w: World) -> bool {
+    if w.hot || st.lid_hot { return false }
+    if w.plugged { return true }
+    match w.battery { .Some(level) => level >= LID_BATTERY_FLOOR, .None => true }
+}
+
+priv fn step_lid(mut st: State, set: Settings, w: World) -> Vec<Action> {
+    if w.hot { st.lid_hot = true } else if !w.lid_shut { st.lid_hot = false }
+    let on = set.lid && wanted(st, set, w).system && lid_safe(st, w)
+    if on == st.lid { return [] }
+    st.lid = on
+    // Allowed to sleep again behind a closed lid, macOS doesn't do it by itself.
+    if !on && w.lid_shut { return [.KeepLidAwake { on: false }, .SleepNow] }
+    [.KeepLidAwake { on }]
+}
+
+// What to read, and when to look again
+
+pub fn watches(st: State, set: Settings) -> Watches {
+    let out = Watches { t3: set.t3, lid: set.lid }
+    if st.session is .Some(s) {
+        if s.until is .App { .. } { out.apps = true }
+        if s.until is .File { .. } { out.file = true }
+    }
+    if set.lock_minutes > 0 || set.pointer_minutes > 0 || set.saver_minutes > 0 {
+        if st.session.is_some() || st.active.len() > 0 { out.idle = true }
+    }
+    if !set.triggers_on { return out }
+    for t in set.triggers {
+        if t.on {
+            for c in t.all {
+                match c {
+                    .App { front, .. } => { if front { out.front = true } else { out.apps = true } }
+                    .Displays { .. } | .Mirroring => { out.displays = true }
+                    .Usb { .. } => { out.usb = true }
+                    .Bluetooth { .. } => { out.bluetooth = true }
+                    .Wifi { .. } => { out.wifi = true }
+                    .Audio { .. } => { out.audio = true }
+                    .Volume { .. } => { out.volumes = true }
+                    .Cpu { .. } => { out.cpu = true }
+                    .Idle { .. } => { out.idle = true }
+                    .Battery { .. } | .Power { .. } | .Schedule { .. } => {}
+                }
+            }
+        }
+    }
+    out
+}
+
+/// When `step` must run again if nothing happens first; `.None` when only an event can change
+/// anything, which is how the app rests at no cost.
+pub fn next_check(st: State, set: Settings, w: World) -> Option<i64> {
+    let times: Vec<i64> = []
+    if st.session is .Some(s) {
+        match s.until {
+            .At { time } => {
+                times.push(time)
+                if set.show_time { times.push(next_minute_change(time, w.now)) }
+            }
+            .File { since, .. } => { times.push(std.num.min(since + FILE_QUIET, w.now + POLL)) }
+            .Forever | .App { .. } => {}
+        }
+    }
+    for h in st.holds { if h.until is .Some(at) { times.push(at) } }
+    if set.t3 {
+        match w.t3 {
+            .Working { threads } => {
+                if threads > 0 {
+                    times.push(w.now + T3_RECHECK)
+                } else if st.t3_busy_at is .Some(at) {
+                    let end = at + set.t3_grace_minutes * MINUTE
+                    if end > w.now { times.push(end) }
+                }
+            }
+            .Stopped | .Unreadable { .. } => { times.push(w.now + T3_RETRY) }
+            .Absent => {}
+        }
+    }
+    if attended(st, set, w) {
+        // Past the threshold, look now and then for input that starts the count again.
+        if set.lock_minutes > 0 { times.push(soon(st, w, set.lock_minutes)) }
+        if set.pointer_minutes > 0 {
+            times.push(std.num.max(st.input_at + set.pointer_minutes * MINUTE, st.moved_at + POINTER_EVERY))
+        } else if set.saver_minutes > 0 {
+            times.push(soon(st, w, set.saver_minutes))
+        }
+    }
+    if set.triggers_on {
+        for t in set.triggers {
+            if t.on {
+                for c in t.all {
+                    match c {
+                        .Cpu { .. } => { times.push(w.now + POLL) }
+                        .Idle { minutes, .. } => { times.push(soon(st, w, minutes)) }
+                        .Schedule { from, to, .. } => {
+                            times.push(next_clock(from, w.now, w.offset))
+                            times.push(next_clock(to, w.now, w.offset))
+                            times.push(next_clock(0, w.now, w.offset))
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    if times.is_empty() { return .None }
+    let first = times[0]
+    for at in times { first = std.num.min(first, at) }
+    .Some(std.num.max(first, w.now + 1))
+}
+
+/// When this many minutes without input will have passed, or a little later once they have.
+priv fn soon(st: State, w: World, minutes: i64) -> i64 {
+    let at = st.input_at + minutes * MINUTE
+    if at > w.now { at } else { w.now + POLL }
+}

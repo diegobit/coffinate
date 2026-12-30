@@ -1,0 +1,542 @@
+namespace coffinate.core
+
+/// Wednesday 30 December 2026, 20:00 UTC.
+const NOW: i64 = 1798660800
+
+/// A Mac at `NOW`, on battery at `level`.
+priv fn on_battery(level: i64) -> World { World { now: NOW, battery: .Some(level), plugged: false } }
+priv fn plugged() -> World { World { now: NOW, battery: .Some(80) } }
+
+priv fn awake(st: State, set: Settings, w: World) -> bool { wanted(st, set, w).system }
+priv fn ended(actions: Vec<Action>) -> str {
+    for a in actions { if a is .Notify { text, start, .. } { if !start { return text.clone() } } }
+    ""
+}
+
+test "a fresh app lets the Mac sleep and has nothing to wait for" {
+    let st = State {}
+    let set = Settings { t3: false }
+    let w = plugged()
+    assert step(mut st, set, w).is_empty()
+    assert wanted(st, set, w) == Wanted { system: false, display: false }
+    assert next_check(st, set, w).is_none()
+}
+
+test "the default session is two hours with the display on" {
+    let st = State {}
+    let set = Settings {}
+    let w = plugged()
+    start_default(mut st, set, w)
+    assert wanted(st, set, w) == Wanted { system: true, display: true }
+    w.now = NOW + 2 * HOUR - 1
+    assert step(mut st, set, w).is_empty()
+    assert awake(st, set, w)
+    w.now = NOW + 2 * HOUR
+    assert ended(step(mut st, set, w)) == "Time is up."
+    assert !awake(st, set, w)
+    // Nothing more to say the second time.
+    assert step(mut st, set, w).is_empty()
+}
+
+test "a default length of zero lasts until turned off" {
+    let st = State {}
+    let set = Settings { default_minutes: 0 }
+    let w = plugged()
+    start_default(mut st, set, w)
+    w.now = NOW + 40 * DAY
+    let _ = step(mut st, set, w)
+    assert awake(st, set, w)
+    turn_off(mut st, w)
+    assert !awake(st, set, w)
+}
+
+test "display sleep can be allowed" {
+    let st = State {}
+    let set = Settings { display_sleep: true }
+    let w = plugged()
+    start(mut st, set, w, .Forever)
+    assert wanted(st, set, w) == Wanted { system: true, display: false }
+}
+
+test "extending moves the end, and only when there is one" {
+    let st = State {}
+    let set = Settings {}
+    let w = plugged()
+    assert !extend(mut st, HOUR, NOW)
+    start(mut st, set, w, .At { time: NOW + HOUR })
+    assert extend(mut st, HOUR, NOW)
+    assert reasons(st, set, w)[0].until == .Some(NOW + 2 * HOUR)
+    assert extend(mut st, 60 * DAY, NOW)
+    assert reasons(st, set, w)[0].until == .Some(NOW + LONGEST)
+    start(mut st, set, w, .Forever)
+    assert !extend(mut st, HOUR, NOW)
+}
+
+test "a low battery ends the session, never on the adapter" {
+    let st = State {}
+    let set = Settings {}
+    let w = on_battery(10)
+    start(mut st, set, w, .Forever)
+    assert step(mut st, set, w).is_empty()
+    w.battery = .Some(9)
+    w.plugged = true
+    assert step(mut st, set, w).is_empty()
+    w.plugged = false
+    assert ended(step(mut st, set, w)) == "Battery below 10%."
+    // It doesn't come back by itself on the adapter.
+    w.plugged = true
+    assert step(mut st, set, w).is_empty()
+    assert !awake(st, set, w)
+}
+
+test "a session started on a low battery holds until the battery has recovered" {
+    let st = State {}
+    let set = Settings {}
+    let w = on_battery(8)
+    start(mut st, set, w, .Forever)
+    assert step(mut st, set, w).is_empty()
+    assert awake(st, set, w)
+    w.plugged = true
+    let _ = step(mut st, set, w)
+    w.plugged = false
+    assert ended(step(mut st, set, w)) == "Battery below 10%."
+}
+
+test "the battery rule can be turned off" {
+    let st = State {}
+    let set = Settings { battery_floor: 0 }
+    let w = on_battery(2)
+    start(mut st, set, w, .Forever)
+    assert step(mut st, set, w).is_empty()
+    assert awake(st, set, w)
+}
+
+test "unplugging ends the session when asked" {
+    let st = State {}
+    let set = Settings { end_when_unplugged: true }
+    let w = plugged()
+    start(mut st, set, w, .Forever)
+    let _ = step(mut st, set, w)
+    w.plugged = false
+    assert ended(step(mut st, set, w)) == "Power adapter unplugged."
+}
+
+test "holds sit beside the session and end by themselves" {
+    let st = State {}
+    let set = Settings {}
+    let w = plugged()
+    hold(mut st, Hold { name: "build", until: .Some(NOW + 600) })
+    hold(mut st, Hold { name: "make", conn: 7 })
+    assert wanted(st, set, w) == Wanted { system: true, display: false }
+    start(mut st, set, w, .At { time: NOW + 60 })
+    assert release(mut st, "build")
+    assert !release(mut st, "build")
+    // Releasing by name never drops a running command's hold.
+    assert !release(mut st, "make")
+    assert st.session.is_some()
+    hang_up(mut st, 7)
+    assert reasons(st, set, w).len() == 1
+    hold(mut st, Hold { name: "x", until: .Some(NOW + 30) })
+    hold(mut st, Hold { name: "x", until: .Some(NOW + 90) })
+    assert st.holds.len() == 1
+    w.now = NOW + 90
+    let _ = step(mut st, set, w)
+    assert st.holds.is_empty() && !awake(st, set, w)
+}
+
+test "a low battery silences holds and T3 Code but forgets neither" {
+    let st = State {}
+    let set = Settings {}
+    let w = on_battery(9)
+    w.t3 = .Working { threads: 1 }
+    hold(mut st, Hold { name: "build" })
+    let _ = step(mut st, set, w)
+    assert !awake(st, set, w)
+    w.plugged = true
+    let _ = step(mut st, set, w)
+    assert reasons(st, set, w).len() == 2
+}
+
+test "turning off ends holds too" {
+    let st = State {}
+    let set = Settings {}
+    let w = plugged()
+    start_default(mut st, set, w)
+    hold(mut st, Hold { name: "build" })
+    turn_off(mut st, w)
+    assert !awake(st, set, w)
+}
+
+test "T3 Code keeps the Mac awake while threads run, plus a margin" {
+    let st = State {}
+    let set = Settings {}
+    let w = plugged()
+    w.t3 = .Working { threads: 0 }
+    let _ = step(mut st, set, w)
+    assert !awake(st, set, w)
+    assert next_check(st, set, w).is_none()
+    w.t3 = .Working { threads: 2 }
+    let _ = step(mut st, set, w)
+    assert reasons(st, set, w)[0].name == "T3 Code: 2 threads"
+    assert !wanted(st, set, w).display
+    w.t3 = .Working { threads: 0 }
+    w.now = NOW + 299
+    let _ = step(mut st, set, w)
+    assert awake(st, set, w)
+    assert next_check(st, set, w) == .Some(NOW + 300)
+    w.now = NOW + 300
+    let _ = step(mut st, set, w)
+    assert !awake(st, set, w)
+}
+
+test "T3 Code stopped or unreadable never keeps the Mac awake" {
+    for t3 in [T3.Stopped, T3.Unreadable { why: "no such table" }, T3.Absent] {
+        let st = State {}
+        let set = Settings {}
+        let w = plugged()
+        w.t3 = .Working { threads: 1 }
+        let _ = step(mut st, set, w)
+        w.t3 = t3.clone()
+        let _ = step(mut st, set, w)
+        assert !awake(st, set, w)
+        // Coming back idle doesn't revive the old margin.
+        w.t3 = .Working { threads: 0 }
+        let _ = step(mut st, set, w)
+        assert !awake(st, set, w)
+    }
+}
+
+test "turned off by hand, T3 Code waits for the next run" {
+    let st = State {}
+    let set = Settings {}
+    let w = plugged()
+    w.t3 = .Working { threads: 1 }
+    let _ = step(mut st, set, w)
+    turn_off(mut st, w)
+    let _ = step(mut st, set, w)
+    assert !awake(st, set, w)
+    w.t3 = .Working { threads: 0 }
+    let _ = step(mut st, set, w)
+    assert !awake(st, set, w)
+    w.t3 = .Working { threads: 1 }
+    let _ = step(mut st, set, w)
+    assert awake(st, set, w)
+}
+
+test "a session lasts while its app is open" {
+    let st = State {}
+    let set = Settings {}
+    let w = plugged()
+    w.apps = ["com.apple.dt.Xcode"]
+    start(mut st, set, w, .App { id: "com.apple.dt.Xcode", name: "Xcode" })
+    assert watches(st, set).apps
+    assert step(mut st, set, w).is_empty()
+    w.apps = []
+    assert ended(step(mut st, set, w)) == "Xcode quit."
+}
+
+test "a session lasts while its file grows" {
+    let st = State {}
+    let set = Settings {}
+    let w = plugged()
+    w.file = FileState { exists: true, size: 10 }
+    start(mut st, set, w, .File { path: "/x", name: "x.iso", size: 10, since: NOW })
+    w.now = NOW + 100
+    w.file.size = 20
+    assert step(mut st, set, w).is_empty()
+    w.now = NOW + 219
+    assert step(mut st, set, w).is_empty()
+    w.now = NOW + 220
+    assert ended(step(mut st, set, w)).contains("stopped growing")
+    start(mut st, set, w, .File { path: "/x", name: "x.iso", size: 20, since: w.now })
+    w.file.exists = false
+    assert ended(step(mut st, set, w)).contains("no longer downloading")
+}
+
+priv fn one(c: Criterion) -> Settings { Settings { t3: false, triggers: [Trigger { name: "t", all: [c.clone()] }] } }
+
+/// Whether a trigger on `c` alone keeps the Mac awake in `w`.
+priv fn fires(c: Criterion, w: World) -> bool {
+    let st = State {}
+    let set = one(c.clone())
+    let _ = step(mut st, set, w)
+    awake(st, set, w)
+}
+
+test "each condition reads its own fact" {
+    let w = World { now: NOW, battery: .Some(50), plugged: false, front: "a", apps: ["a", "b"], displays: 2, usb: ["Disk"],
+        bluetooth: ["aa-bb"], wifi: "Home", audio: "dac", volumes: ["Backup"], cpu: 40, idle: 600 }
+    assert fires(.App { id: "b", name: "B" }, w)
+    assert !fires(.App { id: "b", name: "B", front: true }, w)
+    assert fires(.App { id: "a", name: "A", front: true }, w)
+    assert !fires(.App { id: "c", name: "C" }, w)
+    assert fires(.Displays { is: .Exactly, count: 2 }, w)
+    assert !fires(.Displays { is: .AtLeast, count: 3 }, w)
+    assert !fires(.Mirroring, w)
+    assert fires(.Usb { name: "Disk" }, w)
+    assert !fires(.Usb { name: "Key" }, w)
+    assert fires(.Bluetooth { id: "aa-bb", name: "Buds" }, w)
+    assert fires(.Battery { is: .AtLeast, percent: 50 }, w)
+    assert !fires(.Battery { is: .Under, percent: 50 }, w)
+    assert fires(.Power { connected: false }, w)
+    assert !fires(.Power { connected: true }, w)
+    assert fires(.Wifi { name: "Home" }, w)
+    assert !fires(.Wifi { name: "" }, w)
+    assert fires(.Audio { id: "dac", name: "DAC" }, w)
+    assert fires(.Volume { name: "Backup" }, w)
+    assert fires(.Cpu { percent: 40 }, w)
+    assert !fires(.Cpu { percent: 41 }, w)
+    assert fires(.Idle { is: .AtLeast, minutes: 10 }, w)
+    assert !fires(.Idle { is: .Under, minutes: 10 }, w)
+    assert fires(.Idle { is: .Under, minutes: 11 }, w)
+}
+
+test "schedules follow local time and run past midnight" {
+    // 20:00 on a Wednesday.
+    let w = plugged()
+    let wednesday: i64 = 4
+    assert fires(.Schedule { days: wednesday, from: 20 * 60, to: 21 * 60 }, w)
+    assert !fires(.Schedule { days: wednesday, from: 19 * 60, to: 20 * 60 }, w)
+    assert !fires(.Schedule { days: 8, from: 20 * 60, to: 21 * 60 }, w)
+    assert fires(.Schedule { days: wednesday, from: 0, to: 0 }, w)
+    let night = Criterion.Schedule { days: wednesday, from: 22 * 60, to: 6 * 60 }
+    assert !fires(night, w)
+    w.now = NOW + 3 * HOUR
+    assert fires(night, w)
+    w.now = NOW + 9 * HOUR
+    assert fires(night, w)
+    w.now = NOW + 10 * HOUR
+    assert !fires(night, w)
+    w.now = NOW - 15 * HOUR
+    assert !fires(night, w)
+    w.now = NOW
+    w.offset = 2 * HOUR
+    assert fires(night, w)
+}
+
+test "a schedule wakes the rules at its edges" {
+    let st = State {}
+    let set = one(.Schedule { days: 127, from: 20 * 60 + 30, to: 22 * 60 })
+    let w = plugged()
+    let _ = step(mut st, set, w)
+    assert next_check(st, set, w) == .Some(NOW + 30 * MINUTE)
+}
+
+test "all conditions of a trigger must hold, and an empty one never does" {
+    let st = State {}
+    let set = Settings { t3: false, triggers: [
+        Trigger { name: "both", all: [.Power { connected: true }, .Volume { name: "Backup" }] },
+        Trigger { name: "empty" },
+        Trigger { name: "off", on: false, all: [.Power { connected: true }] },
+    ] }
+    let w = plugged()
+    let _ = step(mut st, set, w)
+    assert !awake(st, set, w)
+    w.volumes = ["Backup"]
+    let actions = step(mut st, set, w)
+    assert actions.len() == 1 && (actions[0] is .Notify { .. })
+    assert reasons(st, set, w).len() == 1 && reasons(st, set, w)[0].name == "both"
+    w.volumes = []
+    assert ended(step(mut st, set, w)) == "both"
+    assert !awake(st, set, w)
+    w.volumes = ["Backup"]
+    set.triggers_on = false
+    let _ = step(mut st, set, w)
+    assert !awake(st, set, w)
+}
+
+test "a trigger turned off by hand returns after its conditions lapse" {
+    let st = State {}
+    let set = one(.Volume { name: "Backup" })
+    let w = plugged()
+    w.volumes = ["Backup"]
+    let _ = step(mut st, set, w)
+    turn_off(mut st, w)
+    let _ = step(mut st, set, w)
+    assert !awake(st, set, w)
+    w.volumes = []
+    let _ = step(mut st, set, w)
+    w.volumes = ["Backup"]
+    let _ = step(mut st, set, w)
+    assert awake(st, set, w)
+}
+
+test "a CPU trigger tolerates a small dip" {
+    let st = State {}
+    let set = one(.Cpu { percent: 50 })
+    let w = plugged()
+    w.cpu = 50
+    let _ = step(mut st, set, w)
+    w.cpu = 46
+    let _ = step(mut st, set, w)
+    assert awake(st, set, w)
+    w.cpu = 44
+    let _ = step(mut st, set, w)
+    assert !awake(st, set, w)
+}
+
+test "the screen locks once after inactivity, again only after new input" {
+    let st = State {}
+    let set = Settings { t3: false, lock_minutes: 5 }
+    let w = plugged()
+    start(mut st, set, w, .Forever)
+    assert step(mut st, set, w).is_empty()
+    assert next_check(st, set, w) == .Some(NOW + 300)
+    w.now = NOW + 300
+    w.idle = 300
+    assert step(mut st, set, w) == [Action.LockScreen]
+    w.now = NOW + 400
+    w.idle = 400
+    assert step(mut st, set, w).is_empty()
+    w.now = NOW + 1000
+    w.idle = 10
+    assert step(mut st, set, w).is_empty()
+    w.now = NOW + 1290
+    w.idle = 300
+    w.locked = true
+    assert step(mut st, set, w).is_empty()
+    w.locked = false
+    assert step(mut st, set, w) == [Action.LockScreen]
+}
+
+test "nothing locks or moves without a session" {
+    let st = State {}
+    let set = Settings { lock_minutes: 5, pointer_minutes: 5 }
+    let w = plugged()
+    w.t3 = .Working { threads: 1 }
+    let _ = step(mut st, set, w)
+    w.now = NOW + 900
+    w.idle = 900
+    assert step(mut st, set, w).is_empty()
+}
+
+test "moving the pointer doesn't count as input" {
+    let st = State {}
+    let set = Settings { t3: false, pointer_minutes: 5, lock_minutes: 8 }
+    let w = plugged()
+    start(mut st, set, w, .Forever)
+    let _ = step(mut st, set, w)
+    w.now = NOW + 300
+    w.idle = 300
+    assert step(mut st, set, w) == [Action.MovePointer]
+    assert next_check(st, set, w) == .Some(NOW + 360)
+    // macOS now counts from our own move.
+    w.now = NOW + 360
+    w.idle = 60
+    assert step(mut st, set, w) == [Action.MovePointer]
+    w.now = NOW + 480
+    w.idle = 120
+    assert step(mut st, set, w) == [Action.LockScreen]
+    // A real touch starts over.
+    w.now = NOW + 500
+    w.idle = 0
+    assert step(mut st, set, w).is_empty()
+    assert next_check(st, set, w) == .Some(NOW + 800)
+}
+
+test "the screen saver starts once, only while the display is kept on" {
+    let st = State {}
+    let set = Settings { t3: false, saver_minutes: 10 }
+    let w = plugged()
+    start(mut st, set, w, .Forever)
+    let _ = step(mut st, set, w)
+    w.now = NOW + 600
+    w.idle = 600
+    assert step(mut st, set, w) == [Action.StartScreenSaver]
+    assert step(mut st, set, w).is_empty()
+    let st2 = State {}
+    let sleepy = Settings { t3: false, saver_minutes: 10, display_sleep: true }
+    start(mut st2, sleepy, w, .Forever)
+    assert step(mut st2, sleepy, w).is_empty()
+}
+
+test "forced sleep and user switches end the session only when asked" {
+    let w = plugged()
+    let st = State {}
+    let set = Settings {}
+    start(mut st, set, w, .Forever)
+    assert forced_sleep(mut st, set).is_empty() && user_switched(mut st, set).is_empty()
+    assert st.session.is_some()
+    set.end_on_forced_sleep = true
+    assert ended(forced_sleep(mut st, set)) == "The Mac was put to sleep."
+    set.end_on_user_switch = true
+    start(mut st, set, w, .Forever)
+    assert ended(user_switched(mut st, set)) == "Another user logged in."
+}
+
+test "the closed lid follows the session and puts the Mac to sleep at its end" {
+    let st = State {}
+    let set = Settings { t3: false, lid: true }
+    let w = plugged()
+    assert step(mut st, set, w).is_empty()
+    start(mut st, set, w, .At { time: NOW + HOUR })
+    assert step(mut st, set, w) == [Action.KeepLidAwake { on: true }]
+    assert step(mut st, set, w).is_empty()
+    w.lid_shut = true
+    w.now = NOW + HOUR
+    let actions = step(mut st, set, w)
+    assert actions.len() == 3
+    assert actions[1] == Action.KeepLidAwake { on: false } && actions[2] == Action.SleepNow
+    // With the lid open the Mac goes to sleep when it likes.
+    w.lid_shut = false
+    start(mut st, set, w, .Forever)
+    let _ = step(mut st, set, w)
+    turn_off(mut st, w)
+    assert step(mut st, set, w) == [Action.KeepLidAwake { on: false }]
+}
+
+test "heat or a battery under 20% ends the closed lid, not the session" {
+    let st = State {}
+    let set = Settings { t3: false, lid: true }
+    let w = on_battery(20)
+    start(mut st, set, w, .Forever)
+    assert step(mut st, set, w) == [Action.KeepLidAwake { on: true }]
+    w.lid_shut = true
+    w.battery = .Some(19)
+    assert step(mut st, set, w) == [Action.KeepLidAwake { on: false }, Action.SleepNow]
+    assert awake(st, set, w)
+    w.plugged = true
+    assert step(mut st, set, w) == [Action.KeepLidAwake { on: true }]
+    w.hot = true
+    assert step(mut st, set, w) == [Action.KeepLidAwake { on: false }, Action.SleepNow]
+    // Cooling down in the bag isn't enough: the lid has to open.
+    w.hot = false
+    assert step(mut st, set, w).is_empty()
+    w.lid_shut = false
+    assert step(mut st, set, w) == [Action.KeepLidAwake { on: true }]
+}
+
+test "only what the rules use is watched" {
+    let st = State {}
+    let set = Settings { t3: false }
+    assert watches(st, set) == Watches {}
+    set.lock_minutes = 5
+    assert !watches(st, set).idle
+    start(mut st, set, plugged(), .Forever)
+    assert watches(st, set).idle
+    set.triggers = [Trigger { name: "a", all: [.Usb { name: "x" }] }, Trigger { name: "b", on: false, all: [.Wifi { name: "x" }] }]
+    assert watches(st, set).usb && !watches(st, set).wifi
+}
+
+test "with the time hidden, a session needs one wake-up" {
+    let st = State {}
+    let set = Settings { t3: false, show_time: false }
+    let w = plugged()
+    start_default(mut st, set, w)
+    assert next_check(st, set, w) == .Some(NOW + 2 * HOUR)
+    set.show_time = true
+    assert next_check(st, set, w) == .Some(NOW + 60)
+}
+
+test "a clock set back doesn't freeze the idle count" {
+    let st = State {}
+    let set = Settings { t3: false, lock_minutes: 5 }
+    let w = plugged()
+    start(mut st, set, w, .Forever)
+    let _ = step(mut st, set, w)
+    w.now = NOW - 10 * HOUR
+    let _ = step(mut st, set, w)
+    w.now = w.now + 300
+    w.idle = 300
+    assert step(mut st, set, w) == [Action.LockScreen]
+}

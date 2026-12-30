@@ -1,0 +1,75 @@
+namespace coffinate.core
+
+/// One condition of a trigger. All the conditions of a trigger must hold.
+@derive(std.Json, Eq, Show)
+pub enum Criterion {
+    /// `id` is a bundle identifier; `front`: only while it is the frontmost app.
+    App { id: str, name: str, front: bool = false }
+    Displays { is: Compare, count: i64 }
+    Mirroring
+    Usb { name: str }
+    /// `id` is the device's address.
+    Bluetooth { id: str, name: str }
+    Battery { is: Compare, percent: i64 }
+    Power { connected: bool }
+    Wifi { name: str }
+    Audio { id: str, name: str }
+    Volume { name: str }
+    Cpu { percent: i64 }
+    /// Without input for at least (`AtLeast`) or less than (`Under`) this long.
+    Idle { is: Compare, minutes: i64 }
+    /// `days` has bit 0 set for Monday. A range past midnight belongs to the day it starts.
+    Schedule { days: i64, from: i64, to: i64 }
+}
+
+@derive(std.Json, Copy, Eq, Show)
+pub enum Compare { AtLeast, Exactly, Under }
+
+@derive(std.Json, Eq, Show)
+pub struct Trigger {
+    pub name: str = ""
+    pub on: bool = true
+    pub display_sleep: bool = false
+    pub all: Vec<Criterion> = []
+}
+
+/// A volume that Drive Alive keeps spinning.
+@derive(std.Json, Eq, Show)
+pub struct Drive {
+    pub path: str = ""
+    /// Also while nothing keeps the Mac awake.
+    pub always: bool = false
+}
+
+/// A Carbon hot key: virtual key code and Carbon modifier bits.
+@derive(std.Json, Copy, Eq, Show)
+pub struct HotKey { pub key: i64, pub mods: i64 }
+
+/// Everything the user can change. Missing fields take these defaults, so older files keep working.
+@derive(std.Json, Eq, Show)
+pub struct Settings {
+    /// Length of a session started without one; 0 is until turned off.
+    pub default_minutes: i64 = 120
+    pub display_sleep: bool = false
+    /// Start the screen saver after this long without input; 0 never.
+    pub saver_minutes: i64 = 0
+    /// End on battery below this percentage; 0 never.
+    pub battery_floor: i64 = 10
+    pub end_when_unplugged: bool = false
+    pub end_on_user_switch: bool = false
+    pub end_on_forced_sleep: bool = false
+    pub show_time: bool = true
+    pub hot_key: Option<HotKey> = .None
+    pub t3: bool = true
+    pub t3_grace_minutes: i64 = 5
+    pub lock_minutes: i64 = 0
+    pub pointer_minutes: i64 = 0
+    pub lid: bool = false
+    pub notify: bool = true
+    pub sounds: bool = false
+    pub triggers_on: bool = true
+    pub triggers: Vec<Trigger> = []
+    pub drives_on: bool = false
+    pub drive_seconds: i64 = 60
+    pub drives: Vec<Drive> = []
+}
