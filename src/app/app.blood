@@ -111,11 +111,12 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
     app.w = read_world(mut app, e is .MenuOpens)
     bury(mut app)
     let ask: Option<Ask> = .None
+    let played = false
     match move e {
         .Tick | .T3Wrote | .OpenCodeWrote => {}
         .Pick { index } => { if app.choices.get_cloned(index) is .Some(c) { ask = choose(mut app, move c) } }
         .MenuOpens => {
-            refresh(mut app)
+            refresh(mut app, false)
             fill(mut app)
             return .None
         }
@@ -126,8 +127,8 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
         .HotKey => {
             if app.st.session.is_some() { core.turn_off(mut app.st, app.w) } else { core.start_default(mut app.st, app.set, app.w) }
         }
-        .ForcedSleep => perform_all(mut app, core.forced_sleep(mut app.st, app.set))
-        .UserSwitched => perform_all(mut app, core.user_switched(mut app.st, app.set))
+        .ForcedSleep => played = perform_all(mut app, core.forced_sleep(mut app.st, app.set))
+        .UserSwitched => played = perform_all(mut app, core.user_switched(mut app.st, app.set))
         .Quitting => {
             let _ = app.lid.restore()
             return .None
@@ -151,7 +152,7 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
             change(mut app, move to)
         }
     }
-    refresh(mut app)
+    refresh(mut app, played)
     ask
 }
 
@@ -181,7 +182,8 @@ priv fn choose(mut app: App, move c: core.Choice) -> Option<Ask> needs { Mac } {
         .AskTrigger { name } => return .Some(.Trigger { name })
         .AskDrive => return .Some(.Drive)
         .Sound { name } => {
-            if !name.is_empty() && !app.dry { mac.play(name) }
+            let preview = core.sound_resource(name, app.set.sound != name)
+            if !preview.is_empty() && !app.dry { mac.play(preview) }
             let to = app.set.clone()
             to.sound = name
             change(mut app, move to)
@@ -198,7 +200,7 @@ pub fn script(mut app: App, name: str, for_: Option<str>) -> core.Said needs { M
     let set = app.set.clone()
     let said = core.run_script(mut app.st, mut set, app.w, name, for_)
     if set != app.set { change(mut app, move set) }
-    refresh(mut app)
+    refresh(mut app, false)
     said
 }
 
@@ -216,7 +218,7 @@ priv fn serve(mut app: App) needs { Mac } {
             answer
         } catch { _ => core.Reply { text: "Coffinate doesn't know that command; are the app and the command the same version?" } }
         // The assertion exists before the command hears that it does.
-        refresh(mut app)
+        refresh(mut app, false)
         reply.status.lid = app.st.lid && app.lid.marked()
         mac.send_line(fd, std.json.encode(reply))
     }
@@ -434,17 +436,26 @@ priv fn forget_opencode(mut app: App) needs { mac.Dispatch, Callbacks } {
 }
 
 /// Steps the rules and makes the assertions, the menu bar and the timer match.
-priv fn refresh(mut app: App) needs { Mac } {
+priv fn refresh(mut app: App, already_played: bool) needs { Mac } {
     listen(mut app)
     // The event asked for facts that nobody needed before it.
     if core.watches(app.st, app.set) != app.read_for { app.w = read_world(mut app, false) }
     let actions = core.step(mut app.st, app.set, app.w)
-    perform_all(mut app, move actions)
+    let notified = perform_all(mut app, move actions)
     let want = core.wanted(app.st, app.set, app.w)
+    let flipped = if app.shown is .Some(before) { before.0 != want.system } else { false }
     app.system = keep(app.system, want.system, false, app)
     app.display = keep(app.display, want.display, true, app)
     show(mut app, want.system)
+    if !already_played && !notified && !app.dry && flipped {
+        play_sound(app.set.sound, want.system)
+    }
     schedule(mut app)
+}
+
+priv fn play_sound(sound: str, start: bool) needs { mac.Kit } {
+    let name = core.sound_resource(sound, start)
+    if !name.is_empty() { mac.play(name) }
 }
 
 /// The assertion as it must be now: the old one, a new one or none.
@@ -482,16 +493,20 @@ priv fn schedule(mut app: App) needs { mac.Rt, mac.Kit, std.sys.Clock } {
     }
 }
 
-priv fn perform_all(mut app: App, move actions: Vec<core.Action>) needs { Mac } {
+priv fn perform_all(mut app: App, move actions: Vec<core.Action>) -> bool needs { Mac } {
+    let played = false
     for a in actions {
         if app.dry { std.sys.Stdio.eprintln("action: ${std.text.show(a)}") }
         // A made-up lid is safe to work, and so are the drives a test names.
         let lid = a is .KeepLidAwake { .. } | .SleepNow
-        if !app.dry || a is .TouchDrive { .. } || (lid && !app.lid.fake.is_empty()) { perform(mut app, a) }
+        if !app.dry || a is .TouchDrive { .. } || (lid && !app.lid.fake.is_empty()) {
+            if perform(mut app, a) { played = true }
+        }
     }
+    played
 }
 
-priv fn perform(mut app: App, a: core.Action) needs { Mac } {
+priv fn perform(mut app: App, a: core.Action) -> bool needs { Mac } {
     match a {
         .StartScreenSaver => mac.start_screen_saver()
         .LockScreen => { app.act_problem = if mac.lock_screen() { "" } else { "The screen couldn't be locked" } }
@@ -504,14 +519,18 @@ priv fn perform(mut app: App, a: core.Action) needs { Mac } {
             if app.drive_queue == 0 { app.drive_queue = mac.drive_queue() }
             mac.touch_drive(path, app.w.now, app.drive_queue)
         }
-        .Notify { title, text, .. } => {
-            if !app.set.notify { return }
+        .Notify { title, text, start } => {
+            if !app.set.notify { return false }
             if !app.may_notify { mac.ask_notices(Callbacks.allowed()) }
             app.may_notify = true
             mac.notify(title, text)
-            if !app.set.sound.is_empty() { mac.play(app.set.sound) }
+            if !app.set.sound.is_empty() {
+                play_sound(app.set.sound, start)
+                return true
+            }
         }
     }
+    false
 }
 
 pub fn problems(app: App) -> Vec<str> {

@@ -59,3 +59,18 @@ test "a trigger's menu turns it off and removes it" {
     }
     assert titles(mine.children) == "Awake while this holds:|   adapter connected|Add Condition…|-|On|Allow Display Sleep|-|Remove"
 }
+
+test "the sound menu offers curated themed and system sounds with ON/OFF resolution" {
+    let settings = [i.clone() for i in menu(State {}, Settings { sound: "Coffin Lid" }, World {}, Extras {}) if i.title == "Settings"]
+    let sound_menus = [i.clone() for i in settings[0].children if i.title == "Sound"]
+    assert sound_menus.len() == 1
+    assert titles(sound_menus[0].children) == "None|-|Coffin Lid|Nocturne Bell|-|Glass|Pop|Purr|Submarine|Tink"
+    assert sound_menus[0].children[2].on && !sound_menus[0].children[0].on
+    assert sound_resource("", true) == ""
+    assert sound_resource("Coffin Lid", true) == "CoffinateCoffinLidOn"
+    assert sound_resource("Coffin Lid", false) == "CoffinateCoffinLidOff"
+    assert sound_resource("Nocturne Bell", true) == "CoffinateNocturneBellOn"
+    assert sound_resource("Nocturne Bell", false) == "CoffinateNocturneBellOff"
+    assert sound_resource("Tink", true) == "Tink"
+    assert sound_resource("Tink", false) == "Tink"
+}

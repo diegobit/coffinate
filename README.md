@@ -23,7 +23,7 @@ The signature is ad hoc, so macOS asks for the Accessibility, Location and Bluet
 - **Triggers**: app, displays, USB, Bluetooth, battery, power adapter, Wi-Fi, sound output, volumes, processor, idle time, schedule. A trigger can have several conditions, which must all hold.
 - **While it keeps the Mac awake**: starts the screen saver, locks the screen or moves the pointer after inactivity, if asked.
 - **Drive Alive**: writes a few bytes to the drives you choose so they don't spin down.
-- A system-wide shortcut, notifications with a system sound, AppleScript (open Coffinate in Script Editor's library for the commands), opening at login.
+- A system-wide shortcut, notifications and open/close sounds, AppleScript (open Coffinate in Script Editor's library for the commands), opening at login.
 
 Turn Off ends everything. Any AI app or trigger that was keeping the Mac awake counts again only once it has stopped and started anew.
 
@@ -66,4 +66,4 @@ test/terminal.sh; test/t3.sh; test/ai.sh; test/sessions.sh; test/triggers.sh; te
 
 The scripts run a second instance with its own settings, against real power assertions. Nothing shows on the screen, and locking, sleeping and moving the pointer are only logged. `test/puppet.m`, the one Objective-C file, works its menu and dialogs; it isn't part of the app.
 
-Left out on purpose: Cisco VPN, DNS and IP triggers, custom icons and sounds, statistics.
+Left out on purpose: Cisco VPN, DNS and IP triggers, custom icons, statistics.

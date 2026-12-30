@@ -140,7 +140,19 @@ priv fn start_items(set: Settings) -> Vec<Item> {
 }
 
 priv const EVERY: [i64; 6] = [10, 30, 60, 120, 300, 600]
-priv const SOUNDS: [str; 14] = ["Basso", "Blow", "Bottle", "Frog", "Funk", "Glass", "Hero", "Morse", "Ping", "Pop", "Purr", "Sosumi", "Submarine", "Tink"]
+pub const THEMED_SOUNDS: [str; 2] = ["Coffin Lid", "Nocturne Bell"]
+pub const SYSTEM_SOUNDS: [str; 5] = ["Glass", "Pop", "Purr", "Submarine", "Tink"]
+
+/// The `NSSound` name to play for `sound` when waking (`start`) or ending (`!start`).
+pub fn sound_resource(sound: str, start: bool) -> str {
+    if sound == "Coffin Lid" {
+        return if start { "CoffinateCoffinLidOn" } else { "CoffinateCoffinLidOff" }
+    }
+    if sound == "Nocturne Bell" {
+        return if start { "CoffinateNocturneBellOn" } else { "CoffinateNocturneBellOff" }
+    }
+    sound.clone()
+}
 
 priv fn drive_items(set: Settings) -> Vec<Item> {
     let out: Vec<Item> = [choose("Keep Drives Spinning", set.drives_on, Settings { drives_on: !set.drives_on, ..set.clone() })]
@@ -198,8 +210,10 @@ priv fn settings_items(set: Settings, extras: Extras) -> Vec<Item> {
     for m in DELAYS { lock.push(choose(after(m), set.lock_minutes == m, Settings { lock_minutes: m, ..set.clone() })) }
     let pointer: Vec<Item> = [choose("Never", set.pointer_minutes == 0, Settings { pointer_minutes: 0, ..set.clone() })]
     for m in DELAYS { pointer.push(choose(after(m), set.pointer_minutes == m, Settings { pointer_minutes: m, ..set.clone() })) }
-    let sounds: Vec<Item> = [Item { title: "None", choice: .Some(.Sound { name: "" }), on: set.sound.is_empty() }]
-    for s in SOUNDS { sounds.push(Item { title: s.clone(), choice: .Some(.Sound { name: s.clone() }), on: set.sound == s }) }
+    let sounds: Vec<Item> = [Item { title: "None", choice: .Some(.Sound { name: "" }), on: set.sound.is_empty() }, line()]
+    for s in THEMED_SOUNDS { sounds.push(Item { title: s.clone(), choice: .Some(.Sound { name: s.clone() }), on: set.sound == s }) }
+    sounds.push(line())
+    for s in SYSTEM_SOUNDS { sounds.push(Item { title: s.clone(), choice: .Some(.Sound { name: s.clone() }), on: set.sound == s }) }
     let key = if set.hot_key is .Some(k) { "Shortcut: ${k.label}…" } else { "Shortcut…" }
     [
         submenu("Default Length", lengths),
@@ -216,7 +230,7 @@ priv fn settings_items(set: Settings, extras: Extras) -> Vec<Item> {
         line(),
         choose("Show Time Left", set.show_time, Settings { show_time: !set.show_time, ..set.clone() }),
         choose("Notify When Something Starts or Ends by Itself", set.notify, Settings { notify: !set.notify, ..set.clone() }),
-        submenu("Notification Sound", sounds),
+        submenu("Sound", sounds),
         pick(key, .AskHotKey),
         Item { title: "Open at Login", choice: .Some(.ToggleLogin), on: extras.login },
     ]

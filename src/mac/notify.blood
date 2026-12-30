@@ -40,5 +40,8 @@ pub fn notify(title: str, text: str) needs { Rt, Kit, Act } {
 }
 
 pub fn play(sound: str) needs { Kit } {
-    if Kit.sound(Kit.ns_sound(), ns(sound)) is .Some(s) { let _ = Kit.play(s) }
+    if Kit.sound(Kit.ns_sound(), ns(sound)) is .Some(s) {
+        let _ = Kit.stop_sound(s)
+        let _ = Kit.play(s)
+    }
 }

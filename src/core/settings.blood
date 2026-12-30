@@ -72,7 +72,7 @@ pub struct Settings {
     pub pointer_minutes: i64 = 0
     pub lid: bool = false
     pub notify: bool = true
-    /// The system sound played with a notification, or none.
+    /// The sound played when Coffinate opens, closes or notifies, or none.
     pub sound: str = ""
     pub triggers_on: bool = true
     pub triggers: Vec<Trigger> = []

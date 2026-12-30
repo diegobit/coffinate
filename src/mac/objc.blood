@@ -109,6 +109,7 @@ pub extern service Kit {
     @objc_class("NSSound") fn ns_sound() -> Obj
     @objc("soundNamed:") fn sound(c: Obj, name: Obj) -> Option<Obj>
     @objc("play") fn play(s: Obj) -> bool
+    @objc("stop") fn stop_sound(s: Obj) -> bool
     // Script commands
     @objc("delegate") fn delegate(o: Obj) -> Option<Obj>
     @objc("commandDescription") fn command_description(c: Obj) -> Obj
