@@ -129,6 +129,7 @@ pub extern service Kit {
     @objc("terminate:") fn terminate(a: Obj, sender: Option<Obj>)
     @objc("nextEventMatchingMask:untilDate:inMode:dequeue:")
     fn next_event(a: Obj, mask: u64, until: Obj, mode: Obj, dequeue: bool) -> Option<Obj>
+    @objc("currentEvent") fn current_event(a: Obj) -> Option<Obj>
     @objc("sendEvent:") fn send_event(a: Obj, event: Obj)
     @objc("type") fn event_type(e: Obj) -> u64
     @objc("keyCode") fn key_code(e: Obj) -> u16
@@ -138,7 +139,9 @@ pub extern service Kit {
     @objc("systemStatusBar") fn system_status_bar(c: Obj) -> Obj
     @objc("statusItemWithLength:") fn status_item(b: Obj, length: f64) -> Obj
     @objc("button") fn button(i: Obj) -> Obj
-    @objc("setMenu:") fn set_menu(i: Obj, menu: Obj)
+    @objc("setMenu:") fn set_menu(i: Obj, menu: Option<Obj>)
+    @objc("sendActionOn:") fn send_action_on(b: Obj, mask: u64) -> i64
+    @objc("performClick:") fn perform_click(b: Obj, sender: Option<Obj>)
     @objc("setImage:") fn set_image(b: Obj, image: Obj)
     @objc("setImagePosition:") fn set_image_position(b: Obj, position: u64)
     @objc("setFont:") fn set_font(b: Obj, font: Obj)

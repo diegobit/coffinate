@@ -116,6 +116,38 @@ pub fn on_tick(this: mac.Obj, cmd: mac.Sel, sender: Option<mac.Obj>) { provide {
 @c_fn("coffinate_menu")
 pub fn on_menu(this: mac.Obj, cmd: mac.Sel, sender: Option<mac.Obj>) { provide { std.Unsafe, Mac } { deliver(handle_of(this), .MenuOpens) } }
 
+priv fn status_menu(h: u64) -> Option<(mac.Obj, mac.Obj)> {
+    let .Claimed { value } = std.hot.try_box_claim<App>(h) else { return .None }
+    let out = (value.item, value.menu)
+    std.hot.box_put<App>(h, move value)
+    .Some(out)
+}
+
+@c_fn("coffinate_click")
+pub fn on_click(this: mac.Obj, cmd: mac.Sel, sender: Option<mac.Obj>) {
+    provide { std.Unsafe, Mac } {
+        let h = handle_of(this)
+        let right = match mac.Kit.current_event(mac.Kit.shared_application(mac.Kit.ns_application())) {
+            .Some(ev) => {
+                let kind = mac.Kit.event_type(ev)
+                // RightMouseDown (3), RightMouseUp (4), or Control-click (1 << 18).
+                kind == 3 || kind == 4 || (mac.Kit.modifiers(ev) & 0x4_0000) != 0
+            }
+            .None => false
+        }
+        if right {
+            deliver(h, .RightClick)
+            return
+        }
+        deliver(h, .MenuOpens)
+        if status_menu(h) is .Some(p) {
+            mac.Kit.set_menu(p.0, .Some(p.1))
+            mac.Kit.perform_click(mac.Kit.button(p.0), .None)
+            mac.Kit.set_menu(p.0, .None)
+        }
+    }
+}
+
 @c_fn("coffinate_note")
 pub fn on_note(this: mac.Obj, cmd: mac.Sel, note: Option<mac.Obj>) {
     provide { std.Unsafe, Mac } {
@@ -215,6 +247,7 @@ pub extern service Callbacks {
     @c_symbol("coffinate_pick") fn pick() -> std.ffi.CFn<fn(mac.Obj, mac.Sel, Option<mac.Obj>) -> ()>
     @c_symbol("coffinate_tick") fn tick() -> std.ffi.CFn<fn(mac.Obj, mac.Sel, Option<mac.Obj>) -> ()>
     @c_symbol("coffinate_menu") fn menu() -> std.ffi.CFn<fn(mac.Obj, mac.Sel, Option<mac.Obj>) -> ()>
+    @c_symbol("coffinate_click") fn click() -> std.ffi.CFn<fn(mac.Obj, mac.Sel, Option<mac.Obj>) -> ()>
     @c_symbol("coffinate_note") fn note() -> std.ffi.CFn<fn(mac.Obj, mac.Sel, Option<mac.Obj>) -> ()>
     @c_symbol("coffinate_tick_c") fn tick_c() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
     @c_symbol("coffinate_knock") fn knock() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
@@ -238,6 +271,7 @@ priv fn make_target() -> Option<mac.Obj> needs { mac.Rt, Callbacks } {
         && mac.Rt.add_method(cls, mac.Rt.sel(c"tick:device:"), Callbacks.tick(), c"v@:@@")
         && mac.Rt.add_method(cls, mac.Rt.sel(c"note:"), Callbacks.note(), c"v@:@")
         && mac.Rt.add_method(cls, mac.Rt.sel(c"menuNeedsUpdate:"), Callbacks.menu(), c"v@:@")
+        && mac.Rt.add_method(cls, mac.Rt.sel(c"click:"), Callbacks.click(), c"v@:@")
     mac.Rt.register_class(cls)
     if ok { mac.Rt.create(cls, 8) } else { .None }
 }
@@ -270,9 +304,12 @@ priv fn run_app() -> u8 needs { std.Unsafe, Mac } {
     let button = mac.Kit.button(item)
     mac.Kit.set_image_position(button, 2)
     mac.Kit.set_font(button, mac.Kit.digit_font(mac.Kit.ns_font(), 0.0, 0.0))
-    let menu = mac.Kit.make(mac.Kit.ns_menu())
+    mac.Kit.set_target(button, target)
+    mac.Kit.set_action(button, mac.Rt.sel(c"click:"))
+    // LeftMouseDown (1 << 1) | RightMouseUp (1 << 4)
+    let _ = mac.Kit.send_action_on(button, 0x12)
+    let menu = mac.Kit.retain(mac.Kit.make(mac.Kit.ns_menu()))
     mac.Kit.set_delegate(menu, target)
-    mac.Kit.set_menu(item, menu)
 
     let (set, file_problem) = load_settings(folder)
     let (opencode_data, opencode_state, opencode_test) = opencode_paths()

@@ -11,7 +11,11 @@ static NSMutableString *said;
 static NSMutableArray<NSString *> *answers;
 static NSString *dialogPng;
 static NSEvent *nextKey;
+static NSEvent *fakeCurrentEvent;
+static NSMenu *appMenu;
 static IMP realNextEvent;
+static IMP realCurrentEvent;
+static IMP realSetDelegate;
 
 // The app's own listener for the sound output, to call without changing the output.
 static AudioObjectPropertyListenerBlock audioListener;
@@ -99,6 +103,14 @@ static NSEvent *nextEvent(id self, SEL _cmd, NSEventMask mask, NSDate *until, NS
   if (nextKey) { NSEvent *e = nextKey; nextKey = nil; return e; }
   return ((NSEvent *(*)(id, SEL, NSEventMask, NSDate *, NSRunLoopMode, BOOL))realNextEvent)(self, _cmd, mask, until, mode, take);
 }
+static NSEvent *currentEvent(id self, SEL _cmd) {
+  if (fakeCurrentEvent) return fakeCurrentEvent;
+  return ((NSEvent *(*)(id, SEL))realCurrentEvent)(self, _cmd);
+}
+static void trackMenuDelegate(NSMenu *self, SEL _cmd, id delegate) {
+  if (delegate && [NSStringFromClass([delegate class]) isEqual:@"CoffinateTarget"]) appMenu = self;
+  ((void (*)(id, SEL, id))realSetDelegate)(self, _cmd, delegate);
+}
 
 static void hotKey(void) {
   EventRef e; EventHotKeyID hot = {0x434F4646, 1};
@@ -111,11 +123,16 @@ static void hotKey(void) {
 static void perform(NSString *line) {
   NSRange r = [line rangeOfString:@" "];
   NSString *cmd = r.length ? [line substringToIndex:r.location] : line, *arg = r.length ? [line substringFromIndex:r.location + 1] : @"";
-  NSMenu *menu = statusItem().menu;
+  NSMenu *menu = statusItem().menu ?: appMenu;
   if ([cmd isEqual:@"menu"]) {
     [(id<NSMenuDelegate>)menu.delegate menuNeedsUpdate:menu];
     describe(menu, @"");
     [said appendFormat:@"BAR <%@>\n", statusItem().button.title];
+  } else if ([cmd isEqual:@"rightclick"]) {
+    NSStatusBarButton *b = statusItem().button;
+    fakeCurrentEvent = [NSEvent mouseEventWithType:NSEventTypeRightMouseUp location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil eventNumber:0 clickCount:1 pressure:0];
+    [NSApp sendAction:b.action to:b.target from:b];
+    fakeCurrentEvent = nil;
   } else if ([cmd isEqual:@"pick"]) {
     [(id<NSMenuDelegate>)menu.delegate menuNeedsUpdate:menu];
     NSMenu *at = menu; NSMenuItem *item = nil;
@@ -157,6 +174,8 @@ __attribute__((constructor)) static void begin(void) {
   Class app = objc_getClass("NSApplication");
   method_setImplementation(class_getInstanceMethod(app, @selector(activateIgnoringOtherApps:)), (IMP)nothing);
   realNextEvent = method_setImplementation(class_getInstanceMethod(app, @selector(nextEventMatchingMask:untilDate:inMode:dequeue:)), (IMP)nextEvent);
+  realCurrentEvent = method_setImplementation(class_getInstanceMethod(app, @selector(currentEvent)), (IMP)currentEvent);
+  realSetDelegate = method_setImplementation(class_getInstanceMethod(NSMenu.class, @selector(setDelegate:)), (IMP)trackMenuDelegate);
   method_setImplementation(class_getInstanceMethod(NSAlert.class, @selector(runModal)), (IMP)runModal);
   method_setImplementation(class_getInstanceMethod(NSWindow.class, @selector(makeKeyAndOrderFront:)), (IMP)showHidden);
   method_setImplementation(class_getInstanceMethod(NSSavePanel.class, @selector(runModal)), (IMP)runPanel);

@@ -81,6 +81,8 @@ pub enum Event {
     /// A terminal command is at the door.
     Knock
     HotKey
+    /// Right-click (or Control-click) on the menu bar icon.
+    RightClick
     ForcedSleep
     UserSwitched
     Quitting
@@ -124,7 +126,7 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
             serve(mut app)
             return .None
         }
-        .HotKey => {
+        .HotKey | .RightClick => {
             if app.st.session.is_some() { core.turn_off(mut app.st, app.w) } else { core.start_default(mut app.st, app.set, app.w) }
         }
         .ForcedSleep => played = perform_all(mut app, core.forced_sleep(mut app.st, app.set))

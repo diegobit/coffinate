@@ -58,4 +58,12 @@ setup() { part=setup; begin '{"t3":false}'
   is "the lid needs its setup" "$(d do "pick Settings/Stay Awake with Lid Closed" | cut -c1-79)" "DIALOG Staying awake with the lid closed needs a one-time setup | Run setup.sh,"
   is "and stays off" "$(grep -c '"lid": true' $root/setup/home/settings.json)" 0; d stop; }
 
-rm -f $root/failed; for p in ${@:-app file switch lid setup}; do $p & done; wait; [ ! -e $root/failed ]
+rightclick() { part=rightclick; begin '{"t3":false}'
+  d do rightclick >/dev/null
+  is "starts default session" "$(d cli status | head -1 | cut -c1-13)" "Awake for 2 h"
+  is "holds display and system" "$(d held)" "held: PreventUserIdleDisplaySleep PreventUserIdleSystemSleep"
+  d do rightclick >/dev/null
+  is "toggles off" "$(d cli status)" "Sleeping normally"
+  is "releases assertions" "$(d held)" "held: none"; d stop; }
+
+rm -f $root/failed; for p in ${@:-app file switch lid setup rightclick}; do $p & done; wait; [ ! -e $root/failed ]
