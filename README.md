@@ -11,6 +11,8 @@ Needs macOS 14 (Sonoma) or newer on Apple Silicon (`arm64`).
 ### Homebrew (recommended)
 
 ```bash
+brew tap diegobit/tap
+brew trust --cask diegobit/tap/coffinate   # Homebrew 7+
 brew install --cask diegobit/tap/coffinate
 ```
 
