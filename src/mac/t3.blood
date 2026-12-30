@@ -1,0 +1,68 @@
+/// T3 Code's state, read from its own database: how many threads are at work, and nothing else.
+/// The format is T3 Code's private business and may change; then this says so.
+namespace mac
+
+pub extern service Sqlite {
+    fn open(path: std.ffi.CStr, mut db: u64, flags: i32, vfs: u64) -> i32 = "sqlite3_open_v2"
+    fn close(db: u64) -> i32 = "sqlite3_close"
+    fn busy_timeout(db: u64, ms: i32) -> i32 = "sqlite3_busy_timeout"
+    fn prepare(db: u64, sql: std.ffi.CStr, len: i32, mut statement: u64, tail: u64) -> i32 = "sqlite3_prepare_v2"
+    fn step(statement: u64) -> i32 = "sqlite3_step"
+    fn column(statement: u64, i: i32) -> i64 = "sqlite3_column_int64"
+    fn finalize(statement: u64) -> i32 = "sqlite3_finalize"
+    fn message(db: u64) -> Option<str> = "sqlite3_errmsg"
+    fn open_events(path: std.ffi.CStr, flags: i32) -> i32 = "open"
+}
+
+/// Threads at work. One that waits for an answer or an approval stays `running` in T3 Code, with
+/// the question pending in the second table: that one lets the Mac sleep.
+priv const COUNT: str = "SELECT count(DISTINCT r.thread_id) FROM orchestration_v2_projection_runs r WHERE r.status IN ('queued','preparing','starting','running') AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests q WHERE q.thread_id = r.thread_id AND q.status = 'pending' AND q.kind <> 'auth_refresh')"
+
+/// The two facts taken from `server-runtime.json`.
+@derive(std.Json)
+struct Server { pid: i64, startedAt: str }
+
+pub fn t3_state(folder: str) -> core.T3 needs { Proc, Sqlite, std.sys.Fs } {
+    let db = std.path.join(folder, "statev2.sqlite")
+    if !(std.sys.Fs.exists(db) ?? false) { return .Absent }
+    if !server_lives(folder) { return .Stopped }
+    count(db)
+}
+
+/// Whether the server that wrote the file still runs. A process that took its number over started
+/// later than it did.
+priv fn server_lives(folder: str) -> bool needs { Proc, std.sys.Fs } {
+    try {
+        let s = std.json.decode<Server>(std.sys.Fs.read_text(std.path.join(folder, "server-runtime.json"))?)?
+        let written = std.time.parse_rfc3339(s.startedAt)?.ns / 1_000_000_000
+        s.pid > 1 && (match started_at(s.pid.to_u64()) { .Some(at) => at <= written + 5, .None => false })
+    } catch { _ => false }
+}
+
+priv fn count(path: str) -> core.T3 needs { Sqlite } {
+    provide { std.mem.Arena } {
+        let db: u64 = 0
+        // SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX
+        let rc = Sqlite.open(std.ffi.CStr.from_str(path) ?? std.ffi.cstr_static(""), mut db, 0x8001, 0)
+        let _ = Sqlite.busy_timeout(db, 250)
+        let statement: u64 = 0
+        let out = core.T3.Unreadable { why: "" }
+        if rc == 0 && Sqlite.prepare(db, std.ffi.CStr.from_str(COUNT) ?? std.ffi.cstr_static(""), -1, mut statement, 0) == 0 {
+            // SQLITE_ROW
+            if Sqlite.step(statement) == 100 { out = .Working { threads: Sqlite.column(statement, 0) } }
+        }
+        if out is .Unreadable { .. } { out = .Unreadable { why: if db == 0 { "it can't be opened" } else { Sqlite.message(db) ?? "" } } }
+        let _ = Sqlite.finalize(statement)
+        let _ = Sqlite.close(db)
+        out
+    }
+}
+
+/// Calls `f` when T3 Code next writes to its database.
+pub fn wake_on_t3(folder: str, f: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>, context: u64) -> Option<Wake> needs { Dispatch, Sqlite } {
+    let path = std.path.join(folder, "statev2.sqlite-wal")
+    // O_EVTONLY | O_CLOEXEC
+    let fd: i32 = provide { std.mem.Arena } { Sqlite.open_events(std.ffi.CStr.from_str(path) ?? std.ffi.cstr_static(""), 0x100_8000) }
+    if fd < 0 { return .None }
+    wake_on_change(fd, f, context)
+}

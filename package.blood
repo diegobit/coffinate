@@ -8,6 +8,6 @@ Package {
     src: "src"
     ffi: Ffi {
         symbols: ["*"]
-        macos: Link { frameworks: ["AppKit", "Foundation", "IOKit", "CoreFoundation", "CoreGraphics", "Carbon", "ServiceManagement"] }
+        macos: Link { frameworks: ["AppKit", "Foundation", "IOKit", "CoreFoundation", "CoreGraphics", "Carbon", "ServiceManagement"], libs: ["sqlite3"] }
     }
 }

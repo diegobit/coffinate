@@ -10,8 +10,6 @@ pub const LID_BATTERY_FLOOR: i64 = 20
 pub const POINTER_EVERY: i64 = 60
 /// How often a condition that macOS doesn't announce is read again.
 pub const POLL: i64 = 30
-priv const T3_RECHECK: i64 = 60
-priv const T3_RETRY: i64 = 300
 /// How far a busy trigger's CPU load may dip before the trigger ends.
 priv const CPU_SLACK: i64 = 5
 
@@ -466,17 +464,9 @@ pub fn next_check(st: State, set: Settings, w: World) -> Option<i64> {
     }
     for h in st.holds { if h.until is .Some(at) { times.push(at) } }
     if set.t3 {
-        match w.t3 {
-            .Working { threads } => {
-                if threads > 0 {
-                    times.push(w.now + T3_RECHECK)
-                } else if st.t3_busy_at is .Some(at) {
-                    let end = at + set.t3_grace_minutes * MINUTE
-                    if end > w.now { times.push(end) }
-                }
-            }
-            .Stopped | .Unreadable { .. } => { times.push(w.now + T3_RETRY) }
-            .Absent => {}
+        if w.t3_due is .Some(at) { times.push(at) }
+        if w.t3 is .Working { threads } {
+            if threads == 0 { if st.t3_busy_at is .Some(at) { times.push(at + set.t3_grace_minutes * MINUTE) } }
         }
     }
     if attended(st, set, w) {

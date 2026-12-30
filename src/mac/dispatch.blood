@@ -41,6 +41,12 @@ pub fn wake_on_exit(pid: u64, f: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>,
     wake(std.ffi.cstr_static("_dispatch_source_type_proc"), pid, 0x8000_0000, -1, f, context)
 }
 
+/// Calls `f` when the file behind `fd` is written, replaced or deleted.
+pub fn wake_on_change(fd: i32, f: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>, context: u64) -> Option<Wake> needs { Dispatch } {
+    // DELETE | WRITE | EXTEND | RENAME
+    wake(std.ffi.cstr_static("_dispatch_source_type_vnode"), fd.to_u64(), 0x27, fd, f, context)
+}
+
 /// `close_fd` gets the descriptor once nothing uses it any more, in place of the context.
 pub fn Wake.end(w: Wake, close_fd: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>) needs { Dispatch } {
     if w.fd >= 0 {

@@ -12,6 +12,22 @@ pub enum T3 {
     Unreadable { why: str }
 }
 
+priv const T3_RECHECK: i64 = 60
+priv const T3_RETRY: i64 = 300
+/// While it is at work T3 Code writes many times a second.
+priv const T3_PAUSE: i64 = 20
+
+/// When to read T3 Code's state again after finding `t3` at `read_at`, or `.None` to wait for its
+/// next write. `wrote`: it has written since. `watched`: its writes are noticed.
+pub fn t3_due(t3: T3, read_at: i64, wrote: bool, watched: bool) -> Option<i64> {
+    if wrote { return .Some(read_at + T3_PAUSE) }
+    match t3 {
+        .Working { threads } => if threads == 0 && watched { .None } else { .Some(read_at + T3_RECHECK) }
+        .Stopped | .Unreadable { .. } => .Some(read_at + T3_RETRY)
+        .Absent => .None
+    }
+}
+
 /// The file a session waits for.
 @derive(Copy, Eq, Show)
 pub struct FileState { pub exists: bool, pub size: i64 }
@@ -44,6 +60,8 @@ pub struct World {
     pub volumes: Vec<str> = []
     pub cpu: i64 = 0
     pub t3: T3 = .Absent
+    /// When `t3` must be read again.
+    pub t3_due: Option<i64> = .None
     pub file: FileState = FileState { exists: false, size: 0 }
 }
 

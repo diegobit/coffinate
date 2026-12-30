@@ -86,6 +86,11 @@ pub fn on_knock(context: Option<std.ffi.Ptr<u8>>) {
     provide { std.Unsafe, Mac } { if context is .Some(p) { deliver(p.raw(), .Knock) } }
 }
 
+@c_fn("coffinate_t3")
+pub fn on_t3(context: Option<std.ffi.Ptr<u8>>) {
+    provide { std.Unsafe, Mac } { if context is .Some(p) { deliver(p.raw(), .T3Wrote) } }
+}
+
 @c_fn("coffinate_close")
 pub fn on_close(fd: Option<std.ffi.Ptr<u8>>) {
     provide { std.Unsafe, Mac } { if fd is .Some(p) { let _ = mac.Sock.close(p.raw().to_i32()) } }
@@ -104,6 +109,7 @@ pub extern service Callbacks {
     @c_symbol("coffinate_note") fn note() -> std.ffi.CFn<fn(mac.Obj, mac.Sel, Option<mac.Obj>) -> ()>
     @c_symbol("coffinate_tick_c") fn tick_c() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
     @c_symbol("coffinate_knock") fn knock() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
+    @c_symbol("coffinate_t3") fn t3() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
     @c_symbol("coffinate_close") fn close() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
     @c_symbol("coffinate_key") fn key() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>, Option<std.ffi.Ptr<u8>>) -> i32>
 }
@@ -143,7 +149,7 @@ priv fn run_app() -> u8 needs { std.Unsafe, Mac, std.sys.Env } {
 
     let (set, file_problem) = load_settings(folder)
     let app = App { st: core.State {}, set, w: core.World {}, home: folder.clone(), dry: std.sys.Env.var("COFFINATE_DRY_RUN").is_some(),
-        target, item, menu, open_icon, closed_icon, file_problem }
+        target, item, menu, open_icon, closed_icon, file_problem, t3_home: t3_home() }
     bind_key(mut app)
     let _ = try std.sys.Fs.make_dir_all(folder)
     let _ = try std.sys.Fs.remove(socket_path(folder))

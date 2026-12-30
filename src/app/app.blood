@@ -30,6 +30,12 @@ pub struct App {
     listener: i32 = -1
     /// The processes that holds last for.
     runs: Vec<(u64, mac.Wake)> = []
+    /// T3 Code's folder, and when its state was last read.
+    t3_home: str
+    t3_read_at: i64 = 0
+    /// It has written since.
+    t3_wrote: bool = false
+    t3_wake: Option<mac.Wake> = .None
     key_problem: str = ""
     file_problem: str = ""
     socket_problem: str = ""
@@ -40,6 +46,8 @@ pub enum Event {
     Tick
     Pick { index: u64 }
     MenuOpens
+    /// T3 Code wrote to its database.
+    T3Wrote
     /// A terminal command is at the door.
     Knock
     HotKey
@@ -54,14 +62,19 @@ pub enum Event {
 pub enum Ask { Length, Clock, HotKey, Quit }
 
 /// The services the app runs on.
-pub layer Mac = { mac.Rt, mac.Kit, mac.Power, mac.Carbon, mac.Dispatch, mac.Sock, mac.Proc, Callbacks, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio }
+pub layer Mac = { mac.Rt, mac.Kit, mac.Power, mac.Carbon, mac.Dispatch, mac.Sock, mac.Proc, mac.Sqlite, Callbacks, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio }
 
 priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
-    app.w = read_world(app)
+    if e is .T3Wrote {
+        app.t3_wrote = true
+        // Once is enough until the next reading.
+        forget_t3(mut app)
+    }
+    app.w = read_world(mut app, e is .MenuOpens)
     bury(mut app)
     let ask: Option<Ask> = .None
     match move e {
-        .Tick => {}
+        .Tick | .T3Wrote => {}
         .Pick { index } => { if app.choices.get_cloned(index) is .Some(c) { ask = choose(mut app, move c) } }
         .MenuOpens => {
             refresh(mut app)
@@ -162,16 +175,42 @@ priv fn bind_key(mut app: App) needs { mac.Carbon } {
     }
 }
 
-priv fn read_world(app: App) -> core.World needs { mac.Rt, mac.Kit, mac.Power, std.sys.Clock } {
+/// `fresh`: someone is about to look at the result.
+priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
+    let now = std.sys.Clock.wall().ns / 1_000_000_000
     let supply = mac.supply()
     let watch = core.watches(app.st, app.set)
+    if watch.t3 { read_t3(mut app, now, fresh) } else { forget_t3(mut app) }
     core.World {
-        now: std.sys.Clock.wall().ns / 1_000_000_000
+        now
         offset: mac.zone_offset()
         battery: supply.battery
         plugged: supply.plugged
         idle: if watch.idle { mac.idle_seconds() } else { 0 }
+        t3: if watch.t3 { app.w.t3.clone() } else { .Absent }
+        t3_due: if watch.t3 { t3_due(app) } else { Option<i64>.None }
     }
+}
+
+priv fn t3_due(app: App) -> Option<i64> { core.t3_due(app.w.t3, app.t3_read_at, app.t3_wrote, app.t3_wake.is_some()) }
+
+priv fn read_t3(mut app: App, now: i64, fresh: bool) needs { Mac } {
+    let age = now - app.t3_read_at
+    let due = match t3_due(app) { .Some(at) => now >= at, .None => false }
+    if app.t3_read_at != 0 && age >= 0 && !due && !(fresh && age >= 5) { return }
+    // Listening starts before the reading, so a write in between isn't missed.
+    if app.t3_wake.is_none() { app.t3_wake = mac.wake_on_t3(app.t3_home, Callbacks.t3(), app.me) }
+    app.w.t3 = mac.t3_state(app.t3_home)
+    app.t3_read_at = now
+    app.t3_wrote = false
+    let quiet = if app.w.t3 is .Working { threads } { threads == 0 } else { false }
+    // At work it writes all the time; a look now and then costs less.
+    if !quiet { forget_t3(mut app) }
+}
+
+priv fn forget_t3(mut app: App) needs { mac.Dispatch, Callbacks } {
+    if app.t3_wake is .Some(w) { w.end(Callbacks.close()) }
+    app.t3_wake = .None
 }
 
 /// Steps the rules and makes the assertions, the menu bar and the timer match.
@@ -233,7 +272,8 @@ priv fn perform(mut app: App, a: core.Action) needs { mac.Kit } {
 }
 
 pub fn problems(app: App) -> Vec<str> {
-    [p.clone() for p in [app.key_problem.clone(), app.file_problem.clone(), app.socket_problem.clone()] if !p.is_empty()]
+    let t3 = if app.w.t3 is .Unreadable { why } { "T3 Code's state can't be read: $why" } else { "" }
+    [p.clone() for p in [app.key_problem.clone(), app.file_problem.clone(), app.socket_problem.clone(), t3] if !p.is_empty()]
 }
 
 priv fn fill(mut app: App) needs { mac.Rt, mac.Kit } {
@@ -249,6 +289,12 @@ priv fn fill(mut app: App) needs { mac.Rt, mac.Kit } {
 pub fn home() -> str needs { std.sys.Env } {
     if std.sys.Env.var("COFFINATE_HOME") is .Some(dir) { return dir }
     std.path.join(std.sys.home_dir() ?? "/", "Library/Application Support/Coffinate")
+}
+
+/// T3 Code's data folder, `$COFFINATE_T3` in tests.
+pub fn t3_home() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("COFFINATE_T3") is .Some(dir) { return dir }
+    std.path.join(std.sys.home_dir() ?? "/", ".t3/userdata")
 }
 
 pub fn socket_path(home: str) -> str { std.path.join(home, "coffinate.sock") }

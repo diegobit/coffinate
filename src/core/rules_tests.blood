@@ -540,3 +540,14 @@ test "a clock set back doesn't freeze the idle count" {
     w.idle = 300
     assert step(mut st, set, w) == [Action.LockScreen]
 }
+
+test "T3 Code is read again only when something can have changed" {
+    let quiet = T3.Working { threads: 0 }
+    assert t3_due(quiet, 1000, false, true) == .None
+    assert t3_due(quiet, 1000, true, false) == .Some(1020)
+    assert t3_due(quiet, 1000, false, false) == .Some(1060)
+    assert t3_due(.Working { threads: 1 }, 1000, false, false) == .Some(1060)
+    assert t3_due(.Stopped, 1000, false, false) == .Some(1300)
+    assert t3_due(.Unreadable { why: "x" }, 1000, false, false) == .Some(1300)
+    assert t3_due(.Absent, 1000, false, false) == .None
+}
