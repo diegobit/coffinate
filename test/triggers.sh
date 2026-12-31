@@ -13,6 +13,9 @@ kinds() { part=kinds; begin '{"t3":false}'
   open_new "A number of displays is in use"
   d do "select trigger_field_0 At least" "type trigger_field_1 1" "click trigger_builder_submit" >/dev/null
   is displays "$(line)" "Awake: trigger At least 1 display"
+  is "active trigger checked in menu" "$(d do menu | grep -c '^\[x\] Trigger: At least 1 display$')" 1
+  d do "pick Trigger: At least 1 display" >/dev/null
+  is "clicking active trigger mutes it" "$(d held)" "$none"
   d do "click trigger_on_0" >/dev/null; is "turned off" "$(d held)" "$none"
   d do "click trigger_remove_0" >/dev/null; is removed "$(grep -c '"triggers": \[\]' $root/kinds/home/settings.json)" 1
 

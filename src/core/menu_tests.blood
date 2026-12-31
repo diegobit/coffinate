@@ -58,8 +58,8 @@ test "the menu during a session shows its end and offers more time" {
     let w = World { now: 1798660800, offset: 3600 }
     start_default(mut st, set, w)
     let items = menu(st, set, w, Extras { problems: ["no luck"] })
-    assert titles(items) == "Awake for 2 h, until 23:00|⚠︎ no luck|-|Turn Off|Keep Awake for 2 h|Keep Awake While OpenCode Works|Keep Awake|Extend by|-|Quick Settings|Settings…|-|Quit Coffinate"
-    assert items[4].on && items[4].choice == .Some(.EndSession)
+    assert titles(items) == "Awake for 2 h, until 23:00|⚠︎ no luck|-|Keep Awake for 2 h|Keep Awake While OpenCode Works|-|Keep Awake|Extend by|Turn Off|-|Quick Settings|Settings…|-|Quit Coffinate"
+    assert items[3].on && items[3].choice == .Some(.EndSession)
     assert bar_title(st, set, w) == "2:00"
     assert bar_title(st, Settings { show_time: false }, w) == ""
 }
@@ -73,21 +73,36 @@ test "active session item shows exact remaining duration and deselects only the 
     let items = menu(st, set, w, Extras {})
     let sess = [i.clone() for i in items if i.title == "Keep Awake for 45 min"]
     assert sess.len() == 1 && sess[0].on && sess[0].choice == .Some(.EndSession)
+    let t3_row = [i.clone() for i in items if i.title == "Keep Awake While T3 Code Works (3 threads)"]
+    assert t3_row.len() == 1 && t3_row[0].on
     stop_session(mut st)
     assert st.session.is_none()
     assert !st.t3_muted
     assert wanted(st, set, w) == Wanted { system: true, display: false }
 }
 
-test "several reasons are listed" {
+test "every active source (trigger, hook, hold, app session) appears checked and deselects independently" {
     let st = State {}
-    let set = Settings {}
-    let w = World { now: 1798660800, t3: .Working { threads: 2 } }
+    let set = add_trigger(Settings { opencode: false }, .App { id: "com.openai.chat", name: "ChatGPT" })
+    let w = World { now: 1798660800, t3: .Working { threads: 2 }, apps: ["com.apple.Safari", "com.openai.chat"] }
+    start(mut st, set, w, .App { id: "com.apple.Safari", name: "Safari" })
     hold(mut st, Hold { name: "build", until: .Some(w.now + 720) })
+    agent_hook(mut st, "claude", "Claude Code", "s1", .Start, 0, w.now)
+    let _ = step(mut st, set, w)
     let items = menu(st, set, w, Extras {})
-    assert items[0].title == "Awake: T3 Code, 2 threads"
-    assert items[1].title == "   build, 12 min left"
-    assert items[2].title == "   T3 Code, 2 threads"
+    assert items[0].title == "Awake while Safari is open"
+    let checked = [i.clone() for i in items if i.on]
+    assert titles(checked) == "Keep Awake While Safari Is Open|Keep Awake While T3 Code Works (2 threads)|Trigger: ChatGPT open|Keep Awake While Claude Code Works|Hold: build (12 min left)"
+    assert checked[0].choice == .Some(.EndSession)
+    assert checked[2].choice == .Some(.MuteTrigger { name: "ChatGPT open" })
+    assert checked[3].choice == .Some(.MuteHook { agent: "claude" })
+    assert checked[4].choice == .Some(.ReleaseHold { name: "build" })
+    mute_trigger(mut st, "ChatGPT open")
+    mute_hook(mut st, "claude")
+    let _ = release(mut st, "build")
+    let _ = step(mut st, set, w)
+    let remaining = [i.clone() for i in menu(st, set, w, Extras {}) if i.on]
+    assert titles(remaining) == "Keep Awake While Safari Is Open|Keep Awake While T3 Code Works (2 threads)"
 }
 
 test "a held-back Mac says why" {

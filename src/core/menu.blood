@@ -14,6 +14,12 @@ pub enum Choice {
     Extend { minutes: i64 }
     /// Ends only the manual session, leaving agents, holds and triggers untouched.
     EndSession
+    /// Mutes a single active trigger until its conditions lapse.
+    MuteTrigger { name: str }
+    /// Mutes active hook turns for one CLI coding agent until its next prompt.
+    MuteHook { agent: str }
+    /// Releases a single active CLI hold.
+    ReleaseHold { name: str }
     TurnOff
     /// Semantic preference edit applied onto current settings.
     Edit { pref: Preference }
@@ -111,25 +117,58 @@ pub fn bar_title(st: State, set: Settings, w: World) -> str {
 pub fn menu(st: State, set: Settings, w: World, extras: Extras) -> Vec<Item> {
     let out: Vec<Item> = [note(headline(st, set, w))]
     let all = reasons(st, set, w)
-    if all.len() > 1 { for r in all { out.push(note("   ${describe(r, w)}")) } }
     if all.is_empty() && held_back(set, w).is_none() {
         let watching = watching_note(st, set, w)
         if !watching.is_empty() { out.push(note("   $watching")) }
     }
     for p in extras.problems { out.push(note("⚠︎ $p")) }
     out.push(line())
-    if all.len() > 0 { out.push(pick("Turn Off", .TurnOff)) }
+
+    // Active & quick keep-awake rows: every active source appears checked and can be deselected
+    // independently without turning off the others.
     out.push(session_item(st, set, w))
-    out.push(quick_agent_item(st, set, w))
+    let primary_agent = preferred_quick_agent(set, w)
+    out.push(agent_row(st, set, w, primary_agent, all))
+    let other_agent = if primary_agent == "opencode" { "t3" } else { "opencode" }
+    if has_agent_reason(all, other_agent) {
+        out.push(agent_row(st, set, w, other_agent, all))
+    }
+    for item in active_extra_items(st, w, all) { out.push(item.clone()) }
+
+    if all.len() > 0 { out.push(line()) }
     out.push(submenu("Keep Awake", start_items(st, set)))
     let ends = if st.session is .Some(s) { s.until is .At { .. } } else { false }
     if ends { out.push(submenu("Extend by", [pick(long_left(m * MINUTE), .Extend { minutes: m }) for m in LENGTHS])) }
+    if all.len() > 0 { out.push(pick("Turn Off", .TurnOff)) }
     out.push(line())
     out.push(submenu("Quick Settings", quick_items(set)))
     out.push(Item { title: "Settings…", choice: .Some(.OpenSettings { tab: .None }), key: "," })
     out.push(line())
     out.push(pick("Quit Coffinate", .Quit))
     out
+}
+
+priv fn has_agent_reason(all: Vec<Reason>, agent: str) -> bool {
+    for r in all {
+        if agent == "t3" && r.kind is .T3 { return true }
+        if agent == "opencode" && r.kind is .OpenCode { return true }
+    }
+    false
+}
+
+priv fn agent_detail(all: Vec<Reason>, agent: str, w: World) -> str {
+    let is_t3 = agent == "t3"
+    if !has_agent_reason(all, agent) { return "" }
+    let state = if is_t3 { w.t3 } else { w.opencode }
+    match state {
+        .Working { threads } => {
+            if threads == 0 { " (just finished)" }
+            else if threads < 0 { " (working)" }
+            else if threads == 1 { if is_t3 { " (1 thread)" } else { " (1 session)" } }
+            else { if is_t3 { " ($threads threads)" } else { " ($threads sessions)" } }
+        }
+        _ => ""
+    }
 }
 
 priv fn agent_item(move title: str, agent: str, enabled: bool, muted: bool) -> Item {
@@ -140,13 +179,56 @@ priv fn agent_item(move title: str, agent: str, enabled: bool, muted: bool) -> I
     toggle(move title, enabled, move pref)
 }
 
-priv fn quick_agent_item(st: State, set: Settings, w: World) -> Item {
-    let agent = preferred_quick_agent(set, w)
+priv fn agent_row(st: State, set: Settings, w: World, agent: str, all: Vec<Reason>) -> Item {
+    let detail = agent_detail(all, agent, w)
     if agent == "opencode" {
-        agent_item("Keep Awake While OpenCode Works", "opencode", set.opencode, st.opencode_muted)
+        agent_item("Keep Awake While OpenCode Works$detail", "opencode", set.opencode, st.opencode_muted)
     } else {
-        agent_item("Keep Awake While T3 Code Works", "t3", set.t3, st.t3_muted)
+        agent_item("Keep Awake While T3 Code Works$detail", "t3", set.t3, st.t3_muted)
     }
+}
+
+/// Interactive checked rows for any active triggers, CLI agent hooks, or terminal holds.
+priv fn active_extra_items(st: State, w: World, all: Vec<Reason>) -> Vec<Item> {
+    let out: Vec<Item> = []
+    // Active triggers
+    for r in all {
+        if r.kind is .Trigger {
+            out.push(Item { title: "Trigger: ${r.name}", choice: .Some(.MuteTrigger { name: r.name.clone() }), on: true })
+        }
+    }
+    // Active CLI agent hooks (Claude Code, Codex, ...)
+    let seen_hooks: Vec<str> = []
+    for t in st.agents {
+        if !t.muted && !t.paused && t.until > w.now && !seen_hooks.contains(t.agent) {
+            seen_hooks.push(t.agent.clone())
+            let count: i64 = 0
+            for o in st.agents {
+                if o.agent == t.agent && !o.muted && !o.paused && o.until > w.now { count += 1 }
+            }
+            let suffix = if count == 1 { "" } else { " ($count sessions)" }
+            out.push(Item { title: "Keep Awake While ${t.label} Works$suffix", choice: .Some(.MuteHook { agent: t.agent.clone() }), on: true })
+        }
+    }
+    for g in st.agent_grace {
+        if !seen_hooks.contains(g.agent) {
+            for r in all {
+                if r.kind is .Hook && r.name == "${g.label} just finished" {
+                    seen_hooks.push(g.agent.clone())
+                    out.push(Item { title: "Keep Awake While ${g.label} Works (just finished)", choice: .Some(.MuteHook { agent: g.agent.clone() }), on: true })
+                    break
+                }
+            }
+        }
+    }
+    // Active CLI holds / commands
+    for r in all {
+        if r.kind is .Hold {
+            let suffix = match r.until { .Some(at) => " (${long_left(at - w.now)} left)", .None => "" }
+            out.push(Item { title: "Hold: ${r.name}$suffix", choice: .Some(.ReleaseHold { name: r.name.clone() }), on: true })
+        }
+    }
+    out
 }
 
 /// Picks the agent for the top-level quick toggle: last toggled/configured, else the enabled or

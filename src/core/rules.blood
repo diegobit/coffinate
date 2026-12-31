@@ -266,6 +266,18 @@ pub fn extend(mut st: State, seconds: i64, now: i64) -> bool {
 /// Ends only the manual session, leaving background watchers (agents, triggers, holds) running.
 pub fn stop_session(mut st: State) { st.session = .None }
 
+/// Mutes a single active trigger until its conditions lapse and match again.
+pub fn mute_trigger(mut st: State, name: str) {
+    st.active.retain { n => n != name }
+    if !st.muted.contains(name) { st.muted.push(name.clone()) }
+}
+
+/// Mutes active hook turns and grace for one CLI agent until its next prompt starts.
+pub fn mute_hook(mut st: State, agent: str) {
+    st.agent_grace.retain { g => g.agent != agent }
+    for i in 0..st.agents.len() { if st.agents[i].agent == agent { st.agents[i].muted = true } }
+}
+
 /// Ends the session and the holds. What runs by itself (T3 Code, triggers) stays off until its
 /// cause has lapsed once, or it would turn straight back on.
 pub fn turn_off(mut st: State, w: World) {
