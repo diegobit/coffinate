@@ -1,17 +1,273 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <defs>
-    <linearGradient id="night" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b2f63"/><stop offset="1" stop-color="#15122b"/></linearGradient>
-    <linearGradient id="wood" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#a8683a"/><stop offset="1" stop-color="#6d3d1f"/></linearGradient>
-    <radialGradient id="glow" cx="0.5" cy="0.42" r="0.62"><stop offset="0" stop-color="#fff3b8"/><stop offset="0.55" stop-color="#ffc64d"/><stop offset="1" stop-color="#e07b1e"/></radialGradient>
-    <radialGradient id="halo" cx="0.5" cy="0.5" r="0.5"><stop offset="0" stop-color="#ffc64d" stop-opacity="0.45"/><stop offset="1" stop-color="#ffc64d" stop-opacity="0"/></radialGradient>
+    <!-- Exact Apple macOS Big Sur / Sonoma / Sequoia continuous-curve squircle (824x824 centered at 512,512) -->
+    <clipPath id="squircle-clip">
+      <path d="M 512.00 100.00 C 738.19 100.00, 815.89 100.17, 869.86 154.14 C 923.83 208.11, 924.00 285.81, 924.00 512.00 C 924.00 738.19, 923.83 815.89, 869.86 869.86 C 815.89 923.83, 738.19 924.00, 512.00 924.00 C 285.81 924.00, 208.11 923.83, 154.14 869.86 C 100.17 815.89, 100.00 738.19, 100.00 512.00 C 100.00 285.81, 100.17 208.11, 154.14 154.14 C 208.11 100.17, 285.81 100.00, 512.00 100.00 Z"/>
+    </clipPath>
+
+    <!-- Interior cavity clip for soft eye aura and top recess shadow -->
+    <clipPath id="cavity-clip">
+      <path d="M312 268 H416 L484 378 L434 734 H294 L244 378 Z"/>
+    </clipPath>
+
+    <!-- Clip for lid inner wood & reflected bounce light -->
+    <clipPath id="lid-face-clip">
+      <path d="M582 254 H718 L802 388 L742 768 H558 L498 388 Z"/>
+    </clipPath>
+
+    <!-- Rich deep oxblood-plum background (holds clear identity on dark Docks without losing nocturnal mood) -->
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2b0b15"/>
+      <stop offset="48%" stop-color="#18050d"/>
+      <stop offset="100%" stop-color="#100309"/>
+    </linearGradient>
+
+    <!-- Subtle Apple-HIG glass top sheen + gentle bottom grounding -->
+    <linearGradient id="squircle-sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffd4dc" stop-opacity="0.09"/>
+      <stop offset="12%" stop-color="#ffffff" stop-opacity="0.01"/>
+      <stop offset="86%" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0.16"/>
+    </linearGradient>
+
+    <!-- Luminous all-around continuous squircle rim (crisp on dark Docks, refined on light wallpapers) -->
+    <linearGradient id="squircle-rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffc4ce" stop-opacity="0.30"/>
+      <stop offset="40%" stop-color="#b8384a" stop-opacity="0.18"/>
+      <stop offset="82%" stop-color="#cf586a" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#f09aa8" stop-opacity="0.18"/>
+    </linearGradient>
+
+    <!-- Broad atmospheric blood-crimson glow radiating across the tile background -->
+    <radialGradient id="crimson-aura" cx="0.38" cy="0.48" r="0.68">
+      <stop offset="0%" stop-color="#ee1d2f" stop-opacity="0.58"/>
+      <stop offset="32%" stop-color="#b30c1f" stop-opacity="0.34"/>
+      <stop offset="64%" stop-color="#5c0614" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Softer warm amber-crimson banner-style bounce behind the open coffin (outside any drop shadow!) -->
+    <radialGradient id="coffin-bounce" cx="0.37" cy="0.47" r="0.38">
+      <stop offset="0%" stop-color="#ff7a2e" stop-opacity="0.52"/>
+      <stop offset="48%" stop-color="#df1e28" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Coffin outer mahogany casing -->
+    <linearGradient id="box-wood" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#b86234"/>
+      <stop offset="45%" stop-color="#833f1f"/>
+      <stop offset="100%" stop-color="#4b1f0e"/>
+    </linearGradient>
+
+    <!-- Subtle top chamfer catchlight on coffin outer wood -->
+    <linearGradient id="box-chamfer" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f2b884" stop-opacity="0.50"/>
+      <stop offset="22%" stop-color="#d47a46" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#240b04" stop-opacity="0.35"/>
+    </linearGradient>
+
+    <!-- Luminous inner crimson-to-warm-gold bevel rim (the physical light source of the open coffin) -->
+    <linearGradient id="ember-rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffd978"/>
+      <stop offset="18%" stop-color="#ff8c34"/>
+      <stop offset="56%" stop-color="#e3222b"/>
+      <stop offset="100%" stop-color="#9e0e1e"/>
+    </linearGradient>
+
+    <!-- Single clean deep velvet-black cavity gradient (zero stacked low-alpha banding!) -->
+    <linearGradient id="cavity-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#140206"/>
+      <stop offset="45%" stop-color="#180308"/>
+      <stop offset="100%" stop-color="#070002"/>
+    </linearGradient>
+
+    <!-- Subtle top-lip inner recess shadow -->
+    <linearGradient id="cavity-top-shadow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.65"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Single clean smooth crimson eye glow inside the dark cavity -->
+    <radialGradient id="eye-cavity-glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0%" stop-color="#ff1c34" stop-opacity="0.36"/>
+      <stop offset="55%" stop-color="#b8081e" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Sleek predator crimson eye gradient -->
+    <linearGradient id="eye-red" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ff6670"/>
+      <stop offset="46%" stop-color="#ff182e"/>
+      <stop offset="100%" stop-color="#b50618"/>
+    </linearGradient>
+
+    <!-- Carved mahogany leaning lid -->
+    <linearGradient id="lid-wood" x1="0.10" y1="0" x2="0.95" y2="1">
+      <stop offset="0%" stop-color="#bd703d"/>
+      <stop offset="44%" stop-color="#874522"/>
+      <stop offset="100%" stop-color="#4c2110"/>
+    </linearGradient>
+
+    <!-- Recessed carved inner wood panel on the lid for tactile Big Sur/Sequoia depth -->
+    <linearGradient id="lid-panel" x1="0.10" y1="0" x2="0.90" y2="1">
+      <stop offset="0%" stop-color="#9e562b"/>
+      <stop offset="52%" stop-color="#763a1b"/>
+      <stop offset="100%" stop-color="#451d0e"/>
+    </linearGradient>
+
+    <!-- Warm amber-crimson reflected bounce light on the lid's left edge facing the open coffin -->
+    <linearGradient id="lid-bounce" x1="0" y1="0.4" x2="1" y2="0.45">
+      <stop offset="0%" stop-color="#ff7a38" stop-opacity="0.58"/>
+      <stop offset="16%" stop-color="#e82e2a" stop-opacity="0.22"/>
+      <stop offset="38%" stop-color="#e82e2a" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Lid upper-left chamfer highlight / lower-right shade -->
+    <linearGradient id="lid-bevel-edge" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f7c894" stop-opacity="0.52"/>
+      <stop offset="32%" stop-color="#c47846" stop-opacity="0.10"/>
+      <stop offset="72%" stop-color="#2a0f06" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#1a0803" stop-opacity="0.56"/>
+    </linearGradient>
+
+    <!-- Sculpted inlaid antique-gold cross gradient -->
+    <linearGradient id="cross-gold" x1="0.15" y1="0" x2="0.85" y2="1">
+      <stop offset="0%" stop-color="#fff6db"/>
+      <stop offset="46%" stop-color="#f4d08c"/>
+      <stop offset="86%" stop-color="#cf9b50"/>
+      <stop offset="100%" stop-color="#b07c36"/>
+    </linearGradient>
+
+    <!-- Upper-left metallic highlight catch on the cross -->
+    <linearGradient id="cross-rim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.72"/>
+      <stop offset="45%" stop-color="#ffe7b0" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#5e3710" stop-opacity="0.55"/>
+    </linearGradient>
+
+    <!-- Standalone shadow-caster filters (NEVER wrap illustrated gradient groups in filters -> zero 8-bit banding!) -->
+    <filter id="icon-shadow" x="-8%" y="-6%" width="116%" height="118%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000000" flood-opacity="0.28"/>
+    </filter>
+    <filter id="soft-blur-22" x="-30%" y="-25%" width="160%" height="150%">
+      <feGaussianBlur stdDeviation="20"/>
+    </filter>
+    <filter id="soft-blur-16" x="-30%" y="-25%" width="160%" height="150%">
+      <feGaussianBlur stdDeviation="15"/>
+    </filter>
+    <filter id="eye-bloom" x="-80%" y="-140%" width="260%" height="380%">
+      <feGaussianBlur stdDeviation="8" result="b1"/>
+      <feGaussianBlur stdDeviation="2.5" result="b2"/>
+      <feMerge>
+        <feMergeNode in="b1"/>
+        <feMergeNode in="b2"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="cross-drop" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="4.5"/>
+    </filter>
   </defs>
-  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#night)"/>
-  <ellipse cx="400" cy="500" rx="330" ry="390" fill="url(#halo)"/>
-  <!-- the box, lit from inside -->
-  <path d="M322 236h156l98 148-70 414H294l-70-414z" fill="url(#glow)" stroke="url(#wood)" stroke-width="38" stroke-linejoin="round"/>
-  <!-- the lid, leaning aside -->
-  <g transform="rotate(13 660 540)">
-    <path d="M588 262h148l92 142-66 394H562l-66-394z" fill="url(#wood)" stroke="#4d2a14" stroke-width="16" stroke-linejoin="round"/>
-    <path d="M662 372v230M590 446h144" fill="none" stroke="#f3d9a4" stroke-width="34" stroke-linecap="round"/>
+
+  <!-- Subtle Apple-HIG outer drop shadow on true continuous squircle -->
+  <path d="M 512.00 100.00 C 738.19 100.00, 815.89 100.17, 869.86 154.14 C 923.83 208.11, 924.00 285.81, 924.00 512.00 C 924.00 738.19, 923.83 815.89, 869.86 869.86 C 815.89 923.83, 738.19 924.00, 512.00 924.00 C 285.81 924.00, 208.11 923.83, 154.14 869.86 C 100.17 815.89, 100.00 738.19, 100.00 512.00 C 100.00 285.81, 100.17 208.11, 154.14 154.14 C 208.11 100.17, 285.81 100.00, 512.00 100.00 Z"
+        fill="#100309" filter="url(#icon-shadow)"/>
+
+  <!-- Everything strictly clipped inside the continuous Apple macOS squircle -->
+  <g clip-path="url(#squircle-clip)">
+    <!-- Rich oxblood-plum nocturnal background -->
+    <rect x="100" y="100" width="824" height="824" fill="url(#bg-grad)"/>
+    <!-- Broad crimson atmosphere + soft warm banner-style glow behind the coffin -->
+    <rect x="100" y="100" width="824" height="824" fill="url(#crimson-aura)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#coffin-bounce)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#squircle-sheen)"/>
+
+    <!-- ═══ STANDALONE COFFIN DROP SHADOW (Outside artwork -> zero gradient banding!) ═══ -->
+    <path d="M290 228 H438 L526 370 L464 778 H264 L202 370 Z"
+          fill="#000000" opacity="0.62" transform="translate(-6, 18)" filter="url(#soft-blur-22)"/>
+
+    <!-- ═══ OPEN COFFIN BOX (Crisp, unfiltered smooth gradients!) ═══ -->
+    <!-- Outer mahogany frame -->
+    <path d="M290 228 H438 L526 370 L464 778 H264 L202 370 Z"
+          fill="url(#box-wood)" stroke="#381509" stroke-width="8" stroke-linejoin="round"/>
+    <!-- Subtle top-edge chamfer highlight on the outer wood frame -->
+    <path d="M294 233 H434 L520 370 L460 773 H268 L208 370 Z"
+          fill="none" stroke="url(#box-chamfer)" stroke-width="4" stroke-linejoin="round"/>
+
+    <!-- Glowing crimson-to-gold inner bevel rim (true light source) -->
+    <path d="M303 250 H425 L503 374 L447 752 H281 L225 374 Z"
+          fill="url(#ember-rim)"/>
+
+    <!-- Crisp bright warm-gold lip edge catch (bold enough to survive downscaling cleanly) -->
+    <path d="M312 268 H416 L484 378 L434 734 H294 L244 378 Z"
+          fill="url(#cavity-bg)" stroke="#ffd670" stroke-width="7" stroke-linejoin="round"/>
+
+    <!-- Cavity interior shading & single smooth red eye-bloom clipped inside cavity -->
+    <g clip-path="url(#cavity-clip)">
+      <!-- Subtle top inner wall recess shadow only (no blotchy bottom stripe!) -->
+      <rect x="235" y="262" width="260" height="78" fill="url(#cavity-top-shadow)"/>
+      <!-- Single wide smooth crimson aura cast by the glowing eyes -->
+      <ellipse cx="364" cy="402" rx="112" ry="62" fill="url(#eye-cavity-glow)"/>
+    </g>
+
+    <!-- ═══ SLEEK PREDATOR VAMPIRE EYES (Sharp brow angle, glowing crimson + crisp gold pinpoints!) ═══ -->
+    <g filter="url(#eye-bloom)">
+      <!-- Left eye -->
+      <path d="M276 392 C304 381 334 388 354 410 C328 417 299 412 276 392 Z" fill="url(#eye-red)"/>
+      <circle cx="320" cy="401" r="4.8" fill="#fff5cc"/>
+      <!-- Right eye -->
+      <path d="M452 392 C424 381 394 388 374 410 C400 417 429 412 452 392 Z" fill="url(#eye-red)"/>
+      <circle cx="408" cy="401" r="4.8" fill="#fff5cc"/>
+    </g>
+
+    <!-- ═══ STANDALONE LID DROP SHADOW (Outside lid artwork -> silky gradients!) ═══ -->
+    <g transform="rotate(10.5 648 524)">
+      <path d="M582 254 H718 L802 388 L742 768 H558 L498 388 Z"
+            fill="#000000" opacity="0.68" transform="translate(-16, 16)" filter="url(#soft-blur-16)"/>
+    </g>
+
+    <!-- ═══ SCULPTED LEANING MAHOGANY LID (Connected 3D wood edge, bounce light, inlaid gold cross!) ═══ -->
+    <g transform="rotate(10.5 648 524)">
+      <!-- Properly connected 3D wooden left-and-bottom thickness bevel (ZERO corner stair-step notch!) -->
+      <path d="M582 254 L569 262 L485 394 L545 776 L558 768 L498 388 Z" fill="#321409"/>
+      <path d="M485 394 L545 776 L730 776 L742 768 L558 768 L498 388 Z" fill="#230d05"/>
+
+      <!-- Main carved mahogany lid face -->
+      <path d="M582 254 H718 L802 388 L742 768 H558 L498 388 Z"
+            fill="url(#lid-wood)" stroke="#38170b" stroke-width="7" stroke-linejoin="round"/>
+
+      <!-- Recessed carved inner wood panel (distinct tactile Big Sur bevel contrast) -->
+      <path d="M600 282 H700 L772 394 L720 740 H580 L528 394 Z"
+            fill="url(#lid-panel)" stroke="#3c180a" stroke-width="4" stroke-linejoin="round"/>
+      <!-- Subtle top-left bevel catchlight on the recessed panel -->
+      <path d="M530 394 L600 282 H700"
+            fill="none" stroke="#e8a774" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.32"/>
+
+      <!-- Warm crimson-amber bounce light reflected from the open coffin onto the lid's left wood edge! -->
+      <g clip-path="url(#lid-face-clip)">
+        <rect x="492" y="248" width="160" height="526" fill="url(#lid-bounce)"/>
+      </g>
+
+      <!-- Outer bevel catchlight around the carved lid rim -->
+      <path d="M586 260 H714 L795 389 L737 762 H563 L505 389 Z"
+            fill="none" stroke="url(#lid-bevel-edge)" stroke-width="5" stroke-linejoin="round"/>
+
+      <!-- Sculpted inlaid antique-gold cross (crisp beveled architectural geometry, zero plastic round caps!) -->
+      <!-- Standalone soft cross shadow -->
+      <path d="M636 376 H664 Q670 376 670 382 V430 H718 Q724 430 724 436 V464 Q724 470 718 470 H670 V594 Q670 600 664 600 H636 Q630 600 630 594 V470 H582 Q576 470 576 464 V436 Q576 430 582 430 H630 V382 Q630 376 636 376 Z"
+            fill="#1f0a03" opacity="0.62" transform="translate(0, 6)" filter="url(#cross-drop)"/>
+      <!-- Main antique gold cross body -->
+      <path d="M636 376 H664 Q670 376 670 382 V430 H718 Q724 430 724 436 V464 Q724 470 718 470 H670 V594 Q670 600 664 600 H636 Q630 600 630 594 V470 H582 Q576 470 576 464 V436 Q576 430 582 430 H630 V382 Q630 376 636 376 Z"
+            fill="url(#cross-gold)" stroke="url(#cross-rim)" stroke-width="3.5" stroke-linejoin="round"/>
+      <!-- Subtle central chamfer facet sheen along vertical & horizontal cross arms -->
+      <path d="M636 382 H664 V434 H718 V447 H650 V594 H636 V447 H582 V434 H636 Z"
+            fill="#ffffff" opacity="0.16"/>
+    </g>
+
+    <!-- Crisp luminous continuous-curve inner rim border (visible on dark Docks, refined on white!) -->
+    <path d="M 512.00 102.00 C 737.09 102.00, 814.41 102.17, 868.12 155.88 C 921.83 209.59, 922.00 286.91, 922.00 512.00 C 922.00 737.09, 921.83 814.41, 868.12 868.12 C 814.41 921.83, 737.09 922.00, 512.00 922.00 C 286.91 922.00, 209.59 921.83, 155.88 868.12 C 102.17 814.41, 102.00 737.09, 102.00 512.00 C 102.00 286.91, 102.17 209.59, 155.88 155.88 C 209.59 102.17, 286.91 102.00, 512.00 102.00 Z"
+          fill="none" stroke="url(#squircle-rim)" stroke-width="5"/>
   </g>
 </svg>

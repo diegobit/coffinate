@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- Optically tuned small-size Coffinate icon (16px & 32px): bolder luminous rim, two crisp separated red eyes, bold cross -->
+  <defs>
+    <clipPath id="squircle-clip">
+      <path d="M 512.00 100.00 C 738.19 100.00, 815.89 100.17, 869.86 154.14 C 923.83 208.11, 924.00 285.81, 924.00 512.00 C 924.00 738.19, 923.83 815.89, 869.86 869.86 C 815.89 923.83, 738.19 924.00, 512.00 924.00 C 285.81 924.00, 208.11 923.83, 154.14 869.86 C 100.17 815.89, 100.00 738.19, 100.00 512.00 C 100.00 285.81, 100.17 208.11, 154.14 154.14 C 208.11 100.17, 285.81 100.00, 512.00 100.00 Z"/>
+    </clipPath>
+    <linearGradient id="bg-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#300d18"/>
+      <stop offset="55%" stop-color="#1b060f"/>
+      <stop offset="100%" stop-color="#13040b"/>
+    </linearGradient>
+    <radialGradient id="crimson-aura" cx="0.38" cy="0.50" r="0.72">
+      <stop offset="0%" stop-color="#f52234" stop-opacity="0.62"/>
+      <stop offset="50%" stop-color="#9e0a1c" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rim-small" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffe082"/>
+      <stop offset="40%" stop-color="#ff6a2b"/>
+      <stop offset="100%" stop-color="#eb2230"/>
+    </linearGradient>
+    <linearGradient id="lid-small" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#c47440"/>
+      <stop offset="100%" stop-color="#693017"/>
+    </linearGradient>
+    <linearGradient id="squircle-rim" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffcad2" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#f28c9c" stop-opacity="0.24"/>
+    </linearGradient>
+  </defs>
+
+  <g clip-path="url(#squircle-clip)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#bg-grad)"/>
+    <rect x="100" y="100" width="824" height="824" fill="url(#crimson-aura)"/>
+
+    <!-- Simplified bold open coffin with strong unified luminous rim (survives 16px cleanly!) -->
+    <path d="M274 214 H444 L538 368 L472 794 H246 L180 368 Z"
+          fill="url(#rim-small)"/>
+    <path d="M300 264 H418 L488 378 L434 744 H284 L230 378 Z"
+          fill="#0a0104"/>
+
+    <!-- TWO clearly separated bright crimson-coral vampire eyes (no subpixel pupils that blur at 16px!) -->
+    <path d="M248 388 C278 372 316 382 340 416 C308 428 272 420 248 388 Z" fill="#ff3b4a"/>
+    <path d="M470 388 C440 372 402 382 378 416 C410 428 446 420 470 388 Z" fill="#ff3b4a"/>
+
+    <!-- Bold leaning lid + crisp bright cross -->
+    <g transform="rotate(10.5 660 524)">
+      <path d="M584 244 H734 L824 386 L760 780 H558 L494 386 Z"
+            fill="url(#lid-small)" stroke="#2b0e05" stroke-width="18" stroke-linejoin="round"/>
+      <path d="M636 368 H682 V428 H742 V474 H682 V616 H636 V474 H576 V428 H636 Z"
+            fill="#fff0be"/>
+    </g>
+
+    <path d="M 512.00 104.00 C 736.00 104.00, 812.90 104.17, 866.40 157.60 C 919.90 211.00, 920.00 288.00, 920.00 512.00 C 920.00 736.00, 919.90 812.90, 866.40 866.40 C 812.90 919.90, 736.00 920.00, 512.00 920.00 C 288.00 920.00, 211.00 919.90, 157.60 866.40 C 104.17 812.90, 104.00 736.00, 104.00 512.00 C 104.00 288.00, 104.17 211.00, 157.60 157.60 C 211.00 104.17, 288.00 104.00, 512.00 104.00 Z"
+          fill="none" stroke="url(#squircle-rim)" stroke-width="12"/>
+  </g>
+</svg>
