@@ -135,7 +135,7 @@ pub fn menu(st: State, set: Settings, w: World, extras: Extras) -> Vec<Item> {
     }
     for item in active_extra_items(st, w, all) { out.push(item.clone()) }
 
-    if all.len() > 0 { out.push(line()) }
+    out.push(line())
     out.push(submenu("Keep Awake", start_items(st, set)))
     let ends = if st.session is .Some(s) { s.until is .At { .. } } else { false }
     if ends { out.push(submenu("Extend by", [pick(long_left(m * MINUTE), .Extend { minutes: m }) for m in LENGTHS])) }

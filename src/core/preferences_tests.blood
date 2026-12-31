@@ -2,8 +2,8 @@ namespace core
 
 test "semantic preferences preserve unrelated settings" {
     let base = Settings { default_minutes: 60, display_sleep: true, battery_floor: 20, t3: false }
-    let next = apply_preference(base, .ShowTime { on: false })
-    assert !next.show_time && next.default_minutes == 60 && next.display_sleep && next.battery_floor == 20 && !next.t3
+    let next = apply_preference(base, .ShowTime { on: true })
+    assert next.show_time && next.default_minutes == 60 && next.display_sleep && next.battery_floor == 20 && !next.t3
     // Concurrent edits compose cleanly without clobbering each other.
     let both = apply_preference(apply_preference(base, .DisplaySleep { on: false }), .DefaultMinutes { minutes: 240 })
     assert !both.display_sleep && both.default_minutes == 240
