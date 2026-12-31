@@ -24,18 +24,18 @@ pub fn Lid.ready(l: Lid) -> bool needs { std.sys.Fs } {
 }
 
 /// Turns sleep off, with the guard at its post first. Answers what went wrong, or nothing.
-pub fn Lid.awake(l: Lid) -> str needs { Rt, Kit, Sense, Proc, Me, std.sys.Fs, std.sys.Process } {
+pub fn Lid.awake(l: Lid) -> str needs { Rt, Kit, Sense, Proc, Me, std.sys.Clock, std.sys.Fs, std.sys.Process } {
     // Whoever turned it off decides when it comes back.
     if !l.marked() && l.sleep_off() { return "Another app already keeps the Mac awake with the lid closed" }
-    if !l.ready() { return "The closed lid needs lid/setup.sh first" }
+    if !l.ready() { return "Set up closed-lid mode in Settings → Sessions" }
     try { std.sys.Fs.write(mark(l), [])? } catch { _ => return "The closed lid's state couldn't be saved" }
     if !l.post_guard() {
         let _ = try std.sys.Fs.remove(mark(l))
-        return "The closed lid's guard doesn't start; run lid/setup.sh again"
+        return "The closed lid's guard doesn't start; repeat setup in Settings → Sessions"
     }
     if l.set(true) { return "" }
     let _ = l.restore()
-    "Sleep with the lid closed couldn't be turned off; run lid/setup.sh again"
+    "Sleep with the lid closed couldn't be turned off; repeat setup in Settings → Sessions"
 }
 
 /// Turns sleep back on if Coffinate turned it off; answers whether it is on again.
@@ -56,12 +56,20 @@ priv fn Lid.set(l: Lid, off: bool) -> bool needs { Rt, Kit, Sense, std.sys.Proce
     run(["/usr/bin/sudo", "-n", "/usr/bin/pmset", "-a", "disablesleep", value]).0 && sleep_disabled() == off
 }
 
-priv fn Lid.post_guard(l: Lid) -> bool needs { Proc, Me, std.sys.Process } {
+priv fn Lid.post_guard(l: Lid) -> bool needs { Proc, Me, std.sys.Clock, std.sys.Process } {
     if !l.fake.is_empty() { return run([l.fake.clone(), "guard"]).0 }
     let (ok, said) = run(["/bin/launchctl", "kickstart", "-p", "gui/${Me.uid()}/$LID_AGENT"])
     let words = said.trim().split(" ")
     let pid = number(words[words.len() - 1]) ?? 0
-    ok && started_at(pid).is_some()
+    if !ok || pid <= 1 { return false }
+    // kickstart may return while the pid still belongs to launchd's xpcproxy.
+    for delay in [0i64, 10, 20, 40, 80, 160, 320] {
+        if delay > 0 { std.sys.Clock.sleep(std.time.Duration { ns: delay * 1_000_000 }) }
+        if proc_parent_and_name(pid) is .Some(pair) {
+            if pair.1 == "coffinate" { return true }
+        }
+    }
+    false
 }
 
 /// Puts the Mac to sleep if its lid is closed: macOS decides that only when the lid moves.
@@ -76,6 +84,7 @@ pub fn Lid.sleep_if_shut(l: Lid) needs { Rt, Kit, Sense, Act, std.sys.Process } 
 /// Runs a short system tool; whether it succeeded, and its output.
 priv fn run(words: Vec<str>) -> (bool, str) needs { std.sys.Process } {
     let cmd = std.sys.argv_command(words)
+    cmd.stdout = .Capture
     std.sys.timeout(mut cmd, 5_000_000_000)
     try { (true, std.sys.Process.run(cmd)?.stdout) } catch { _ => (false, "") }
 }

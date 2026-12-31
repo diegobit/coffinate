@@ -154,3 +154,12 @@ pub fn ask_key(title: str, detail: str) -> KeyAnswer needs { Rt, Kit } {
     Rt.release(a)
     answer
 }
+
+pub fn confirm_setup(title: str, detail: str) -> bool needs { Rt, Kit } {
+    let a = alert(title, detail)
+    let _ = Kit.add_button(a, ns("Set Up…"))
+    let _ = Kit.add_button(a, ns("Cancel"))
+    let confirmed = Kit.run_modal(a) == OK
+    Rt.release(a)
+    confirmed
+}

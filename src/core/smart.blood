@@ -1,0 +1,65 @@
+/// Smart Sleep uses absolute deadlines. Repeated observations never extend an approval or launch.
+namespace core
+
+pub const WAKE_LEAD: i64 = 2 * MINUTE
+pub const BRIDGE: i64 = 3 * MINUTE
+pub const START_TIMEOUT: i64 = 5 * MINUTE
+pub const ANSWER_TIMEOUT: i64 = 30 * MINUTE
+
+pub fn waiting_only(w: World) -> bool { w.waiting_since > 0 && w.t3 == .Working { threads: 0 } }
+
+pub fn night_allowed(set: Settings, w: World) -> bool {
+    set.night_shift && w.plugged && !w.hot && held_back(set, w).is_none()
+}
+
+pub fn wake_target(set: Settings, w: World) -> i64 {
+    if night_allowed(set, w) && w.next_job > w.now + WAKE_LEAD { w.next_job - WAKE_LEAD } else { 0 }
+}
+
+pub fn step_smart(mut st: State, set: Settings, w: World) {
+    if waiting_only(w) { st.t3_busy_at = .None }
+    if w.waiting_since == 0 { st.dismissed_wait = 0 }
+    if !night_allowed(set, w) { st.starting_job = 0; st.recent_job = 0; return }
+    // Activity counts cannot identify a scheduled turn. Keep the bounded
+    // startup window even if an unrelated agent starts and stops in it.
+    if st.starting_job <= w.now { st.recent_job = std.num.max(st.recent_job, st.starting_job) }
+    st.recent_job = std.num.max(st.recent_job, w.recent_job)
+    if st.recent_job + START_TIMEOUT <= w.now || st.recent_job > w.now { st.recent_job = 0 }
+    // A future start can be cancelled without losing an earlier window.
+    st.starting_job = st.recent_job
+    if w.next_job > 0 && w.next_job <= w.now + BRIDGE && w.next_job + START_TIMEOUT > w.now {
+        st.starting_job = std.num.max(st.starting_job, w.next_job)
+    }
+}
+
+pub fn smart_reasons(mut out: Vec<Reason>, st: State, set: Settings, w: World) {
+    if night_allowed(set, w) && st.starting_job > 0 && st.starting_job > st.skipped_job && w.now < st.starting_job + START_TIMEOUT {
+        out.push(Reason { kind: .Night, name: "Scheduled run at ${clock(st.starting_job, w.offset)}", until: .Some(st.starting_job + START_TIMEOUT), display: false })
+    }
+    if !set.remote_wait || w.hot { return }
+    let end = w.waiting_since + ANSWER_TIMEOUT
+    if set.t3 && waiting_only(w) && w.waiting_since > st.dismissed_wait && end > w.now {
+        out.push(Reason { kind: .T3, name: "T3 Code waiting until ${clock(end, w.offset)}", until: .Some(end), display: false })
+    }
+    for t in st.agents {
+        let until = std.num.min(t.until, t.paused_at + ANSWER_TIMEOUT)
+        if t.paused && !t.muted && until > w.now {
+            out.push(Reason { kind: .Hook, name: "${t.label} waiting until ${clock(until, w.offset)}", until: .Some(until), display: false })
+        }
+    }
+}
+
+pub fn smart_times(mut times: Vec<i64>, st: State, set: Settings, w: World) {
+    if night_allowed(set, w) {
+        // Reconcile non-WAL schedules, clock jumps and a missed database notification.
+        times.push(w.now + (if st.starting_job > 0 { 5 } else { 60 }))
+        if w.next_job > w.now + BRIDGE { times.push(w.next_job - BRIDGE) }
+        if st.starting_job > 0 { times.push(st.starting_job + START_TIMEOUT) }
+    }
+    if set.remote_wait {
+        if w.waiting_since > 0 && w.waiting_since + ANSWER_TIMEOUT > w.now { times.push(w.waiting_since + ANSWER_TIMEOUT) }
+        for t in st.agents {
+            if t.paused && t.paused_at + ANSWER_TIMEOUT > w.now { times.push(std.num.min(t.until, t.paused_at + ANSWER_TIMEOUT)) }
+        }
+    }
+}

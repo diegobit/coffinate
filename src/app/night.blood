@@ -1,0 +1,69 @@
+namespace coffinate
+
+priv const WAKE_TOOL: str = "/Library/PrivilegedHelperTools/com.diegobit.coffinate.wake"
+
+priv fn night_ready() -> bool needs { std.sys.Fs } {
+    (std.sys.Fs.exists(WAKE_TOOL) ?? false) && (std.sys.Fs.exists("/etc/sudoers.d/coffinate-wake") ?? false)
+}
+
+priv fn read_jobs(mut app: App, now: i64, force: bool) needs { Mac } {
+    if !app.set.night_shift {
+        app.jobs_at = 0
+        app.next_job = 0
+        app.recent_job = 0
+        app.t3_schedule = (0, 0)
+        app.codex_schedule = (0, 0)
+        app.jobs_problem = ""
+        return
+    }
+    let period: i64 = if app.st.starting_job > 0 { 5 } else { 60 }
+    if !force && app.jobs_at > 0 && now >= app.jobs_at && now < app.jobs_at + period { return }
+    app.jobs_at = now
+    app.jobs_problem = ""
+    // A successful empty read clears a schedule. An unavailable database
+    // must not cancel an already armed wake, particularly just before sleep.
+    if !app.set.t3 || app.w.t3 is .Stopped {
+        app.t3_schedule = (0, 0)
+    } else if app.w.t3 is .Working { .. } {
+        if mac.t3_jobs(app.t3_home, now) is .Some(pair) { app.t3_schedule = pair }
+        else { app.jobs_problem = "T3 Code schedules unavailable" }
+    }
+    let base = if app.dry { app.home.clone() } else { std.sys.Env.var("CODEX_HOME") ?? std.path.join(std.sys.home_dir() ?? "/", ".codex") }
+    let db = std.path.join(base, "sqlite/codex.db")
+    if mac.app_assertions(["com.openai.codex"], app.assertions_fake).0.len() == 0 {
+        app.codex_schedule = (0, 0)
+    } else if mac.codex_jobs(db, now) is .Some(pair) { app.codex_schedule = pair }
+    else if app.codex_schedule.0 > 0 || (std.sys.Fs.exists(db) ?? false) { app.jobs_problem = "Codex schedules unavailable" }
+    app.next_job = 0
+    app.recent_job = 0
+    for pair in [app.t3_schedule, app.codex_schedule] {
+        if pair.0 > now && (app.next_job == 0 || pair.0 < app.next_job) { app.next_job = pair.0 }
+        app.recent_job = std.num.max(app.recent_job, pair.1)
+        if pair.0 <= now { app.recent_job = std.num.max(app.recent_job, pair.0) }
+    }
+}
+
+/// Zero cancels our event only. Reconcile on launch, including after an unclean exit.
+priv fn reconcile_wake(mut app: App, at: i64) needs { Mac } {
+    if app.wake_at < 0 && !app.set.night_shift { app.wake_at = 0 }
+    if app.wake_at == at && app.wake_problem.is_empty() { return }
+    if app.dry {
+        if at > 0 || app.wake_at > 0 { std.sys.Stdio.eprintln("night wake: $at") }
+    } else if night_ready() {
+        let cmd = std.sys.argv_command(["/usr/bin/sudo", "-n", WAKE_TOOL.clone(), "$at"])
+        std.sys.timeout(mut cmd, 2_000_000_000)
+        try { let _ = std.sys.Process.run(cmd)? } catch { _ => {
+            app.wake_problem = "Could not update scheduled wake"
+            app.w.scheduled_wake = 0
+            return
+        } }
+    } else if at > 0 {
+        app.wake_problem = "Set up scheduled wakes in AI Agents"
+        return
+    }
+    app.wake_problem = ""
+    app.wake_at = at
+    app.w.scheduled_wake = at
+}
+
+priv fn no_jobs() -> (i64, i64) { (0, 0) }

@@ -9,6 +9,7 @@ svc() { printf '{"pid":%s,"url":"http://127.0.0.1:49374","password":"secret"}\n'
 begin() { $d start COFFINATE_T3="$dir/no-t3" COFFINATE_OPENCODE="$oc" COFFINATE_ASSERTIONS="$af"; for _ in $(seq 40); do $d cli status >/dev/null && break; sleep 0.05; done; }
 hook() { printf '%s' "$2" | env -u T3CODE_THREAD_ID -u T3_THREAD_ID -u T3_ACP_MCP_NODE COFFINATE_HOME="$dir/home" COFFINATE_DRY_RUN=1 "${@:3}" "$PWD/../build/test/Coffinate.app/Contents/MacOS/coffinate" hook "$1"; }
 
+rm -f "$dir/home/claude/settings.json"
 mkdir -p "$dir/home" "$oc"; rm -f "$oc"/* "$af"
 echo '{"t3":false,"t3_grace_minutes":0}' >"$dir/home/settings.json"
 $d stop
@@ -116,9 +117,9 @@ is "codex active" "$(says)" "Awake: Codex"
 kill -9 $crashed; wait $crashed 2>/dev/null || true; sleep 0.3
 is "crash releases hook" "$(says)" "Sleeping normally"
 
-# Copy Hook Prompt button in Settings -> AI Agents (inline confirmation, no modal dialog)
-lbl=$($d do "pick Settings…" "tab AI Agents" "click copy_hook_claude" "control hook_copied_label" | grep '^LABEL hook_copied_label')
-is "copy prompt inline feedback" "$(printf '%s' "$lbl" | grep -c 'Copied Claude Code setup prompt')" 1
+# Connect button in Settings -> AI Agents (inline confirmation, no modal dialog)
+lbl=$($d do "pick Settings…" "tab AI Agents" "click connect_claude" "control hook_feedback_label" | grep '^LABEL hook_feedback_label')
+is "connect inline feedback" "$(printf '%s' "$lbl" | grep -c 'Hooks installed')" 1
 $d do "close-settings" >/dev/null
 
 kill $alive 2>/dev/null || true; exec 3<&-; $d stop; exit $bad

@@ -4,10 +4,11 @@
 
 # Coffinate 🩸⚰️
 
-**Keep your Mac awake while your coding agents work. Then let it sleep.**
+**Your Mac sleeps when your agents do.**
+
 A tiny macOS menu bar app written in [Blood](https://github.com/anomalyco/blood) that automatically tracks **T3 Code**, **OpenCode**, **Claude Code**, and **Codex**, alongside timed sessions, triggers, and closed-lid mode.
 
-*Coffin + `caffeinate`: lid open, awake; lid closed, it may sleep.* No network, no telemetry, ~0% CPU at rest.
+*Coffin + `caffeinate`: lid open, awake; lid closed, it may sleep.* Local decisions, no network, no telemetry.
 
 ## Install
 
@@ -33,15 +34,34 @@ Download `Coffinate-vX.Y.Z-arm64.zip` from [Releases](https://github.com/diegobi
 > ```
 > After an update, macOS re-asks for optional permissions (Accessibility, Location, Bluetooth) if you use pointer movement, Wi-Fi, or Bluetooth triggers.
 
-## Why Coffinate
+## Smart Sleep in 0.3
 
-- **Coding agents first.** Watches **T3 Code** and **OpenCode** directly via read-only SQLite counts (never reads chat titles or messages; uses `kqueue` file watches instead of polling). For **Claude Code** and **Codex**, open **Settings → AI Agents** and copy a one-click hook setup prompt wired to `coffinate hook`. When an agent waits for your answer, your Mac is free to sleep.
+Open **Settings → AI Agents**. Coffinate watches T3 Code and OpenCode through local, read-only SQLite queries. It uses file notifications while idle and checks periodically during work. It never needs a chat title, message or task prompt.
+
+For Claude Code and Codex, move the app to its permanent location and click **Connect**. Coffinate adds lifecycle commands to `~/.claude/settings.json` or `~/.codex/hooks.json`. It preserves other settings and hooks, follows symlinks, and reformats the JSON. Restart the agent and review any trust prompt. **Configured** means the entries are present. **Repair** updates old entries. **Disconnect** removes Coffinate’s commands. Silent turns expire after four hours without an event. A subsequent tool or model event can resume tracking.
+
+Two optional settings are off by default.
+
+- **Allow up to 30 minutes for remote approvals** keeps the Mac reachable when T3 or a connected CLI reports a pending request. Repeated observations of the same wait do not restart the clock. A fresh work signal resumes normal protection. OpenCode reports activity only.
+- **Wake for scheduled T3 Code and Codex tasks** enables Night Shift. Approve the one-time setup, leave Coffinate and the scheduling app running and connect the power adapter. The menu shows the next scheduled wake. `coffinate status --json` exposes it as `next_wake` in Unix seconds, or zero when none is scheduled.
+
+### Night Shift (experimental)
+
+Coffinate asks macOS for one wake two minutes before the earliest local task. Within three minutes of a start it keeps the system awake with the display free to sleep. Each start stays protected until five minutes after its scheduled time. An unrelated session cannot end that window early. Normal agent tracking keeps longer work awake. Connect Codex hooks for work that extends beyond that window.
+
+T3 detection must be enabled for T3 schedules. Codex Desktop uses the local automation database. Webhooks without a next run and cloud-only tasks do not trigger wakes. The database formats are private and may change. Schedule changes take effect when Coffinate next reads them while awake. It cannot observe changes while asleep, so unplugging a sleeping Mac may still leave one wake pending. Wake requests are best effort, especially with a closed lid. They do not boot a powered-off Mac, unlock a session or start an agent.
+
+The native wake helper lives in `/Library/PrivilegedHelperTools/com.diegobit.coffinate.wake`. A dedicated sudoers rule lets your account call it with a Unix timestamp or zero to cancel. It only manages Coffinate’s own one-shot wake. Disabling Night Shift or quitting normally cancels the request. A crash can leave one pending wake.
+
+## Everyday controls
+
 - **One-click daily sessions.** Right-click the coffin icon to toggle your default session (2 hours, display on, stops below 10% battery), or pick a duration, clock time, running app, or active download.
-- **Closed-lid mode.** Enabled by default once you run `lid/setup.sh`. A `launchd` guard turns sleep back on within a minute if the app quits or crashes, and Coffinate always yields below 20% battery or under serious heat.
+- **Closed-lid mode.** Set it up separately in **Settings → Sessions**. A `launchd` guard turns sleep back on within a minute if the app quits or crashes, and Coffinate always yields below 20% battery or under serious heat.
 - **Triggers & Drive Alive.** Automatic rules (apps, displays, USB, Bluetooth, Wi-Fi, audio, battery, power, volumes, CPU, idle time, schedule) with an inline editor, plus periodic writes to keep external drives from spinning down.
+- **Sound on your terms.** Manual changes play the selected sound. Enable *Play sounds for automatic changes* in Settings → General to hear agents, triggers and timers too. The open and closed icons use the same menu bar width.
 - **Native & unobtrusive.** Slim menu with *Quick Settings*, a native 5-tab Settings window (`⌘,`), global shortcut, themed open/close sounds, and AppleScript.
 
-*Turn Off* ends everything; any active agent or trigger starts counting again only after it finishes and begins anew. Settings live in `~/Library/Application Support/Coffinate/settings.json`.
+*Turn Off* ends current holds and mutes active work. Future scheduled tasks are still eligible. Disable Night Shift to cancel future wakes. Settings live in `~/Library/Application Support/Coffinate/settings.json`.
 
 ## Terminal
 
@@ -57,11 +77,11 @@ coffinate -- make                    # stay awake until command exits (falls bac
 
 ## Lid closed setup
 
-macOS only stays awake with the lid closed via `pmset disablesleep`, which requires admin permission once:
+Choose **Settings → Sessions → Set Up** and approve the administrator prompt. The terminal alternative and removal command are below.
 
 ```bash
 /Applications/Coffinate.app/Contents/Resources/setup.sh          # install
-/Applications/Coffinate.app/Contents/Resources/setup.sh --remove # uninstall
+/Applications/Coffinate.app/Contents/Resources/setup.sh --remove # remove both lid and wake helpers
 ```
 
 It installs a narrow `sudoers` rule for `pmset -a disablesleep 0|1` and the `launchd` safety guard. Don't put an awake laptop in a bag.
@@ -75,9 +95,21 @@ Needs Blood 0.0.28 and Xcode Command Line Tools.
 ./build.sh                                # build build/Coffinate.app
 blood test                                # pure unit tests (mock clock & sensors)
 ./build.sh build/test/Coffinate.app
-test/settings.sh; test/terminal.sh; test/t3.sh; test/ai.sh; test/sessions.sh; test/triggers.sh; test/extras.sh
-./release.sh 0.2.0                        # tag, GitHub Release & Homebrew tap update
+test/settings.sh
+test/terminal.sh
+test/t3.sh
+test/ai.sh
+test/smart.sh                             # simulated AC and wake events, requires jq
+test/sessions.sh
+test/triggers.sh
+test/extras.sh
+./release.sh 0.3.1 --no-publish           # local ZIP and SHA-256
+./release.sh 0.3.1                        # tag, GitHub Release & Homebrew tap update
 ```
+
+Local builds use ad-hoc signing. For distribution, set `COFFINATE_SIGN_IDENTITY` to a Developer ID Application identity and `COFFINATE_NOTARY_PROFILE` to a stored notarytool keychain profile. The build signs both helpers and the app, submits the bundle and staples the ticket. Leave both unset for the test bundle so the UI test harness can load.
+
+Before relying on unattended wakes, validate on the intended Mac. Schedule a harmless local task ten minutes ahead, confirm the matching owner in `pmset -g sched`, reschedule and cancel it, and verify other apps’ events remain intact. Repeat with the Mac asleep on AC and confirm the task actually ran in the agent. Test the open and closed lid separately on a ventilated desk.
 
 `src/core` holds pure rules, `src/mac` talks to macOS via direct FFI, and `src/app` connects them. Deliberately left out: Cisco VPN/DNS/IP triggers, custom icons, statistics.
 

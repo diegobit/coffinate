@@ -32,6 +32,7 @@ pub extern service Rt {
 /// The messages Coffinate sends. The object comes first, as in Objective-C.
 pub extern service Kit {
     // Foundation
+    fn home_directory() -> Option<Obj> = "NSHomeDirectory"
     @objc_class("NSString") fn ns_string() -> Obj
     @objc("stringWithUTF8String:") fn string(c: Obj, s: std.ffi.CStr) -> Option<Obj>
     @objc("UTF8String") fn utf8(s: Obj) -> Option<str>

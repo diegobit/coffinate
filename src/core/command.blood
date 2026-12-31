@@ -99,6 +99,7 @@ pub struct Reply { pub ok: bool = false, pub text: str = "", pub status: Status 
 @derive(std.Json, Eq, Show)
 pub struct Status {
     pub running: bool = false
+    pub next_wake: i64 = 0
     pub awake: bool = false
     pub display_awake: bool = false
     pub until: Option<i64> = .None
@@ -117,6 +118,7 @@ pub fn status(st: State, set: Settings, w: World, problems: Vec<str>) -> Status 
     let want = wanted(st, set, w)
     Status {
         running: true
+        next_wake: w.scheduled_wake
         awake: want.system
         display_awake: want.display
         until: if want.system { latest_end(st, set, w, false) } else { Option<i64>.None }
@@ -128,7 +130,7 @@ pub fn status(st: State, set: Settings, w: World, problems: Vec<str>) -> Status 
 }
 
 priv fn kind_name(k: Kind) -> str {
-    match k { .Session => "session", .Hold => "hold", .T3 => "t3", .OpenCode => "opencode", .Hook => "hook", .Trigger => "trigger" }
+    match k { .Night => "night", .Session => "session", .Hold => "hold", .T3 => "t3", .OpenCode => "opencode", .Hook => "hook", .Trigger => "trigger" }
 }
 
 /// Does what a command asks. The answer's `text` is what the terminal shows.

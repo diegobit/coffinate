@@ -1,0 +1,120 @@
+namespace core
+
+test "Night Shift schedules one wake, bridges a short gap and times out a missed launch" {
+    let st = State {}
+    let set = Settings { night_shift: true }
+    let w = World { now: 10000, next_job: 14000 }
+    assert wake_target(set, w) == 13880
+    assert wake_target(Settings {}, w) == 0
+    let _ = step(mut st, set, w)
+    assert !wanted(st, set, w).system
+    w.now = 13820
+    let _ = step(mut st, set, w)
+    assert wake_target(set, w) == 13880
+    assert wanted(st, set, w).system && !wanted(st, set, w).display
+    assert next_check(st, set, w) == .Some(13825)
+    w.now = 14001
+    w.next_job = 17000
+    let _ = step(mut st, set, w)
+    assert wanted(st, set, w).system && wake_target(set, w) == 16880
+    w.now = 14300
+    let _ = step(mut st, set, w)
+    assert !wanted(st, set, w).system
+}
+
+test "Night Shift honours cancellation, battery, heat, handoff and a manual stop" {
+    let st = State {}
+    let set = Settings { night_shift: true, t3_grace_minutes: 0 }
+    let w = World { now: 10000, next_job: 10100 }
+    let _ = step(mut st, set, w)
+    assert wanted(st, set, w).system
+    w.next_job = 11000
+    let _ = step(mut st, set, w)
+    assert !wanted(st, set, w).system && wake_target(set, w) == 10880
+    w.plugged = false
+    assert wake_target(set, w) == 0
+    w.plugged = true
+    w.hot = true
+    assert wake_target(set, w) == 0
+    w.hot = false
+    w.now = 10900
+    let _ = step(mut st, set, w)
+    turn_off(mut st, w)
+    let _ = step(mut st, set, w)
+    assert !wanted(st, set, w).system
+    w.now = 11001
+    w.next_job = 0
+    w.t3 = .Working { threads: 1 }
+    let _ = step(mut st, set, w)
+    assert wanted(st, set, w).system
+    w.t3 = .Working { threads: 0 }
+    let _ = step(mut st, set, w)
+    assert !wanted(st, set, w).system
+}
+
+test "Remote approval waits expire once, respect mute and recover mid-turn" {
+    let st = State {}
+    let set = Settings { remote_wait: true }
+    let w = World { now: 10000, waiting_since: 10000, t3: .Working { threads: 0 } }
+    let _ = step(mut st, set, w)
+    assert latest_end(st, set, w, false) == .Some(11800)
+    w.now = 11800
+    let _ = step(mut st, set, w)
+    assert !wanted(st, set, w).system
+    w.waiting_since = 0
+    agent_hook(mut st, "codex", "Codex", "1", .Renew, 5, w.now)
+    let _ = step(mut st, set, w)
+    assert wanted(st, set, w).system
+    agent_hook(mut st, "codex", "Codex", "1", .Pause, 5, w.now)
+    w.now += 60
+    agent_hook(mut st, "codex", "Codex", "1", .Pause, 5, w.now)
+    assert next_check(st, set, w) == .Some(13600)
+    turn_off(mut st, w)
+    agent_hook(mut st, "codex", "Codex", "1", .Renew, 5, w.now)
+    assert !wanted(st, set, w).system
+}
+
+test "Dismissing an approval leaves future T3 work and new approvals eligible" {
+    let st = State {}
+    let set = Settings { remote_wait: true }
+    let w = World { now: 10000, waiting_since: 9999, t3: .Working { threads: 0 } }
+    let _ = step(mut st, set, w)
+    turn_off(mut st, w)
+    let _ = step(mut st, set, w)
+    assert !wanted(st, set, w).system
+    w.now = 15000
+    w.t3 = .Working { threads: 1 }
+    let _ = step(mut st, set, w)
+    assert wanted(st, set, w).system
+    w.t3 = .Working { threads: 0 }
+    w.waiting_since = 14990
+    let _ = step(mut st, set, w)
+    assert latest_end(st, set, w, false) == .Some(16790)
+}
+
+test "Unrelated work cannot end overlapping scheduled startup windows" {
+    let set = Settings { night_shift: true, t3_grace_minutes: 0 }
+    let st = State {}
+    let w = World { now: 10000, next_job: 10010, waiting_since: 9900, t3: .Working { threads: 0 } }
+    agent_hook(mut st, "codex", "Codex", "old", .Pause, 42, 9900)
+    let _ = step(mut st, set, w)
+    w.now = 10011
+    w.next_job = 0
+    let _ = step(mut st, set, w)
+    assert wanted(st, set, w).system && st.starting_job == 10010
+    w.t3 = .Working { threads: 1 }
+    let _ = step(mut st, set, w)
+    w.t3 = .Working { threads: 0 }
+    w.next_job = 10100
+    let _ = step(mut st, set, w)
+    assert st.starting_job == 10100
+    w.next_job = 0
+    let _ = step(mut st, set, w)
+    assert st.starting_job == 10010
+    w.next_job = 10100
+    let _ = step(mut st, set, w)
+    w.now = 10311
+    w.next_job = 0
+    let _ = step(mut st, set, w)
+    assert latest_end(st, set, w, false) == .Some(10400)
+}

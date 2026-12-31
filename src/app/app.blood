@@ -30,6 +30,15 @@ pub struct App {
     listener: i32 = -1
     /// The processes that holds last for.
     runs: Vec<(u64, mac.Wake)> = []
+    /// Last wake accepted by the helper. -1 forces reconciliation on launch.
+    wake_at: i64 = -1
+    wake_problem: str = ""
+    jobs_problem: str = ""
+    jobs_at: i64 = 0
+    next_job: i64 = 0
+    recent_job: i64 = 0
+    t3_schedule: (i64, i64) = no_jobs()
+    codex_schedule: (i64, i64) = no_jobs()
     /// T3 Code's folder, and when its state was last read.
     t3_home: str
     t3_read_at: i64 = 0
@@ -73,8 +82,9 @@ pub struct App {
     settings_win: Option<mac.SettingsWindow> = .None
     /// Inline trigger builder open inside the Triggers tab, if any.
     trigger_builder: Option<mac.TriggerBuilder> = .None
-    /// Inline feedback shown in the AI Agents tab after copying a hook prompt.
-    hook_copied_note: str = ""
+    claude_link: str = ""
+    codex_link: str = ""
+    hook_feedback_note: str = ""
 }
 
 pub enum Event {
@@ -86,7 +96,8 @@ pub enum Event {
     SettingsFocus
     SuspendHotKey
     ResumeHotKey
-    HookPromptCopied { note: str }
+    SetupDone { night: bool, installed: bool }
+    HookUpdated { note: str }
     MenuOpens
     /// T3 Code wrote to its database.
     T3Wrote
@@ -109,7 +120,7 @@ pub enum Event {
 }
 
 /// A dialog or window action to run once the app is back in its box.
-pub enum Ask { Length, Clock, App, File, Drive, HotKey, LidSetup, CopyHookPrompt { agent: str }, OpenSettings { tab: Option<core.SettingsTab> }, Quit }
+pub enum Ask { Length, Clock, App, File, Drive, HotKey, LidSetup, NightSetup, ToggleHook { agent: str, disconnect: bool }, OpenSettings { tab: Option<core.SettingsTab> }, Quit }
 
 /// The services the app runs on.
 pub layer Mac = { mac.Rt, mac.Kit, mac.Power, mac.Carbon, mac.Dispatch, mac.Sock, mac.Proc, mac.Sqlite, mac.Sense, mac.Act, mac.Devices, mac.Notices, mac.Disk, mac.Me, Callbacks, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemStdio }
@@ -124,13 +135,20 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
         app.opencode_wrote = true
         forget_opencode(mut app)
     }
-    app.w = read_world(mut app, e is .MenuOpens | .SettingsFocus)
+    app.w = read_world(mut app, e is .MenuOpens | .SettingsFocus | .ForcedSleep)
     bury(mut app)
     let ask: Option<Ask> = .None
     let played = false
+    let manual = e is .HotKey | .RightClick | .Start { .. }
     match move e {
         .Tick | .T3Wrote | .OpenCodeWrote | .SettingsFocus => {}
-        .Pick { index } => { if app.choices.get_cloned(index) is .Some(c) { ask = choose(mut app, move c) } }
+        .Pick { index } => {
+            if app.choices.get_cloned(index) is .Some(c) {
+                manual = c is .StartDefault | .Start { .. } | .EndSession | .TurnOff | .MuteTrigger { .. }
+                    | .MuteHook { .. } | .ReleaseHold { .. } | .ResumeAgent { .. } | .Edit { pref: .T3 { .. } | .OpenCode { .. } }
+                ask = choose(mut app, move c)
+            }
+        }
         .SettingControl { sender } => {
             if app.settings_win is .Some(win) {
                 if mac.choice_for_control(win, sender) is .Some(c) { ask = choose(mut app, move c) }
@@ -145,11 +163,21 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
         .ResumeHotKey => {
             bind_key(mut app)
         }
-        .HookPromptCopied { note } => {
-            app.hook_copied_note = note
+        .SetupDone { night, installed } => {
+            // The guard can restore sleep while the authorization prompt is open.
+            if !app.lid.marked() { app.st.lid = false }
+            if installed {
+                let to = app.set.clone()
+                if night { to.night_shift = true } else { to.lid = true; app.lid_problem = "" }
+                change(mut app, move to)
+            }
+        }
+        .HookUpdated { note } => {
+            read_connections(mut app)
+            app.hook_feedback_note = note
         }
         .MenuOpens => {
-            refresh(mut app, false)
+            refresh(mut app, false, false)
             fill(mut app)
             return .None
         }
@@ -167,6 +195,7 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
         .ForcedSleep => played = perform_all(mut app, core.forced_sleep(mut app.st, app.set))
         .UserSwitched => played = perform_all(mut app, core.user_switched(mut app.st, app.set))
         .Quitting => {
+            if app.wake_at > 0 || !app.wake_problem.is_empty() { reconcile_wake(mut app, 0) }
             let _ = app.lid.restore()
             return .None
         }
@@ -191,7 +220,7 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
             change(mut app, move to)
         }
     }
-    refresh(mut app, played)
+    refresh(mut app, played, manual)
     ask
 }
 
@@ -209,6 +238,7 @@ priv fn choose(mut app: App, move c: core.Choice) -> Option<Ask> needs { Mac } {
         .TurnOff => core.turn_off(mut app.st, app.w)
         .Edit { pref } => {
             let to = core.apply_preference(app.set, pref.clone())
+            if to.night_shift && !app.set.night_shift && !app.dry && !night_ready() { return .Some(.NightSetup) }
             if to.lid && !app.set.lid && !app.lid.ready() { return .Some(.LidSetup) }
             if !to.lid && !app.lid.marked() { app.lid_problem = "" }
             match pref {
@@ -275,7 +305,10 @@ priv fn choose(mut app: App, move c: core.Choice) -> Option<Ask> needs { Mac } {
         .CancelTriggerBuilder => { app.trigger_builder = .None }
         .SubmitTriggerBuilder => submit_trigger_builder(mut app)
         .AskDrive => return .Some(.Drive)
-        .CopyHookPrompt { agent } => return .Some(.CopyHookPrompt { agent })
+        .ToggleHook { agent } => {
+            let disconnect = if agent == "claude" { app.claude_link == "connected" } else { app.codex_link == "connected" }
+            return .Some(.ToggleHook { agent, disconnect })
+        }
         .AskHotKey => return .Some(.HotKey)
         .Quit => return .Some(.Quit)
     }
@@ -298,7 +331,7 @@ pub fn script(mut app: App, name: str, for_: Option<str>) -> core.Said needs { M
     let set = app.set.clone()
     let said = core.run_script(mut app.st, mut set, app.w, name, for_)
     if set != app.set { change(mut app, move set) }
-    refresh(mut app, false)
+    refresh(mut app, false, name == "start session" || name == "end session")
     said
 }
 
@@ -308,8 +341,10 @@ priv fn serve(mut app: App) needs { Mac } {
     if fd < 0 { return }
     // The command writes as soon as it connects. Whoever doesn't can't hold up the menu for long.
     if mac.read_line(fd, 200) is .Some(line) {
+        let manual = false
         let reply = try {
             let request = std.json.decode<core.Request>(line)?
+            manual = request is .On { .. } | .Off | .Hold { .. } | .Release { .. } | .Run { .. }
             let pid: i64 = match request {
                 .Run { pid, .. } => pid
                 .AgentHook { pid, .. } => pid
@@ -320,7 +355,8 @@ priv fn serve(mut app: App) needs { Mac } {
             answer
         } catch { _ => core.Reply { text: "Coffinate doesn't know that command; are the app and the command the same version?" } }
         // The assertion exists before the command hears that it does.
-        refresh(mut app, false)
+        refresh(mut app, false, manual)
+        reply.status = core.status(app.st, app.set, app.w, problems(app))
         reply.status.lid = app.st.lid && app.lid.marked()
         mac.send_line(fd, std.json.encode(reply))
     }
@@ -354,7 +390,9 @@ priv fn bury(mut app: App) needs { mac.Proc, mac.Dispatch, Callbacks } {
 priv fn change(mut app: App, move to: core.Settings) needs { Mac } {
     for d in app.set.drives { if ![e.path.clone() for e in to.drives].contains(d.path) { mac.forget_drive(d.path) } }
     let rebind = to.hot_key != app.set.hot_key
+    let jobs_changed = to.night_shift != app.set.night_shift || to.t3 != app.set.t3
     app.set = to
+    if jobs_changed { app.w = read_world(mut app, true) }
     if rebind { bind_key(mut app) }
     app.file_problem = save_settings(app.home, app.set)
 }
@@ -376,12 +414,13 @@ priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
     let watch = core.watches(app.st, app.set)
     app.read_for = watch
     if watch.t3 {
-        read_t3(mut app, now, fresh)
+        read_t3(mut app, now, fresh || app.st.starting_job > 0)
     } else {
         forget_t3(mut app)
         app.t3_read_at = 0
         app.t3_wrote = false
     }
+    read_jobs(mut app, now, fresh || app.t3_read_at == now)
     let opencode_fallback_poll = false
     if watch.opencode {
         let (running_ai, asserting_ai): (Vec<str>, Vec<str>) = mac.app_assertions([mac.OPENCODE_APP.clone()], app.assertions_fake)
@@ -424,8 +463,12 @@ priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
         volumes: if watch.volumes { mac.volumes() } else { [] }
         offset: mac.zone_offset()
         battery: supply.battery
-        plugged: supply.plugged
+        plugged: supply.plugged || (app.dry && std.sys.Env.var("COFFINATE_TEST_AC") == .Some("1"))
         idle: if watch.idle { mac.idle_seconds() } else { 0 }
+        waiting_since: if watch.t3 { app.w.waiting_since } else { 0 }
+        next_job: app.next_job
+        recent_job: app.recent_job
+        scheduled_wake: std.num.max(0, app.wake_at)
         t3: if watch.t3 { app.w.t3.clone() } else { .Absent }
         t3_due: if watch.t3 { t3_due(app) } else { Option<i64>.None }
         opencode: if watch.opencode { app.w.opencode.clone() } else { .Absent }
@@ -500,6 +543,7 @@ priv fn read_t3(mut app: App, now: i64, fresh: bool) needs { Mac } {
     // Listening starts before the reading, so a write in between isn't missed.
     if app.t3_wake.is_none() { app.t3_wake = mac.wake_on_t3(app.t3_home, Callbacks.t3(), app.me) }
     app.w.t3 = mac.t3_state(app.t3_home)
+    app.w.waiting_since = if app.w.t3 is .Working { .. } { mac.t3_waiting(app.t3_home) } else { 0 }
     app.t3_read_at = now
     app.t3_wrote = false
     let quiet = if app.w.t3 is .Working { threads } { threads == 0 } else { false }
@@ -532,7 +576,7 @@ priv fn forget_opencode(mut app: App) needs { mac.Dispatch, Callbacks } {
 }
 
 /// Steps the rules and makes the assertions, the menu bar and the timer match.
-priv fn refresh(mut app: App, already_played: bool) needs { Mac } {
+priv fn refresh(mut app: App, already_played: bool, manual: bool) needs { Mac } {
     listen(mut app)
     // The event asked for facts that nobody needed before it.
     let want_w = core.watches(app.st, app.set)
@@ -540,14 +584,15 @@ priv fn refresh(mut app: App, already_played: bool) needs { Mac } {
         app.w = read_world(mut app, false)
     }
     let actions = core.step(mut app.st, app.set, app.w)
+    reconcile_wake(mut app, core.wake_target(app.set, app.w))
     let notified = perform_all(mut app, move actions)
     let want = core.wanted(app.st, app.set, app.w)
     let flipped = if app.shown is .Some(before) { before.0 != want.system } else { false }
     app.system = keep(app.system, want.system, false, app)
     app.display = keep(app.display, want.display, true, app)
     show(mut app, want.system)
-    if !already_played && !notified && !app.dry && flipped {
-        play_sound(app.set.sound, want.system)
+    if !already_played && !notified && flipped && (manual || app.set.automatic_sounds) {
+        play_sound(app, want.system)
     }
     sync_window(mut app)
     schedule(mut app)
@@ -564,7 +609,8 @@ pub fn sync_window(mut app: App) needs { Mac } {
             lid_ready: app.lid.ready(),
             key_problem: app.key_problem.clone(),
             lid_problem: app.lid_problem.clone(),
-            hook_copied_note: app.hook_copied_note.clone(),
+            claude_link: app.claude_link.clone(), codex_link: app.codex_link.clone(),
+            hook_feedback_note: app.hook_feedback_note.clone(),
             builder: app.trigger_builder.clone()
         })
         app.settings_win = .Some(w)
@@ -616,9 +662,10 @@ priv fn present(kind: core.CriterionKind) -> Vec<core.Named> needs { Mac } {
     }
 }
 
-priv fn play_sound(sound: str, start: bool) needs { mac.Kit } {
-    let name = core.sound_resource(sound, start)
-    if !name.is_empty() { mac.play(name) }
+priv fn play_sound(app: App, start: bool) needs { mac.Kit, std.sys.Stdio } {
+    let name = core.sound_resource(app.set.sound, start)
+    if name.is_empty() { return }
+    if app.dry { std.sys.Stdio.eprintln("sound: $name") } else { mac.play(name) }
 }
 
 /// The assertion as it must be now: the old one, a new one or none.
@@ -662,7 +709,7 @@ priv fn perform_all(mut app: App, move actions: Vec<core.Action>) -> bool needs 
         if app.dry { std.sys.Stdio.eprintln("action: ${std.text.show(a)}") }
         // A made-up lid is safe to work, and so are the drives a test names.
         let lid = a is .KeepLidAwake { .. } | .SleepNow
-        if !app.dry || a is .TouchDrive { .. } || (lid && !app.lid.fake.is_empty()) {
+        if !app.dry || a is .Notify { .. } | .TouchDrive { .. } || (lid && !app.lid.fake.is_empty()) {
             if perform(mut app, a) { played = true }
         }
     }
@@ -684,11 +731,13 @@ priv fn perform(mut app: App, a: core.Action) -> bool needs { Mac } {
         }
         .Notify { title, text, start } => {
             if !app.set.notify { return false }
-            if !app.may_notify { mac.ask_notices(Callbacks.allowed()) }
-            app.may_notify = true
-            mac.notify(title, text)
-            if !app.set.sound.is_empty() {
-                play_sound(app.set.sound, start)
+            if !app.dry {
+                if !app.may_notify { mac.ask_notices(Callbacks.allowed()) }
+                app.may_notify = true
+                mac.notify(title, text)
+            }
+            if app.set.automatic_sounds && !app.set.sound.is_empty() {
+                play_sound(app, start)
                 return true
             }
         }
@@ -699,7 +748,7 @@ priv fn perform(mut app: App, a: core.Action) -> bool needs { Mac } {
 pub fn problems(app: App) -> Vec<str> {
     let t3 = if app.w.t3 is .Unreadable { why } { "T3 Code's state can't be read: $why" } else { "" }
     let opencode = if app.w.opencode is .Unreadable { why } { "OpenCode's state can't be read: $why" } else { "" }
-    [p.clone() for p in [app.key_problem.clone(), app.file_problem.clone(), app.socket_problem.clone(), t3, opencode, app.lid_problem.clone(), app.act_problem.clone(), app.wifi_problem.clone()] if !p.is_empty()]
+    [p.clone() for p in [app.key_problem.clone(), app.file_problem.clone(), app.socket_problem.clone(), app.wake_problem.clone(), app.jobs_problem.clone(), t3, opencode, app.lid_problem.clone(), app.act_problem.clone(), app.wifi_problem.clone()] if !p.is_empty()]
 }
 
 priv fn fill(mut app: App) needs { mac.Rt, mac.Kit } {
@@ -712,9 +761,11 @@ priv fn fill(mut app: App) needs { mac.Rt, mac.Kit } {
 // The settings file
 
 /// The folder of the settings, `$COFFINATE_HOME` in tests.
-pub fn home() -> str needs { std.sys.Env } {
+pub fn home() -> str needs { std.sys.Env, mac.Kit } {
     if std.sys.Env.var("COFFINATE_HOME") is .Some(dir) { return dir }
-    std.path.join(std.sys.home_dir() ?? "/", "Library/Application Support/Coffinate")
+    // Older launch agents may have no HOME. Use the same folder for the socket and marker.
+    let root = std.sys.home_dir() ?? mac.text_of(mac.Kit.home_directory())
+    std.path.join(root, "Library/Application Support/Coffinate")
 }
 
 pub fn lid(home: str) -> mac.Lid needs { std.sys.Env } {

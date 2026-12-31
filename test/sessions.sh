@@ -54,8 +54,8 @@ X
   echo 1 >$root/lid/now; d cli on 1h >/dev/null; is "someone else's setting" "$(d cli status | tail -1)" "! Another app already keeps the Mac awake with the lid closed"
   d cli off >/dev/null; is "stays theirs" "$(cat $root/lid/now)" 1; d stop; }
 
-setup() { part=setup; begin '{"t3":false,"lid":false}'
-  is "the lid needs its setup" "$(d do "pick Quick Settings/Stay Awake with Lid Closed" | cut -c1-79)" "DIALOG Staying awake with the lid closed needs a one-time setup | Run setup.sh,"
+setup() { part=setup; begin '{"t3":false,"lid":false}' HOME="$root/setup/home"
+  is "the lid needs its setup" "$(d do "pick Quick Settings/Stay Awake with Lid Closed" | head -1 | cut -d'|' -f1)" "DIALOG Set up closed-lid mode? "
   is "and stays off" "$(grep -c '"lid": true' $root/setup/home/settings.json)" 0; d stop; }
 
 rightclick() { part=rightclick; begin '{"t3":false}'

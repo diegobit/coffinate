@@ -1,4 +1,4 @@
-/// Official CLI coding-agent hook parsing and setup prompts (Claude Code, Codex, ...).
+/// Official CLI coding-agent hook parsing (Claude Code, Codex, ...).
 /// Only event metadata is inspected; prompts, tool payloads and transcripts are never stored.
 namespace core
 
@@ -40,7 +40,7 @@ pub fn parse_hook_event(raw_agent: str, payload: str) -> Option<HookEvent> {
     let ev = if !p.hook_event_name.is_empty() { p.hook_event_name } else { p.event }
     let action: Option<HookAction> = match ev {
         "UserPromptSubmit" => .Some(.Start)
-        "PreToolUse" | "PostToolUse" | "PostToolUseFailure" => .Some(.Renew)
+        "PreModelRequest" | "ElicitationResult" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure" => .Some(.Renew)
         "Stop" | "StopFailure" | "Interrupt" => .Some(.End { grace: true })
         "SessionEnd" => .Some(.End { grace: false })
         "PermissionRequest" | "Elicitation" => .Some(.Pause)
@@ -54,20 +54,4 @@ pub fn parse_hook_event(raw_agent: str, payload: str) -> Option<HookEvent> {
     let raw_sid = p.session_id.trim()
     let sid = if raw_sid.is_empty() { "default" } else if raw_sid.len() > 48 { raw_sid[0..48].clone() } else { raw_sid.clone() }
     .Some(HookEvent { agent, label, session: sid, action: act })
-}
-
-/// Returns `(title, prompt)` ready to copy to the clipboard and paste into the agent so it
-/// configures its own official hooks safely.
-pub fn hook_prompt(agent: str, bin_path: str) -> (str, str) {
-    let cmd = "[ -x \"$bin_path\" ] && \"$bin_path\" hook $agent || true"
-    match agent {
-        "claude" => (
-            "Claude Code",
-            "Configure Claude Code hooks on this Mac so Coffinate keeps the Mac awake while Claude works.\n\n1. Inspect ~/.claude/settings.json first. If it is a symlink (e.g. to dotfiles), preserve the symlink and edit its real target.\n2. Keep all existing settings and hooks untouched; do not duplicate entries if Coffinate hooks are already present.\n3. Under `hooks`, register this exact command (it reads the hook JSON from stdin, writes nothing to stdout, ignores prompts/contents, and exits 0 even if Coffinate is not installed on another machine):\n   $cmd\n   on these events:\n   - UserPromptSubmit\n   - PreToolUse\n   - PostToolUse\n   - Stop\n   - StopFailure\n   - PermissionRequest\n   - SessionEnd\n   (Use matcher \"\" or omit matcher where not required by this Claude Code version; if an event is unsupported on the installed version, skip only that event and tell me.)\n4. Validate the JSON, show me the diff, and tell me how to remove only the Coffinate hook entries later."
-        )
-        _ => (
-            "Codex",
-            "Configure Codex hooks on this Mac so Coffinate keeps the Mac awake while Codex works.\n\n1. Inspect ~/.codex/hooks.json first (and check the installed Codex version's hook schema). If it is a symlink (e.g. to dotfiles), preserve the symlink and edit its real target.\n2. Keep all existing hooks untouched; do not duplicate entries if Coffinate hooks are already present, and do not weaken any security/approval settings or self-approve hooks.\n3. Register this exact command (it reads the hook JSON from stdin, writes nothing to stdout, ignores prompts/contents, and exits 0 quickly even if Coffinate is not installed on another machine):\n   $cmd\n   on these lifecycle events (skip any unsupported on this version and tell me):\n   - UserPromptSubmit\n   - Stop\n   - SessionEnd\n4. Validate the JSON, show me the diff, remind me if Codex requires approving the new hook, and tell me how to remove only the Coffinate hook entries later."
-        )
-    }
 }

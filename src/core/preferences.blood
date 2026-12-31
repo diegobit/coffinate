@@ -34,6 +34,9 @@ pub enum Preference {
     ShowTime { on: bool }
     Notify { on: bool }
     Sound { name: str }
+    AutomaticSounds { on: bool }
+    NightShift { on: bool }
+    RemoteWait { on: bool }
     T3 { on: bool }
     OpenCode { on: bool }
     GraceMinutes { minutes: i64 }
@@ -68,7 +71,10 @@ pub fn apply_preference(set: Settings, pref: Preference) -> Settings {
         .Lid { on } => { to.lid = on }
         .ShowTime { on } => { to.show_time = on }
         .Notify { on } => { to.notify = on }
+        .AutomaticSounds { on } => to.automatic_sounds = on
         .Sound { name } => { to.sound = name.clone() }
+        .NightShift { on } => to.night_shift = on
+        .RemoteWait { on } => to.remote_wait = on
         .T3 { on } => { to.t3 = on; to.quick_agent = "t3" }
         .OpenCode { on } => { to.opencode = on; to.quick_agent = "opencode" }
         .GraceMinutes { minutes } => { to.t3_grace_minutes = minutes }

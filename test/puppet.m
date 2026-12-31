@@ -153,6 +153,10 @@ static void perform(NSString *line) {
     [(id<NSMenuDelegate>)menu.delegate menuNeedsUpdate:menu];
     describe(menu, @"");
     [said appendFormat:@"BAR <%@>\n", statusItem().button.title];
+  } else if ([cmd isEqual:@"icon-size"]) {
+    NSStatusBarButton *button = statusItem().button;
+    NSSize size = button.image.size;
+    [said appendFormat:@"%.0fx%.0f width=%.0f\n", size.width, size.height, button.frame.size.width];
   } else if ([cmd isEqual:@"rightclick"]) {
     NSStatusBarButton *b = statusItem().button;
     fakeCurrentEvent = [NSEvent mouseEventWithType:NSEventTypeRightMouseUp location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0 context:nil eventNumber:0 clickCount:1 pressure:0];

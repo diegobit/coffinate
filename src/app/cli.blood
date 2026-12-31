@@ -40,7 +40,7 @@ priv fn complain(why: str, code: u8) -> u8 needs { std.sys.Stdio } {
 }
 
 /// One request and its answer; `.None` when the app isn't running.
-priv fn talk(request: core.Request) -> Option<core.Reply> needs { mac.Sock, std.sys.Env } {
+priv fn talk(request: core.Request) -> Option<core.Reply> needs { mac.Sock, std.sys.Env, mac.Kit } {
     let .Some(fd) = mac.dial(socket_path(home())) else { return .None }
     mac.send_line(fd, std.json.encode(request))
     let line = mac.read_line(fd, 5000)

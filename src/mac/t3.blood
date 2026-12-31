@@ -67,3 +67,37 @@ pub fn wake_on_t3(folder: str, f: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
     if fd < 0 { return .None }
     wake_on_change(fd, f, context)
 }
+
+/// Only numeric aggregates cross the SQLite boundary. A missing optional table
+/// never hides active work from an older client.
+pub fn metrics(path: str, sql: str) -> Option<(i64, i64)> needs { Sqlite } {
+    provide { std.mem.Arena } {
+        let db: u64 = 0
+        let stmt: u64 = 0
+        let result: Option<(i64, i64)> = .None
+        if Sqlite.open(std.ffi.CStr.from_str(path) ?? std.ffi.cstr_static(""), mut db, 0x8001, 0) == 0 {
+            let _ = Sqlite.busy_timeout(db, 100)
+            if Sqlite.prepare(db, std.ffi.CStr.from_str(sql) ?? std.ffi.cstr_static(""), -1, mut stmt, 0) == 0 {
+                if Sqlite.step(stmt) == 100 { result = .Some((Sqlite.column(stmt, 0), Sqlite.column(stmt, 1))) }
+            }
+        }
+        let _ = Sqlite.finalize(stmt)
+        let _ = Sqlite.close(db)
+        result
+    }
+}
+
+pub fn t3_waiting(folder: str) -> i64 needs { Sqlite } {
+    let sql = "SELECT max(unixepoch(q.created_at)),0 FROM orchestration_v2_projection_runtime_requests q JOIN orchestration_v2_projection_runs r ON r.thread_id=q.thread_id WHERE r.status IN ('queued','preparing','starting','running') AND q.status='pending' AND q.kind NOT IN ('auth_refresh','dynamic_tool_call')"
+    (metrics(std.path.join(folder, "statev2.sqlite"), sql) ?? (0, 0)).0
+}
+
+pub fn t3_jobs(folder: str, now: i64) -> Option<(i64, i64)> needs { Sqlite } {
+    let floor = now - core.START_TIMEOUT
+    metrics(std.path.join(folder, "statev2.sqlite"), "SELECT min(CASE WHEN unixepoch(next_run_at)>$now THEN unixepoch(next_run_at) END),max(CASE WHEN unixepoch(next_run_at)<=$now THEN unixepoch(next_run_at) END) FROM scheduled_tasks WHERE enabled=1 AND unixepoch(next_run_at)>$floor AND coalesce(unixepoch(last_run_at),0)<unixepoch(next_run_at)")
+}
+
+pub fn codex_jobs(path: str, now: i64) -> Option<(i64, i64)> needs { Sqlite } {
+    let floor = (now - core.START_TIMEOUT) * 1000
+    metrics(path, "SELECT min(CASE WHEN next_run_at/1000>$now THEN next_run_at/1000 END),max(CASE WHEN next_run_at/1000<=$now THEN next_run_at/1000 END) FROM automations WHERE upper(status)='ACTIVE' AND next_run_at>$floor AND coalesce(last_run_at,0)<next_run_at AND lower(coalesce(execution_environment,'')) NOT IN ('cloud','remote')")
+}

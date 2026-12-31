@@ -42,7 +42,13 @@ things() { part=things; begin '{"t3":false}'
   open_new "A USB device is connected"
   local usb; usb=$(d do "control trigger_field_0" | sed -n 's/.*selected=\([^ ]*.*\) enabled=.*/\1/p')
   d do "click trigger_builder_submit" >/dev/null
-  is "usb ($usb)" "$(line)" "Awake: trigger $usb on USB"; d do "click trigger_remove_0" >/dev/null
+  if [ -n "$usb" ]; then
+    is "usb ($usb)" "$(line)" "Awake: trigger $usb on USB"; d do "click trigger_remove_0" >/dev/null
+  else
+    is "USB picker reports no devices" "$(d do 'control trigger_builder_missing')" "LABEL trigger_builder_missing text=No USB device is connected hidden=0"
+    is "no USB trigger without a device" "$(line)" "Sleeping normally"
+    d do "click trigger_builder_cancel" >/dev/null
+  fi
   # The builder offers every output; try the one in use.
   local out; out=$(system_profiler SPAudioDataType 2>/dev/null | awk '/^        [^ ].*:$/{n=$0} /Default Output Device: Yes/{gsub(/^ +|:$/,"",n); print n; exit}')
   open_new "Sound plays through an output"

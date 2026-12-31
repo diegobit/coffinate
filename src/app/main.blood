@@ -44,20 +44,24 @@ priv fn answer(h: u64, a: Ask) needs { Mac } {
             let .Some(i) = mac.ask_choice("Keep which drive spinning?", "Coffinate writes a few bytes to a hidden file on it.", "Add Drive", there) else { return }
             if i < there.len() { deliver(h, .AddDrive { path: std.path.join("/Volumes", there[i]) }) }
         }
-        .LidSetup => mac.warn("Staying awake with the lid closed needs a one-time setup", "Run setup.sh, in Coffinate.app/Contents/Resources, in Terminal. It says what it changes and asks for an administrator's password. Then turn this on again.")
-        .CopyHookPrompt { agent } => {
-            let bin = std.sys.Process.self_path() catch { _ => "/Applications/Coffinate.app/Contents/MacOS/coffinate" }
-            let (title, prompt) = core.hook_prompt(agent, bin)
-            let copied = mac.copy_text(prompt)
-            let tip = if bin.contains("/build/") { " Move Coffinate.app to /Applications first so the path stays permanent." } else { "" }
-            if settings_visible(h) {
-                let note = if copied { "Copied $title setup prompt — paste it into $title.$tip" } else { "Couldn't copy the $title setup prompt." }
-                deliver(h, .HookPromptCopied { note })
-            } else if !copied {
-                mac.warn("Couldn't copy the $title hook prompt", "")
-            } else {
-                mac.warn("$title hook prompt copied", "Paste it into $title so it configures its official hooks for Coffinate.$tip")
+        .LidSetup | .NightSetup => {
+            let night = a is .NightSetup
+            let mode = if night { "wake" } else { "lid" }
+            let title = if night { "Wake for scheduled tasks?" } else { "Set up closed-lid mode?" }
+            let detail = if night { "Install a helper that lets your account schedule or cancel Coffinate’s next wake. Runs on power adapter only. Closed-lid support is separate." } else { "Allow your account to switch system sleep off and on and install a login guard. Keep your Mac ventilated and never carry it awake in a bag." }
+            if mac.confirm_setup(title, detail) {
+                let installed = authorize(mode)
+                deliver(h, .SetupDone { night, installed })
+                if !installed { mac.warn("Setup was cancelled or failed", "Check administrator access and try again.") }
             }
+        }
+        .ToggleHook { agent, disconnect } => {
+            let mode = if disconnect { "disconnect" } else { "connect" }
+            let result = hook_tool(agent, mode)
+            let note = if result == "connected" { "Hooks installed. Restart the agent and approve hooks if prompted." }
+                else if result == "off" { "Hooks removed. Restart the agent to apply." }
+                else { "Could not update hooks. Check the agent’s JSON and file permissions." }
+            deliver(h, .HookUpdated { note })
         }
         .OpenSettings { tab } => {
             if prepare_settings(h, tab) is .Some(pair) {
@@ -84,11 +88,30 @@ priv fn answer(h: u64, a: Ask) needs { Mac } {
     }
 }
 
-priv fn settings_visible(h: u64) -> bool needs { mac.Kit } {
-    let .Claimed { value } = std.hot.try_box_claim<App>(h) else { return false }
-    let vis = if value.settings_win is .Some(win) { mac.Kit.is_visible(win.window) } else { false }
-    std.hot.box_put<App>(h, move value)
-    vis
+priv fn tool_dir() -> str needs { std.sys.Process } {
+    let me = std.sys.Process.self_path() catch { _ => return "" }
+    std.path.parent(me) ?? ""
+}
+
+priv fn hook_tool(agent: str, mode: str) -> str needs { Mac } {
+    let cmd = std.sys.argv_command([std.path.join(tool_dir(), "coffinate-hooks"), agent.clone(), mode.clone()])
+    cmd.stdout = .Capture
+    std.sys.timeout(mut cmd, 3_000_000_000)
+    let output = try { std.sys.Process.run(cmd)?.stdout } catch { _ => "error" }
+    output.trim().clone()
+}
+
+priv fn read_connections(mut app: App) needs { Mac } {
+    app.claude_link = hook_tool("claude", "status")
+    app.codex_link = hook_tool("codex", "status")
+}
+
+priv fn authorize(mode: str) -> bool needs { Mac } {
+    if std.sys.Env.var("COFFINATE_DRY_RUN") == .Some("1") { return false }
+    let script = std.path.join(tool_dir(), "../Resources/authorize.sh")
+    let cmd = std.sys.argv_command(["/bin/bash", script, mode.clone()])
+    std.sys.timeout(mut cmd, 120_000_000_000)
+    try { let _ = std.sys.Process.run(cmd)?; true } catch { _ => false }
 }
 
 priv fn prepare_settings(h: u64, tab: Option<core.SettingsTab>) -> Option<(mac.Obj, bool)> needs { Mac } {
@@ -97,6 +120,7 @@ priv fn prepare_settings(h: u64, tab: Option<core.SettingsTab>) -> Option<(mac.O
     if app.settings_win.is_none() {
         app.settings_win = .Some(mac.create_settings_window(app.target))
     }
+    read_connections(mut app)
     app.w = read_world(mut app, true)
     sync_window(mut app)
     let out: Option<(mac.Obj, bool)> = .None

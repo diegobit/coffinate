@@ -604,8 +604,6 @@ test "hook event parsing maps lifecycle events and ignores noise" {
     assert parse_hook_event("claude", "{\"hook_event_name\":\"Notification\",\"notification_type\":\"info\"}").is_none()
     assert parse_hook_event("unknown", "{\"hook_event_name\":\"UserPromptSubmit\"}").is_none()
     assert parse_hook_event("claude", "not json").is_none()
-    let (title, prompt) = hook_prompt("claude", "/Applications/Coffinate.app/Contents/MacOS/coffinate")
-    assert title == "Claude Code" && prompt.contains("hook claude") && prompt.contains("symlink")
 }
 
 test "CLI agent hooks handle concurrent sessions, permission pause/resume, grace, Turn Off mute and crash exit" {

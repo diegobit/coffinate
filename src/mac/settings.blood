@@ -16,6 +16,7 @@ priv const TAG_NOTIFY: i64 = 5
 priv const TAG_SOUND: i64 = 6
 priv const TAG_SOUND_ON: i64 = 7
 priv const TAG_SOUND_OFF: i64 = 8
+priv const TAG_AUTO_SOUND: i64 = 9
 priv const TAG_DEFAULT_LEN: i64 = 10
 priv const TAG_DISPLAY_SLEEP: i64 = 11
 priv const TAG_SAVER: i64 = 12
@@ -26,6 +27,8 @@ priv const TAG_USER_SWITCH: i64 = 16
 priv const TAG_FORCED_SLEEP: i64 = 17
 priv const TAG_LID: i64 = 18
 priv const TAG_LID_SETUP: i64 = 19
+priv const TAG_NIGHT: i64 = 25
+priv const TAG_WAIT: i64 = 26
 priv const TAG_T3: i64 = 20
 priv const TAG_OPENCODE: i64 = 21
 priv const TAG_GRACE: i64 = 22
@@ -65,7 +68,9 @@ pub struct SettingsView {
     pub lid_ready: bool
     pub key_problem: str
     pub lid_problem: str
-    pub hook_copied_note: str
+    pub claude_link: str
+    pub codex_link: str
+    pub hook_feedback_note: str
     pub builder: Option<TriggerBuilder> = .None
 }
 
@@ -82,6 +87,7 @@ pub struct SettingsWindow {
     hotkey_remove_btn: Obj
     hotkey_note: Obj
     notify_chk: Obj
+    auto_sound_chk: Obj
     sound_pop: Obj
     sound_on_btn: Obj
     sound_off_btn: Obj
@@ -107,7 +113,11 @@ pub struct SettingsWindow {
     grace_pop: Obj
     claude_status: Obj
     codex_status: Obj
-    hook_copied_lbl: Obj
+    night_chk: Obj
+    wait_chk: Obj
+    claude_btn: Obj
+    codex_btn: Obj
+    hook_feedback_lbl: Obj
     // Triggers tab
     t_root: Obj
     triggers_on_chk: Obj
@@ -327,7 +337,7 @@ pub fn create_settings_window(target: Obj) -> SettingsWindow needs { Rt, Kit } {
     let sound_pop = add_popup(g_c3, top_rect(300.0, 51.0, 204.0, 26.0, 148.0), target, TAG_SOUND, "sound_popup")
     let sound_on_btn = add_button(g_c3, top_rect(300.0, 84.0, 98.0, 26.0, 148.0), "Play On", target, TAG_SOUND_ON, "sound_preview_on")
     let sound_off_btn = add_button(g_c3, top_rect(406.0, 84.0, 98.0, 26.0, 148.0), "Play Off", target, TAG_SOUND_OFF, "sound_preview_off")
-    let _ = add_label(g_c3, top_rect(14.0, 120.0, 488.0, 16.0, 148.0), "Themed sounds play separate open and close clips.", 11.5, true, 0, "")
+    let auto_sound_chk = add_checkbox(g_c3, top_rect(14.0, 116.0, 488.0, 22.0, 148.0), "Play sounds for automatic changes", target, TAG_AUTO_SOUND, "automatic_sounds")
     let _ = add_label(g_root, top_rect(MARGIN + 4.0, 447.0, CARD_W - 8.0, 16.0, WIN_H), "Coffinate ${core.VERSION}", 11.0, true, 2, "app_version")
 
     // Tab 1: Sessions
@@ -377,18 +387,19 @@ pub fn create_settings_window(target: Obj) -> SettingsWindow needs { Rt, Kit } {
 
     add_section_header(a_root, WIN_H, 184.0, "Terminal Agent Hooks")
     let a_c2 = add_card(a_root, WIN_H, 208.0, 134.0)
-    let _ = add_wrapping_label(a_c2, top_rect(14.0, 10.0, 490.0, 32.0, 134.0), "Copy a setup prompt and paste it into your CLI agent to configure its official hooks for Coffinate.", 12.0, true, "")
+    let _ = add_wrapping_label(a_c2, top_rect(14.0, 10.0, 490.0, 32.0, 134.0), "Connect installs lifecycle hooks in your agent’s user settings. Other hooks stay in place.", 12.0, true, "")
     add_divider(a_c2, 134.0, 48.0)
     let _ = add_label(a_c2, top_rect(14.0, 60.0, 150.0, 18.0, 134.0), "Claude Code", 13.0, false, 0, "")
     let claude_status = add_label(a_c2, top_rect(170.0, 61.0, 160.0, 18.0, 134.0), "", 12.0, true, 2, "claude_hook_status")
-    let _ = add_button(a_c2, top_rect(342.0, 55.0, 162.0, 26.0, 134.0), "Copy Setup Prompt", target, TAG_HOOK_CLAUDE, "copy_hook_claude")
+    let claude_btn = add_button(a_c2, top_rect(342.0, 55.0, 162.0, 26.0, 134.0), "Connect", target, TAG_HOOK_CLAUDE, "connect_claude")
     add_divider(a_c2, 134.0, 89.0)
     let _ = add_label(a_c2, top_rect(14.0, 101.0, 150.0, 18.0, 134.0), "Codex", 13.0, false, 0, "")
     let codex_status = add_label(a_c2, top_rect(170.0, 102.0, 160.0, 18.0, 134.0), "", 12.0, true, 2, "codex_hook_status")
-    let _ = add_button(a_c2, top_rect(342.0, 96.0, 162.0, 26.0, 134.0), "Copy Setup Prompt", target, TAG_HOOK_CODEX, "copy_hook_codex")
+    let codex_btn = add_button(a_c2, top_rect(342.0, 96.0, 162.0, 26.0, 134.0), "Connect", target, TAG_HOOK_CODEX, "connect_codex")
 
-    let hook_copied_lbl = add_wrapping_label(a_root, top_rect(MARGIN + 4.0, 352.0, CARD_W - 8.0, 38.0, WIN_H), "", 12.0, false, "hook_copied_label")
-    let _ = add_wrapping_label(a_root, top_rect(MARGIN + 4.0, 408.0, CARD_W - 8.0, 36.0, WIN_H), "Coffinate reads only active run counts and hook lifecycle events—never chat titles or messages.", 11.5, true, "")
+    let hook_feedback_lbl = add_wrapping_label(a_root, top_rect(MARGIN + 4.0, 352.0, CARD_W - 8.0, 38.0, WIN_H), "", 12.0, false, "hook_feedback_label")
+    let night_chk = add_checkbox(a_root, top_rect(MARGIN, 392.0, CARD_W, 22.0, WIN_H), "Wake for scheduled T3 Code and Codex tasks on AC power", target, TAG_NIGHT, "night_shift")
+    let wait_chk = add_checkbox(a_root, top_rect(MARGIN, 421.0, CARD_W, 22.0, WIN_H), "Allow up to 30 minutes for remote approvals", target, TAG_WAIT, "remote_wait")
 
     // Tab 3: Triggers
     let t_root = add_tab(tvc, "Triggers", "bolt")
@@ -438,10 +449,10 @@ pub fn create_settings_window(target: Obj) -> SettingsWindow needs { Rt, Kit } {
     SettingsWindow {
         window, tabs: tvc, target,
         login_chk, show_time_chk, hotkey_btn, hotkey_remove_btn, hotkey_note,
-        notify_chk, sound_pop, sound_on_btn, sound_off_btn,
+        notify_chk, auto_sound_chk, sound_pop, sound_on_btn, sound_off_btn,
         default_len_pop, display_sleep_chk, saver_pop, lock_pop, pointer_pop, pointer_note,
         battery_pop, user_switch_chk, forced_sleep_chk, lid_chk, lid_setup_btn, lid_ready_lbl, lid_note,
-        t3_chk, t3_status, opencode_chk, opencode_status, grace_pop, claude_status, codex_status, hook_copied_lbl,
+        t3_chk, t3_status, opencode_chk, opencode_status, grace_pop, claude_status, codex_status, night_chk, wait_chk, claude_btn, codex_btn, hook_feedback_lbl,
         t_root, triggers_on_chk, triggers_scroll,
         drives_on_chk, drive_every_pop, drives_scroll
     }
@@ -479,6 +490,7 @@ pub fn sync_settings(mut win: SettingsWindow, view: SettingsView) needs { Rt, Ki
         Kit.set_text_color(win.hotkey_note, Kit.red_color(Kit.ns_color()))
     }
     Kit.set_state(win.notify_chk, if set.notify { 1 } else { 0 })
+    Kit.set_state(win.auto_sound_chk, if set.automatic_sounds { 1 } else { 0 })
     sync_sound_popup(mut win, set.sound)
     if set.sound.is_empty() {
         Kit.set_hidden(win.sound_on_btn, true)
@@ -538,16 +550,20 @@ pub fn sync_settings(mut win: SettingsWindow, view: SettingsView) needs { Rt, Ki
 
     // AI Agents
     Kit.set_state(win.t3_chk, if set.t3 { 1 } else { 0 })
-    Kit.set_text(win.t3_status, ns(if set.t3 && view.st.t3_muted { "Paused (Turn Off)" } else { core.work_status(set.t3, view.w.t3, "thread", "threads") }))
+    Kit.set_text(win.t3_status, ns(if set.t3 && view.st.t3_muted { "Paused (Turn Off)" } else if set.t3 && core.waiting_only(view.w) { "Waiting for answer" } else { core.work_status(set.t3, view.w.t3, "thread", "threads") }))
     Kit.set_state(win.opencode_chk, if set.opencode { 1 } else { 0 })
     Kit.set_text(win.opencode_status, ns(if set.opencode && view.st.opencode_muted { "Paused (Turn Off)" } else { core.work_status(set.opencode, view.w.opencode, "session", "sessions") }))
     let grace_presets: Vec<i64> = [0]
     for m in core.GRACES { grace_presets.push(m) }
     let grace_want = core.with_custom(set.t3_grace_minutes, grace_presets)
     win.grace_values = sync_exact_int_popup(win.grace_pop, win.grace_values, set.t3_grace_minutes, grace_want.clone(), [core.grace_label(v) for v in grace_want])
-    Kit.set_text(win.claude_status, ns(hook_status(view.st, "claude")))
-    Kit.set_text(win.codex_status, ns(hook_status(view.st, "codex")))
-    Kit.set_text(win.hook_copied_lbl, ns(view.hook_copied_note))
+    Kit.set_state(win.night_chk, if set.night_shift { 1 } else { 0 })
+    Kit.set_state(win.wait_chk, if set.remote_wait { 1 } else { 0 })
+    Kit.set_title(win.claude_btn, ns(link_title(view.claude_link)))
+    Kit.set_title(win.codex_btn, ns(link_title(view.codex_link)))
+    Kit.set_text(win.claude_status, ns(hook_status(view.st, "claude", view.claude_link)))
+    Kit.set_text(win.codex_status, ns(hook_status(view.st, "codex", view.codex_link)))
+    Kit.set_text(win.hook_feedback_lbl, ns(view.hook_feedback_note))
 
     // Triggers + inline trigger builder
     Kit.set_state(win.triggers_on_chk, if set.triggers_on { 1 } else { 0 })
@@ -571,7 +587,11 @@ pub fn sync_settings(mut win: SettingsWindow, view: SettingsView) needs { Rt, Ki
     }
 }
 
-priv fn hook_status(st: core.State, agent: str) -> str {
+priv fn link_title(state: str) -> str {
+    match state { "connected" => "Disconnect", "partial" => "Repair", _ => "Connect" }
+}
+
+priv fn hook_status(st: core.State, agent: str, link: str) -> str {
     let active: i64 = 0
     let paused: i64 = 0
     for t in st.agents {
@@ -583,7 +603,7 @@ priv fn hook_status(st: core.State, agent: str) -> str {
     if active > 1 { return "$active active turns" }
     if paused > 0 { return "Waiting for answer" }
     for g in st.agent_grace { if g.agent == agent { return "Grace period" } }
-    ""
+    match link { "connected" => "Configured", "partial" => "Incomplete", "error" => "Check config", _ => "" }
 }
 
 priv fn sync_sound_popup(mut win: SettingsWindow, current: str) needs { Rt, Kit } {
@@ -938,6 +958,7 @@ pub fn choice_for_control(win: SettingsWindow, sender: Obj) -> Option<core.Choic
         TAG_SHOW_TIME => .Some(.Edit { pref: .ShowTime { on: Kit.state(sender) == 1 } })
         TAG_HOTKEY_SET => .Some(.AskHotKey)
         TAG_HOTKEY_REMOVE => .Some(.RemoveHotKey)
+        TAG_AUTO_SOUND => .Some(.Edit { pref: .AutomaticSounds { on: Kit.state(sender) == 1 } })
         TAG_NOTIFY => .Some(.Edit { pref: .Notify { on: Kit.state(sender) == 1 } })
         TAG_SOUND => {
             let i = Kit.selected_item(sender)
@@ -958,11 +979,13 @@ pub fn choice_for_control(win: SettingsWindow, sender: Obj) -> Option<core.Choic
         TAG_FORCED_SLEEP => .Some(.Edit { pref: .EndOnForcedSleep { on: Kit.state(sender) == 1 } })
         TAG_LID => .Some(.Edit { pref: .Lid { on: Kit.state(sender) == 1 } })
         TAG_LID_SETUP => .Some(.ShowLidSetup)
+        TAG_WAIT => .Some(.Edit { pref: .RemoteWait { on: Kit.state(sender) == 1 } })
+        TAG_NIGHT => .Some(.Edit { pref: .NightShift { on: Kit.state(sender) == 1 } })
         TAG_T3 => .Some(.Edit { pref: .T3 { on: Kit.state(sender) == 1 } })
         TAG_OPENCODE => .Some(.Edit { pref: .OpenCode { on: Kit.state(sender) == 1 } })
         TAG_GRACE => if popup_i64(sender, win.grace_values) is .Some(minutes) { .Some(.Edit { pref: .GraceMinutes { minutes } }) } else { .None }
-        TAG_HOOK_CLAUDE => .Some(.CopyHookPrompt { agent: "claude" })
-        TAG_HOOK_CODEX => .Some(.CopyHookPrompt { agent: "codex" })
+        TAG_HOOK_CLAUDE => .Some(.ToggleHook { agent: "claude" })
+        TAG_HOOK_CODEX => .Some(.ToggleHook { agent: "codex" })
         TAG_TRIGGERS_ON => .Some(.Edit { pref: .TriggersOn { on: Kit.state(sender) == 1 } })
         TAG_ADD_TRIGGER => .Some(.AskTrigger { name: "" })
         TAG_BUILDER_KIND => .Some(.SelectTriggerKind { index: Kit.selected_item(sender) })

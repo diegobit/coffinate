@@ -6,6 +6,7 @@ shots=${COFFINATE_SHOTS:-/tmp/coffinate-settings-shots}
 is() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got «$2», wanted «$3»"; bad=1; fi; }
 has() { if printf '%s\n' "$2" | grep -Fq "$3"; then echo "ok   $1"; else echo "FAIL $1: missing «$3» in «$2»"; bad=1; fi; }
 
+rm -f "$dir/home/codex/hooks.json"
 mkdir -p "$dir/home" "$shots"
 echo '{"t3":false,"opencode":false,"sound":"Coffin Lid","triggers":[{"name":"At least 1 display","on":true,"display_sleep":false,"all":[{"Displays":{"is":"AtLeast","count":1}}]}],"drives_on":false,"drives":[{"path":"/Volumes/Backup","always":false}]}' >"$dir/home/settings.json"
 $d stop
@@ -46,6 +47,12 @@ $d do "select sound_popup None" >/dev/null
 has "None hides preview buttons" "$($d do 'control sound_preview_on')" "hidden=1"
 $d do "select sound_popup Coffin Lid" >/dev/null
 
+has "automatic sounds off by default" "$($d do 'control automatic_sounds')" "state=0"
+$d do "click automatic_sounds" >/dev/null
+has "General enables automatic sounds" "$($d do 'control automatic_sounds')" "state=1"
+$d do "click automatic_sounds" >/dev/null
+is "automatic sounds saved" "$(jq -r .automatic_sounds "$dir/home/settings.json")" false
+
 # 4. Sessions tab: live sync with Quick Settings & AppleScript, unified battery, Move Pointer disables Screen Saver
 $d do "tab Sessions" >/dev/null
 has "display_sleep starts unchecked" "$($d do 'control display_sleep')" "state=0"
@@ -65,13 +72,13 @@ has "Move Pointer disables Screen Saver popup" "$($d do 'control saver_minutes')
 $d do "select pointer_minutes Never" >/dev/null
 has "disabling Move Pointer re-enables Screen Saver" "$($d do 'control saver_minutes')" "enabled=1"
 
-# 5. AI Agents tab: live status + inline hook prompt feedback
+# 5. AI Agents tab: live status + inline hook setup feedback
 $d do "tab AI Agents" >/dev/null
 has "T3 status Off" "$($d do 'control t3_status')" "text=Off"
 $d do "click t3" >/dev/null
 has "T3 status Not found when on" "$($d do 'control t3_status')" "text=Not found"
-$d do "click copy_hook_codex" >/dev/null
-has "Codex prompt copied inline" "$($d do 'control hook_copied_label')" "Copied Codex setup prompt"
+$d do "click connect_codex" >/dev/null
+has "Codex hooks installed inline" "$($d do 'control hook_feedback_label')" "Hooks installed"
 
 # 6. Capture screenshots of all 5 tabs in Light and Dark mode (plus inline trigger builder)
 for tab in General Sessions "AI Agents" Triggers Drives; do
@@ -99,5 +106,39 @@ $d do "pick Quick Settings/Set Up Triggers…" >/dev/null
 is "Set Up Triggers opens Triggers tab" "$($d do tabs)" "TABS General | Sessions | AI Agents | Triggers | Drives (selected: Triggers)"
 $d do "close-settings" >/dev/null
 
+$d stop
+# Keep the preference from General. Remove other reasons so each change flips the icon.
+jq '.t3=false | .opencode=false | .lid=false | .t3_grace_minutes=0 | .battery_floor=0 | .end_when_unplugged=false' "$dir/home/settings.json" >"$dir/quiet.json"
+mv "$dir/quiet.json" "$dir/home/settings.json"
+$d start COFFINATE_T3="$dir/no-t3" COFFINATE_OPENCODE="$dir/no-oc"
+geometry=$($d do icon-size)
+has "closed image canvas" "$geometry" "22x18"
+$d do rightclick >/dev/null
+is "open icon keeps the same status button width" "$($d do icon-size)" "$geometry"
+$d do rightclick >/dev/null
+sounds() { $d log | sed -n 's/^sound: //p'; }
+clips="CoffinateCoffinLidOn
+CoffinateCoffinLidOff"
+is "manual toggle plays both clips" "$(sounds)" "$clips"
+agent_turn() {
+  for event in UserPromptSubmit Stop; do
+    printf '{"hook_event_name":"%s","session_id":"sounds"}' "$event" |
+      env -u T3CODE_THREAD_ID -u T3_THREAD_ID -u T3_ACP_MCP_NODE "$d" cli hook claude
+  done
+}
+agent_turn
+is "automatic agent changes stay silent" "$(sounds)" "$clips"
+$d do "pick Settings…" "tab General" "click automatic_sounds" >/dev/null
+agent_turn
+is "automatic changes play both clips when enabled" "$(sounds)" "$clips
+$clips"
+$d do 'click automatic_sounds' 'close-settings' >/dev/null
+$d cli on 1s >/dev/null
+sleep 1.2
+$d cli status >/dev/null
+has "timer still notifies" "$($d log)" "Session ended"
+is "manual start plays, timer expiry stays silent" "$(sounds)" "$clips
+$clips
+CoffinateCoffinLidOn"
 $d stop
 exit $bad

@@ -26,23 +26,29 @@ if [ "${1:-}" = --remove ]; then
   rm -f "$agent"
   sudo /usr/bin/pmset -a disablesleep 0
   sudo rm -f "$rule"
+  tool=/Library/PrivilegedHelperTools/com.diegobit.coffinate.wake
+  if [[ -x "$tool" ]]; then sudo "$tool" 0 || echo "A scheduled wake may still be pending." >&2; fi
+  sudo rm -f /etc/sudoers.d/coffinate-wake "$tool"
   echo "Removed. The Mac sleeps normally with its lid closed."
   exit
 fi
 
 here=$(cd "$(dirname "$0")" && pwd)
 app=${1:-}
+if [[ $app == --guard-only ]]; then app="$here/../.."; fi
 if [ -z "$app" ]; then
   case $here in */Coffinate.app/Contents/Resources) app=${here%/Contents/Resources} ;; *) app=$here/../build/Coffinate.app ;; esac
 fi
 app=$(cd "$app" && pwd)
 [ -x "$app/Contents/MacOS/coffinate" ] || { echo "No Coffinate in $app" >&2; exit 1; }
 
+if [[ ${1:-} != --guard-only ]]; then
 new=$(mktemp)
 trap 'rm -f "$new"' EXIT
 echo "$me ALL=(root) NOPASSWD: /usr/bin/pmset -a disablesleep 0, /usr/bin/pmset -a disablesleep 1" >"$new"
 /usr/sbin/visudo -cqf "$new"
 sudo install -o root -g wheel -m 0440 "$new" "$rule"
+fi
 
 mkdir -p "$(dirname "$agent")"
 launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
@@ -55,6 +61,8 @@ rm -f "$agent"
   -c "Add :RunAtLoad bool true" \
   -c "Add :KeepAlive dict" \
   -c "Add :KeepAlive:SuccessfulExit bool false" \
+  -c "Add :EnvironmentVariables dict" \
+  -c "Add :EnvironmentVariables:HOME string $HOME" \
   -c "Add :ProcessType string Background" "$agent"
 launchctl bootstrap "gui/$(id -u)" "$agent"
 echo "Done, for $app. Turn on “Stay Awake with Lid Closed” in Coffinate's settings."

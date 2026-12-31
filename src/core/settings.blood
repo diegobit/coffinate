@@ -60,6 +60,8 @@ pub struct Settings {
     pub end_on_forced_sleep: bool = false
     pub show_time: bool = false
     pub hot_key: Option<HotKey> = .None
+    pub night_shift: bool = false
+    pub remote_wait: bool = false
     pub t3: bool = true
     pub opencode: bool = true
     /// Last or preferred agent shown as the quick top-level toggle (`"t3"`, `"opencode"`, or `""` for auto).
@@ -71,6 +73,7 @@ pub struct Settings {
     pub notify: bool = true
     /// The sound played when Coffinate opens, closes or notifies, or none.
     pub sound: str = ""
+    pub automatic_sounds: bool = false
     pub triggers_on: bool = true
     pub triggers: Vec<Trigger> = []
     pub drives_on: bool = false

@@ -42,6 +42,7 @@ pub struct AgentTurn {
     pub session: str
     pub pid: u64 = 0
     pub until: i64 = 0
+    pub paused_at: i64 = 0
     pub paused: bool = false
     pub muted: bool = false
 }
@@ -52,6 +53,10 @@ pub struct AgentGrace { pub agent: str, pub label: str, pub at: i64 }
 
 @derive(Eq, Show)
 pub struct State {
+    pub dismissed_wait: i64 = 0
+    pub recent_job: i64 = 0
+    pub starting_job: i64 = 0
+    pub skipped_job: i64 = 0
     pub session: Option<Session> = .None
     pub holds: Vec<Hold> = []
     /// Active CLI agent turns reported via `coffinate hook`.
@@ -96,7 +101,7 @@ pub enum Action {
 }
 
 @derive(Copy, Eq, Show)
-pub enum Kind { Session, Hold, T3, OpenCode, Hook, Trigger }
+pub enum Kind { Night, Session, Hold, T3, OpenCode, Hook, Trigger }
 
 /// One thing that keeps the Mac awake now.
 @derive(Eq, Show)
@@ -157,10 +162,11 @@ pub fn reasons(st: State, set: Settings, w: World) -> Vec<Reason> {
         }
     }
     if held { return out }
+    smart_reasons(mut out, st, set, w)
     for h in st.holds {
         out.push(Reason { kind: .Hold, name: h.name.clone(), until: h.until, display: false })
     }
-    if db_work_active(set.t3, st.t3_muted, st.t3_busy_at, w.t3, set.t3_grace_minutes, w.now) {
+    if !waiting_only(w) && db_work_active(set.t3, st.t3_muted, st.t3_busy_at, w.t3, set.t3_grace_minutes, w.now) {
         let (name, until) = match w.t3 {
             .Working { threads } => if threads == 0 {
                 ("T3 Code just finished", match st.t3_busy_at { .Some(at) => Option<i64>.Some(at + set.t3_grace_minutes * MINUTE), .None => Option<i64>.None })
@@ -283,6 +289,8 @@ pub fn mute_hook(mut st: State, agent: str) {
 pub fn turn_off(mut st: State, w: World) {
     st.session = .None
     st.holds.clear()
+    if st.starting_job > 0 { st.skipped_job = st.starting_job }
+    st.dismissed_wait = w.waiting_since
     st.t3_busy_at = .None
     if w.t3 is .Working { threads } { if threads != 0 { st.t3_muted = true } }
     st.opencode_busy_at = .None
@@ -312,14 +320,19 @@ pub fn agent_hook(mut st: State, agent: str, label: str, session: str, action: H
                     return
                 }
             }
+            // Coffinate may have started mid-turn, or a quiet turn expired.
+            st.agent_grace.retain { g => g.agent != agent }
+            st.agents.push(AgentTurn { agent: agent.clone(), label: label.clone(), session: session.clone(), pid, until: now + HOOK_CAP })
         }
         .Pause => {
             for i in 0..st.agents.len() {
                 if st.agents[i].agent == agent && st.agents[i].session == session {
+                    if !st.agents[i].paused { st.agents[i].paused_at = now }
                     st.agents[i].paused = true
                     return
                 }
             }
+            st.agents.push(AgentTurn { agent: agent.clone(), label: label.clone(), session: session.clone(), pid, until: now + HOOK_CAP, paused: true, paused_at: now })
         }
         .End { grace } => {
             let was_active = false
@@ -383,6 +396,7 @@ pub fn step(mut st: State, set: Settings, w: World) -> Vec<Action> {
     let held = held_back(set, w)
     out.append_move(step_session(mut st, held, w))
     st.holds.retain { h => match h.until { .Some(at) => at > w.now, .None => true } }
+    step_smart(mut st, set, w)
     step_t3(mut st, w)
     step_opencode(mut st, w)
     st.agents.retain { t => t.until > w.now }
@@ -587,7 +601,7 @@ priv fn step_drives(mut st: State, set: Settings, w: World) -> Vec<Action> {
 // What to read, and when to look again
 
 pub fn watches(st: State, set: Settings) -> Watches {
-    let out = Watches { t3: set.t3, opencode: set.opencode, apps: set.opencode, lid: set.lid }
+    let out = Watches { t3: set.t3, opencode: set.opencode, apps: set.opencode || set.night_shift, lid: set.lid || set.night_shift || set.remote_wait }
     if st.session is .Some(s) {
         if s.until is .App { .. } { out.apps = true }
         if s.until is .File { .. } { out.file = true }
@@ -621,6 +635,7 @@ pub fn watches(st: State, set: Settings) -> Watches {
 /// anything, which is how the app rests at no cost.
 pub fn next_check(st: State, set: Settings, w: World) -> Option<i64> {
     let times: Vec<i64> = []
+    smart_times(mut times, st, set, w)
     if st.session is .Some(s) {
         match s.until {
             .At { time } => {
