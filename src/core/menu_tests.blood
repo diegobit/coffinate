@@ -79,6 +79,23 @@ test "a held-back Mac says why" {
     assert headline(State {}, Settings {}, w) == "Sleeping normally: battery below 10%"
 }
 
+test "Turn Off unchecks the agent item, hides Watching, and clicking resumes it" {
+    let st = State {}
+    let set = Settings { opencode: false }
+    let w = World { now: 1798660800, t3: .Working { threads: 1 } }
+    let _ = step(mut st, set, w)
+    turn_off(mut st, w)
+    assert st.t3_muted
+    let items = menu(st, set, w, Extras {})
+    assert items[0].title == "Sleeping normally"
+    assert items[1].title == "-"
+    let quick_agent = [i.clone() for i in items if i.title == "Keep Awake While T3 Code Works"]
+    assert quick_agent.len() == 1 && !quick_agent[0].on && quick_agent[0].choice == .Some(.ResumeAgent { agent: "t3" })
+    let keep = [i.clone() for i in items if i.title == "Keep Awake"][0].clone()
+    let sub_t3 = [i.clone() for i in keep.children if i.title == "While T3 Code Works"]
+    assert sub_t3.len() == 1 && !sub_t3[0].on && sub_t3[0].choice == .Some(.ResumeAgent { agent: "t3" })
+}
+
 test "a Quick Settings toggle carries a semantic preference edit" {
     let items = menu(State {}, Settings { battery_floor: 15 }, World {}, Extras {})
     let quick = [i.clone() for i in items if i.title == "Quick Settings"][0].clone()

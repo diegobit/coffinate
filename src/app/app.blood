@@ -158,7 +158,11 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
             return .None
         }
         .HotKey | .RightClick => {
-            if app.st.session.is_some() { core.turn_off(mut app.st, app.w) } else { core.start_default(mut app.st, app.set, app.w) }
+            if app.st.session.is_some() || core.wanted(app.st, app.set, app.w).system {
+                core.turn_off(mut app.st, app.w)
+            } else {
+                core.start_default(mut app.st, app.set, app.w)
+            }
         }
         .ForcedSleep => played = perform_all(mut app, core.forced_sleep(mut app.st, app.set))
         .UserSwitched => played = perform_all(mut app, core.user_switched(mut app.st, app.set))
@@ -203,12 +207,42 @@ priv fn choose(mut app: App, move c: core.Choice) -> Option<Ask> needs { Mac } {
             let to = core.apply_preference(app.set, pref.clone())
             if to.lid && !app.set.lid && !app.lid.ready() { return .Some(.LidSetup) }
             if !to.lid && !app.lid.marked() { app.lid_problem = "" }
+            match pref {
+                .T3 { on } => {
+                    app.st.t3_muted = false
+                    if on { app.t3_read_at = 0 } else { app.st.t3_busy_at = .None }
+                }
+                .OpenCode { on } => {
+                    app.st.opencode_muted = false
+                    if on { app.opencode_read_at = 0 } else { app.st.opencode_busy_at = .None }
+                }
+                _ => {}
+            }
             let moves = to.pointer_minutes > 0 && app.set.pointer_minutes == 0
             let preview_sound = if pref is .Sound { name } { !name.is_empty() && name != app.set.sound } else { false }
             let next_sound = to.sound.clone()
             change(mut app, move to)
             if moves && !app.dry { mac.ask_trust() }
             if preview_sound { preview_sound_clip(app, next_sound, true) }
+        }
+        .ResumeAgent { agent } => {
+            if agent == "opencode" {
+                app.st.opencode_muted = false
+                app.opencode_read_at = 0
+                if app.set.quick_agent != "opencode" {
+                    let to = app.set.clone()
+                    to.quick_agent = "opencode"
+                    change(mut app, move to)
+                }
+            } else {
+                app.st.t3_muted = false
+                app.t3_read_at = 0
+                if app.set.quick_agent != "t3" {
+                    let to = app.set.clone()
+                    to.quick_agent = "t3"
+                    change(mut app, move to)
+                }
+            }
         }
         .OpenSettings { tab } => return .Some(.OpenSettings { tab })
         .RemoveHotKey => {
@@ -497,7 +531,10 @@ priv fn forget_opencode(mut app: App) needs { mac.Dispatch, Callbacks } {
 priv fn refresh(mut app: App, already_played: bool) needs { Mac } {
     listen(mut app)
     // The event asked for facts that nobody needed before it.
-    if core.watches(app.st, app.set) != app.read_for { app.w = read_world(mut app, false) }
+    let want_w = core.watches(app.st, app.set)
+    if want_w != app.read_for || (want_w.t3 && app.t3_read_at == 0) || (want_w.opencode && app.opencode_read_at == 0) {
+        app.w = read_world(mut app, false)
+    }
     let actions = core.step(mut app.st, app.set, app.w)
     let notified = perform_all(mut app, move actions)
     let want = core.wanted(app.st, app.set, app.w)

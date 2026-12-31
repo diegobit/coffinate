@@ -538,9 +538,9 @@ pub fn sync_settings(mut win: SettingsWindow, view: SettingsView) needs { Rt, Ki
 
     // AI Agents
     Kit.set_state(win.t3_chk, if set.t3 { 1 } else { 0 })
-    Kit.set_text(win.t3_status, ns(core.work_status(set.t3, view.w.t3, "thread", "threads")))
+    Kit.set_text(win.t3_status, ns(if set.t3 && view.st.t3_muted { "Paused (Turn Off)" } else { core.work_status(set.t3, view.w.t3, "thread", "threads") }))
     Kit.set_state(win.opencode_chk, if set.opencode { 1 } else { 0 })
-    Kit.set_text(win.opencode_status, ns(core.work_status(set.opencode, view.w.opencode, "session", "sessions")))
+    Kit.set_text(win.opencode_status, ns(if set.opencode && view.st.opencode_muted { "Paused (Turn Off)" } else { core.work_status(set.opencode, view.w.opencode, "session", "sessions") }))
     let grace_presets: Vec<i64> = [0]
     for m in core.GRACES { grace_presets.push(m) }
     let grace_want = core.with_custom(set.t3_grace_minutes, grace_presets)

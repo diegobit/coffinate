@@ -15,6 +15,8 @@ pub enum Choice {
     TurnOff
     /// Semantic preference edit applied onto current settings.
     Edit { pref: Preference }
+    /// Unmutes an automatic agent watcher that was paused by `Turn Off`.
+    ResumeAgent { agent: str }
     /// Opens the native Settings window, optionally to a specific tab.
     OpenSettings { tab: Option<SettingsTab> }
     AskHotKey
@@ -109,15 +111,15 @@ pub fn menu(st: State, set: Settings, w: World, extras: Extras) -> Vec<Item> {
     let all = reasons(st, set, w)
     if all.len() > 1 { for r in all { out.push(note("   ${describe(r, w)}")) } }
     if all.is_empty() && held_back(set, w).is_none() {
-        let watching = watching_note(set, w)
+        let watching = watching_note(st, set, w)
         if !watching.is_empty() { out.push(note("   $watching")) }
     }
     for p in extras.problems { out.push(note("⚠︎ $p")) }
     out.push(line())
     if all.len() > 0 { out.push(pick("Turn Off", .TurnOff)) }
     if st.session.is_none() { out.push(pick(default_title(set), .StartDefault)) }
-    out.push(quick_agent_item(set, w))
-    out.push(submenu("Keep Awake", start_items(set)))
+    out.push(quick_agent_item(st, set, w))
+    out.push(submenu("Keep Awake", start_items(st, set)))
     let ends = if st.session is .Some(s) { s.until is .At { .. } } else { false }
     if ends { out.push(submenu("Extend by", [pick(long_left(m * MINUTE), .Extend { minutes: m }) for m in LENGTHS])) }
     out.push(line())
@@ -128,12 +130,20 @@ pub fn menu(st: State, set: Settings, w: World, extras: Extras) -> Vec<Item> {
     out
 }
 
-priv fn quick_agent_item(set: Settings, w: World) -> Item {
+priv fn agent_item(move title: str, agent: str, enabled: bool, muted: bool) -> Item {
+    if enabled && muted {
+        return pick(move title, .ResumeAgent { agent: agent.clone() })
+    }
+    let pref: Preference = if agent == "opencode" { .OpenCode { on: !enabled } } else { .T3 { on: !enabled } }
+    toggle(move title, enabled, move pref)
+}
+
+priv fn quick_agent_item(st: State, set: Settings, w: World) -> Item {
     let agent = preferred_quick_agent(set, w)
     if agent == "opencode" {
-        toggle("Keep Awake While OpenCode Works", set.opencode, .OpenCode { on: !set.opencode })
+        agent_item("Keep Awake While OpenCode Works", "opencode", set.opencode, st.opencode_muted)
     } else {
-        toggle("Keep Awake While T3 Code Works", set.t3, .T3 { on: !set.t3 })
+        agent_item("Keep Awake While T3 Code Works", "t3", set.t3, st.t3_muted)
     }
 }
 
@@ -149,13 +159,13 @@ pub fn preferred_quick_agent(set: Settings, w: World) -> str {
     "t3"
 }
 
-priv fn watching_note(set: Settings, w: World) -> str {
+priv fn watching_note(st: State, set: Settings, w: World) -> str {
     let parts: Vec<str> = []
-    if set.t3 && !(w.t3 is .Absent | .Unreadable { .. }) { parts.push("T3 Code") }
-    if set.opencode && !(w.opencode is .Absent | .Unreadable { .. }) { parts.push("OpenCode") }
+    if set.t3 && !st.t3_muted && !(w.t3 is .Absent | .Unreadable { .. }) { parts.push("T3 Code") }
+    if set.opencode && !st.opencode_muted && !(w.opencode is .Absent | .Unreadable { .. }) { parts.push("OpenCode") }
     if set.triggers_on {
         let on_count: i64 = 0
-        for t in set.triggers { if t.on { on_count += 1 } }
+        for t in set.triggers { if t.on && !st.muted.contains(t.name) { on_count += 1 } }
         if on_count == 1 { parts.push("1 trigger") }
         else if on_count > 1 { parts.push("$on_count triggers") }
     }
@@ -186,7 +196,7 @@ priv fn default_title(set: Settings) -> str {
     if set.default_minutes <= 0 { "Keep Awake Until Turned Off" } else { "Keep Awake for ${long_left(set.default_minutes * MINUTE)}" }
 }
 
-priv fn start_items(set: Settings) -> Vec<Item> {
+priv fn start_items(st: State, set: Settings) -> Vec<Item> {
     let out = [pick("Until Turned Off", .Start { minutes: 0 }), line()]
     for m in LENGTHS { out.push(pick(long_left(m * MINUTE), .Start { minutes: m })) }
     out.push(line())
@@ -195,8 +205,8 @@ priv fn start_items(set: Settings) -> Vec<Item> {
     out.push(pick("While an App Is Open…", .AskApp))
     out.push(pick("While a File Downloads…", .AskFile))
     out.push(line())
-    out.push(toggle("While T3 Code Works", set.t3, .T3 { on: !set.t3 }))
-    out.push(toggle("While OpenCode Works", set.opencode, .OpenCode { on: !set.opencode }))
+    out.push(agent_item("While T3 Code Works", "t3", set.t3, st.t3_muted))
+    out.push(agent_item("While OpenCode Works", "opencode", set.opencode, st.opencode_muted))
     out.push(pick("While Claude / Codex Work…", .OpenSettings { tab: .Some(.Agents) }))
     out
 }

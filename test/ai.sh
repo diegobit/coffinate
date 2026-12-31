@@ -41,6 +41,12 @@ rm -f "$af"
 sleep 1; sql "UPDATE session_v2 SET time_busy=400 WHERE id='a'"; echo "     (waiting for the pause between OpenCode readings)"
 sleep 21.5; is "opencode noticed via WAL" "$($d held)" "held: PreventUserIdleSystemSleep"
 $d do "pick Turn Off" >/dev/null; is "opencode muted by hand" "$($d held)" "held: none"
+is "muted opencode is unchecked in menu" "$($d do menu | grep -c '^\[x\] Keep Awake While OpenCode Works')" 0
+is "muted opencode hides Watching line" "$($d do menu | grep -c 'Watching OpenCode')" 0
+$d do "pick Keep Awake While OpenCode Works" >/dev/null
+is "clicking unchecked item resumes opencode" "$($d held)" "held: PreventUserIdleSystemSleep"
+$d do rightclick >/dev/null
+is "right-click turns off awake opencode" "$($d held)" "held: none"
 
 # Recycled PID: service.json mtime older than process start -> ignored
 touch -t 202001010000 "$oc/service.json"
