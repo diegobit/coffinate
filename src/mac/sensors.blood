@@ -8,6 +8,8 @@ pub extern service Sense {
     fn property(entry: u32, key: Obj, allocator: u64, options: u32) -> Option<Obj> = "IORegistryEntryCreateCFProperty"
     fn drop_entry(entry: u32) -> i32 = "IOObjectRelease"
     fn displays(max: u32, @ptr mut ids: [u32], mut count: u32) -> i32 = "CGGetActiveDisplayList"
+    fn online(max: u32, @ptr mut ids: [u32], mut count: u32) -> i32 = "CGGetOnlineDisplayList"
+    fn asleep(display: u32) -> u32 = "CGDisplayIsAsleep"
     fn builtin(display: u32) -> u32 = "CGDisplayIsBuiltin"
     fn vendor(display: u32) -> u32 = "CGDisplayVendorNumber"
     fn mirrored(display: u32) -> u32 = "CGDisplayIsInMirrorSet"
@@ -76,4 +78,20 @@ pub fn screen_locked() -> bool needs { Rt, Kit, Sense } {
     let out = match Kit.value(d, ns("CGSSessionScreenIsLocked")) { .Some(v) => Kit.integer(v) != 0, .None => false }
     Rt.release(d)
     out
+}
+
+/// Never infer absence from an empty list or a failed display query.
+pub fn displays_asleep() -> bool needs { Sense } {
+    let ids: [u32; 32] = [0u32; 32]
+    let n: u32 = 0
+    if Sense.online(32, mut ids, mut n) != 0 || n == 0 || n >= 32 { return false }
+    for i in 0..n.to_u64() { if Sense.asleep(ids[i]) == 0 { return false } }
+    true
+}
+
+pub fn on_console() -> bool needs { Rt, Kit, Sense } {
+    let .Some(d) = Sense.session() else { return false }
+    let active = match Kit.value(d, ns("kCGSSessionOnConsoleKey")) { .Some(v) => Kit.integer(v) != 0, .None => false }
+    Rt.release(d)
+    active
 }

@@ -216,6 +216,7 @@ pub fn on_note(this: mac.Obj, cmd: mac.Sel, note: Option<mac.Obj>) {
         let .Some(n) = note else { return }
         deliver(handle_of(this), match mac.text_of(.Some(mac.Kit.name(n))) {
             "NSWorkspaceWillSleepNotification" => .ForcedSleep
+            "NSWorkspaceDidWakeNotification" | "NSSystemClockDidChangeNotification" => .ResetSleep
             "NSWorkspaceSessionDidResignActiveNotification" => .UserSwitched
             "NSApplicationWillTerminateNotification" => .Quitting
             _ => .Tick

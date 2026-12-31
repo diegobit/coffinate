@@ -109,6 +109,7 @@ pub enum Event {
     /// Right-click (or Control-click) on the menu bar icon.
     RightClick
     ForcedSleep
+    ResetSleep
     UserSwitched
     Quitting
     /// Answers to an `Ask`.
@@ -126,6 +127,11 @@ pub enum Ask { Length, Clock, App, File, Drive, HotKey, LidSetup, NightSetup, To
 pub layer Mac = { mac.Rt, mac.Kit, mac.Power, mac.Carbon, mac.Dispatch, mac.Sock, mac.Proc, mac.Sqlite, mac.Sense, mac.Act, mac.Devices, mac.Notices, mac.Disk, mac.Me, Callbacks, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemStdio }
 
 priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
+    if e is .ForcedSleep | .ResetSleep | .UserSwitched {
+        app.st.sleep_plan = core.SleepPlan {}
+        app.t3_read_at = 0
+        app.opencode_read_at = 0
+    }
     if e is .T3Wrote {
         app.t3_wrote = true
         // Once is enough until the next reading.
@@ -141,7 +147,7 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
     let played = false
     let manual = e is .HotKey | .RightClick | .Start { .. }
     match move e {
-        .Tick | .T3Wrote | .OpenCodeWrote | .SettingsFocus => {}
+        .Tick | .T3Wrote | .OpenCodeWrote | .SettingsFocus | .ResetSleep => {}
         .Pick { index } => {
             if app.choices.get_cloned(index) is .Some(c) {
                 manual = c is .StartDefault | .Start { .. } | .EndSession | .TurnOff | .MuteTrigger { .. }
@@ -391,6 +397,10 @@ priv fn change(mut app: App, move to: core.Settings) needs { Mac } {
     for d in app.set.drives { if ![e.path.clone() for e in to.drives].contains(d.path) { mac.forget_drive(d.path) } }
     let rebind = to.hot_key != app.set.hot_key
     let jobs_changed = to.night_shift != app.set.night_shift || to.t3 != app.set.t3
+    if to.sleep_after_work != app.set.sleep_after_work || to.t3_grace_minutes != app.set.t3_grace_minutes
+        || to.t3 != app.set.t3 || to.opencode != app.set.opencode {
+        app.st.sleep_plan = core.SleepPlan {}
+    }
     app.set = to
     if jobs_changed { app.w = read_world(mut app, true) }
     if rebind { bind_key(mut app) }
@@ -412,6 +422,12 @@ priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
     let now = std.sys.Clock.wall().ns / 1_000_000_000
     let supply = mac.supply()
     let watch = core.watches(app.st, app.set)
+    let checking = app.set.sleep_after_work && core.sleep_due(app.st, now)
+    if checking {
+        // Never decide to sleep from cached agent counts, even inside the debounce window.
+        app.t3_read_at = 0
+        app.opencode_read_at = 0
+    }
     app.read_for = watch
     if watch.t3 {
         read_t3(mut app, now, fresh || app.st.starting_job > 0)
@@ -420,7 +436,7 @@ priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
         app.t3_read_at = 0
         app.t3_wrote = false
     }
-    read_jobs(mut app, now, fresh || app.t3_read_at == now)
+    read_jobs(mut app, now, checking || fresh || app.t3_read_at == now)
     let opencode_fallback_poll = false
     if watch.opencode {
         let (running_ai, asserting_ai): (Vec<str>, Vec<str>) = mac.app_assertions([mac.OPENCODE_APP.clone()], app.assertions_fake)
@@ -464,7 +480,7 @@ priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
         offset: mac.zone_offset()
         battery: supply.battery
         plugged: supply.plugged || (app.dry && std.sys.Env.var("COFFINATE_TEST_AC") == .Some("1"))
-        idle: if watch.idle { mac.idle_seconds() } else { 0 }
+        idle: if watch.idle || checking { mac.idle_seconds() } else { 0 }
         waiting_since: if watch.t3 { app.w.waiting_since } else { 0 }
         next_job: app.next_job
         recent_job: app.recent_job
@@ -476,9 +492,12 @@ priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
         opencode_fallback_poll
         apps: if watch.apps { [a.id.clone() for a in mac.running_apps(false)] } else { [] }
         front: if watch.front { mac.front_app() } else { "" }
-        locked: watch.idle && mac.screen_locked()
+        locked: (watch.idle || checking) && mac.screen_locked()
+        displays_asleep: checking && mac.displays_asleep()
+        sleep_clear: checking && app.jobs_problem.is_empty() && app.wake_problem.is_empty()
+            && mac.on_console() && mac.sleep_unblocked()
         hot: watch.lid && mac.is_hot()
-        lid_shut: watch.lid && mac.lid_shut()
+        lid_shut: (watch.lid || checking) && mac.lid_shut()
         file: watched_file(app.st)
     }
 }
@@ -585,11 +604,11 @@ priv fn refresh(mut app: App, already_played: bool, manual: bool) needs { Mac } 
     }
     let actions = core.step(mut app.st, app.set, app.w)
     reconcile_wake(mut app, core.wake_target(app.set, app.w))
-    let notified = perform_all(mut app, move actions)
     let want = core.wanted(app.st, app.set, app.w)
     let flipped = if app.shown is .Some(before) { before.0 != want.system } else { false }
     app.system = keep(app.system, want.system, false, app)
     app.display = keep(app.display, want.display, true, app)
+    let notified = perform_all(mut app, move actions)
     show(mut app, want.system)
     if !already_played && !notified && flipped && (manual || app.set.automatic_sounds) {
         play_sound(app, want.system)
@@ -725,6 +744,14 @@ priv fn perform(mut app: App, a: core.Action) -> bool needs { Mac } {
             app.lid_problem = if on { app.lid.awake() } else if app.lid.restore() { "" } else { "Sleep couldn't be turned back on: run `sudo pmset -a disablesleep 0`" }
         }
         .SleepNow => { if app.lid_problem.is_empty() { app.lid.sleep_if_shut() } }
+        .SleepAfterWork => {
+            // The lid helper and wake scheduler can take time. Recheck before requesting sleep.
+            if app.lid_problem.is_empty() && app.wake_problem.is_empty() && !mac.sleep_disabled()
+                && mac.on_console() && (mac.screen_locked() || mac.displays_asleep())
+                && mac.sleep_unblocked() && mac.idle_seconds() >= core.sleep_idle_minimum(app.set) {
+                app.act_problem = if mac.sleep_now() { "" } else { "macOS declined the sleep request" }
+            }
+        }
         .TouchDrive { path } => {
             if app.drive_queue == 0 { app.drive_queue = mac.drive_queue() }
             mac.touch_drive(path, app.w.now, app.drive_queue)

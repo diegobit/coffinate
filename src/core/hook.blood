@@ -6,7 +6,7 @@ namespace core
 pub const HOOK_CAP: i64 = 4 * HOUR
 
 @derive(std.Json, Copy, Eq, Show)
-pub enum HookAction { Start, Renew, Pause, End { grace: bool } }
+pub enum HookAction { Start, Renew, Pause, End { grace: bool }, Interrupted }
 
 @derive(Eq, Show)
 pub struct HookEvent {
@@ -41,7 +41,8 @@ pub fn parse_hook_event(raw_agent: str, payload: str) -> Option<HookEvent> {
     let action: Option<HookAction> = match ev {
         "UserPromptSubmit" => .Some(.Start)
         "PreModelRequest" | "ElicitationResult" | "PreToolUse" | "PostToolUse" | "PostToolUseFailure" => .Some(.Renew)
-        "Stop" | "StopFailure" | "Interrupt" => .Some(.End { grace: true })
+        "Stop" => .Some(.End { grace: true })
+        "StopFailure" | "Interrupt" => .Some(.Interrupted)
         "SessionEnd" => .Some(.End { grace: false })
         "PermissionRequest" | "Elicitation" => .Some(.Pause)
         "Notification" => match p.notification_type {

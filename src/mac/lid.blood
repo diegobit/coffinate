@@ -77,7 +77,7 @@ pub fn Lid.sleep_if_shut(l: Lid) needs { Rt, Kit, Sense, Act, std.sys.Process } 
     if !l.fake.is_empty() {
         let _ = run([l.fake.clone(), "sleep"])
     } else if lid_shut() {
-        sleep_now()
+        let _ = sleep_now()
     }
 }
 

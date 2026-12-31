@@ -75,6 +75,9 @@ has "disabling Move Pointer re-enables Screen Saver" "$($d do 'control saver_min
 # 5. AI Agents tab: live status + inline hook setup feedback
 $d do "tab AI Agents" >/dev/null
 has "Advanced scheduled wake option" "$($d do 'control night_shift')" "Wake for scheduled T3 Code and Codex tasks on AC power"
+has "Smart Sleep is opt-in" "$($d do 'control sleep_after_work')" "state=0 enabled=1"
+$d do "click sleep_after_work" >/dev/null
+is "Smart Sleep preference saved" "$(jq -r .sleep_after_work "$dir/home/settings.json")" true
 $d do "click remote_wait" >/dev/null
 is "Advanced remote approval option saved" "$(jq -r .remote_wait "$dir/home/settings.json")" true
 $d do "click remote_wait" >/dev/null
@@ -85,6 +88,9 @@ $d do "click connect_codex" >/dev/null
 has "Codex hooks installed inline" "$($d do 'control hook_feedback_label')" "Hooks installed"
 $d do "close-settings" "pick Settings…" "tab AI Agents" >/dev/null
 has "reopening restores hook instructions" "$($d do 'control hook_feedback_label')" "Connect installs lifecycle hooks"
+has "Smart Sleep remains checked" "$($d do 'control sleep_after_work')" "state=1 enabled=1"
+$d do "click sleep_after_work" >/dev/null
+is "Smart Sleep can be disabled" "$(jq -r .sleep_after_work "$dir/home/settings.json")" false
 
 # 6. Capture screenshots of all 5 tabs in Light and Dark mode (plus inline trigger builder)
 for tab in General Sessions "AI Agents" Triggers Drives; do

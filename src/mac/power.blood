@@ -59,15 +59,48 @@ pub fn supply() -> Supply needs { Rt, Kit, Power } {
 /// Seconds since the last key, click or pointer movement.
 pub fn idle_seconds() -> i64 needs { Power } { Power.idle(0, 0xFFFF_FFFF).to_i64() }
 
-priv fn is_sleep_assertion(kind: str, name: str) -> bool {
-    let sleep_kind = kind == "PreventUserIdleSystemSleep"
+priv fn prevents_sleep(kind: str) -> bool {
+    kind == "PreventUserIdleSystemSleep"
         || kind == "NoIdleSleepAssertion"
         || kind == "PreventUserIdleDisplaySleep"
         || kind == "NoDisplaySleepAssertion"
         || kind == "PreventSystemSleep"
-    if !sleep_kind { return false }
+}
+
+priv fn is_sleep_assertion(kind: str, name: str) -> bool {
+    if !prevents_sleep(kind) { return false }
     let low = std.text.ascii_lower_str(name)
     !low.contains("playing audio") && !low.contains("video wake lock")
+}
+
+/// Unlike agent detection, honour media playback and video wake locks too.
+priv fn clear_of_blockers(dict: Obj, own_pid: i64) -> bool needs { Kit } {
+    let keys = Kit.all_keys(dict)
+    for i in 0..Kit.count(keys) {
+        let key = Kit.at(keys, i)
+        if Kit.integer(key) == own_pid { continue }
+        let .Some(list) = Kit.value(dict, key) else { return false }
+        for j in 0..Kit.count(list) {
+            let entry = Kit.at(list, j)
+            if Kit.value(entry, ns("AssertLevel")) is .Some(level) { if Kit.integer(level) == 0 { continue } }
+            let kind = text_of(Kit.value(entry, ns("AssertType")))
+            // A locked display can still be lit. Only ignore powerd's own display bookkeeping.
+            if kind == "PreventUserIdleSystemSleep" && text_of(Kit.value(entry, ns("Process Name"))) == "powerd"
+                && text_of(Kit.value(entry, ns("AssertName"))) == "Powerd - Prevent sleep while display is on" { continue }
+            if kind.is_empty() || prevents_sleep(kind) || kind == "NetworkClientActive"
+                || kind == "SoftwareUpdateTask" || kind == "BackgroundTask" { return false }
+        }
+    }
+    true
+}
+
+pub fn sleep_unblocked() -> bool needs { Rt, Kit, Power, std.sys.Process } {
+    let raw: u64 = 0
+    if Power.assertions_by_process(mut raw) != 0 || raw == 0 { return false }
+    let dict = Obj { raw }
+    let clear = clear_of_blockers(dict, std.sys.Process.pid().to_i64())
+    Rt.release(dict)
+    clear
 }
 
 priv fn dict_pid_asserting(dict: Obj, pid: i64) -> bool needs { Kit } {

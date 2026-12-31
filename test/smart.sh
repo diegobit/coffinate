@@ -75,3 +75,39 @@ UPDATE scheduled_tasks SET next_run_at=datetime($now-30,'unixepoch') WHERE enabl
 menu | grep 'Scheduled run'
 check_wake 0
 echo "ok   late startup with no later task"
+
+# Zero grace still takes a separate, fresh snapshot after the final hook reply.
+# The dry-run dispatcher logs sleep requests but never calls IOPMSleepSystem.
+./drive.sh stop
+echo '{"sleep_after_work":true,"t3_grace_minutes":0,"lid":false,"opencode":false}' >"$dir/home/settings.json"
+sql "DELETE FROM scheduled_tasks"
+./drive.sh start COFFINATE_TEST_AWAY="$dir/blocker" COFFINATE_T3="$dir/t3" COFFINATE_ASSERTIONS="$dir/apps"
+menu >/dev/null
+turn() {
+  for event in UserPromptSubmit Stop; do
+    printf '{"hook_event_name":"%s","session_id":"smart"}' "$event" |
+      env -u T3CODE_THREAD_ID -u T3_THREAD_ID -u T3_ACP_MCP_NODE ./drive.sh cli hook claude
+  done
+}
+turn
+sleep 1.5
+./drive.sh cli status >/dev/null
+test "$(grep -c 'action: Action.SleepAfterWork' "$dir/log")" = 1
+sql "INSERT INTO scheduled_tasks VALUES(1,datetime('now','+2 minutes'),NULL)"
+turn
+sleep 1.5
+./drive.sh cli status >/dev/null
+test "$(grep -c 'action: Action.SleepAfterWork' "$dir/log")" = 1
+sql "DELETE FROM scheduled_tasks"
+touch "$dir/blocker"
+turn
+sleep 1.5
+./drive.sh cli status >/dev/null
+test "$(grep -c 'action: Action.SleepAfterWork' "$dir/log")" = 1
+rm "$dir/blocker"
+turn
+./drive.sh do "note NSWorkspaceDidWakeNotification" >/dev/null
+sleep 1.5
+./drive.sh cli status >/dev/null
+test "$(grep -c 'action: Action.SleepAfterWork' "$dir/log")" = 1
+echo "ok   one sleep request, nearby job without Night Shift, other app assertion and wake vetoes"

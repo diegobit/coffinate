@@ -44,6 +44,9 @@ pub struct World {
     /// Seconds since the last input, including what Coffinate itself posts.
     pub idle: i64 = 0
     pub locked: bool = false
+    pub displays_asleep: bool = false
+    /// Affirmative only after checking other processes and the foreground login session.
+    pub sleep_clear: bool = false
     /// Serious or critical thermal pressure.
     pub hot: bool = false
     /// The lid is closed and no external display is in use.

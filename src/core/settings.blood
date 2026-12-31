@@ -61,6 +61,7 @@ pub struct Settings {
     pub show_time: bool = false
     pub hot_key: Option<HotKey> = .None
     pub night_shift: bool = false
+    pub sleep_after_work: bool = false
     pub remote_wait: bool = false
     pub t3: bool = true
     pub opencode: bool = true

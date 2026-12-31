@@ -53,6 +53,7 @@ pub struct AgentGrace { pub agent: str, pub label: str, pub at: i64 }
 
 @derive(Eq, Show)
 pub struct State {
+    pub sleep_plan: SleepPlan = SleepPlan {}
     pub dismissed_wait: i64 = 0
     pub recent_job: i64 = 0
     pub starting_job: i64 = 0
@@ -96,6 +97,7 @@ pub enum Action {
     /// Turn sleep with the lid closed off (`on`) or back on.
     KeepLidAwake { on: bool }
     SleepNow
+    SleepAfterWork
     /// Write a little to the drive mounted there.
     TouchDrive { path: str }
 }
@@ -280,6 +282,7 @@ pub fn mute_trigger(mut st: State, name: str) {
 
 /// Mutes active hook turns and grace for one CLI agent until its next prompt starts.
 pub fn mute_hook(mut st: State, agent: str) {
+    st.sleep_plan.due = 0
     st.agent_grace.retain { g => g.agent != agent }
     for i in 0..st.agents.len() { if st.agents[i].agent == agent { st.agents[i].muted = true } }
 }
@@ -287,6 +290,7 @@ pub fn mute_hook(mut st: State, agent: str) {
 /// Ends the session and the holds. What runs by itself (T3 Code, triggers) stays off until its
 /// cause has lapsed once, or it would turn straight back on.
 pub fn turn_off(mut st: State, w: World) {
+    st.sleep_plan = SleepPlan {}
     st.session = .None
     st.holds.clear()
     if st.starting_job > 0 { st.skipped_job = st.starting_job }
@@ -304,6 +308,7 @@ pub fn turn_off(mut st: State, w: World) {
 /// Applies one CLI agent hook lifecycle event. Renewals respect `Turn Off` mute; a new
 /// `Start` (`UserPromptSubmit`) clears mute for that session.
 pub fn agent_hook(mut st: State, agent: str, label: str, session: str, action: HookAction, pid: u64, now: i64) {
+    if action is .Start | .Renew | .Pause { st.sleep_plan.due = 0 }
     match action {
         .Start => {
             st.agent_grace.retain { g => g.agent != agent }
@@ -334,17 +339,18 @@ pub fn agent_hook(mut st: State, agent: str, label: str, session: str, action: H
             }
             st.agents.push(AgentTurn { agent: agent.clone(), label: label.clone(), session: session.clone(), pid, until: now + HOOK_CAP, paused: true, paused_at: now })
         }
-        .End { grace } => {
+        .End { .. } | .Interrupted => {
             let was_active = false
             for t in st.agents {
-                if t.agent == agent && t.session == session && !t.muted && !t.paused { was_active = true }
+                if t.agent == agent && t.session == session && !t.muted && !t.paused && t.until > now { was_active = true }
             }
             st.agents.retain { t => !(t.agent == agent && t.session == session) }
             let still_running = false
             for t in st.agents {
                 if t.agent == agent && !t.muted && !t.paused && t.until > now { still_running = true }
             }
-            if grace && was_active && !still_running {
+            if action != (HookAction.End { grace: false }) && was_active && !still_running {
+                st.sleep_plan.hook_finished = action == .End { grace: true }
                 st.agent_grace.retain { g => g.agent != agent }
                 st.agent_grace.push(AgentGrace { agent: agent.clone(), label: label.clone(), at: now })
             }
@@ -402,9 +408,11 @@ pub fn step(mut st: State, set: Settings, w: World) -> Vec<Action> {
     st.agents.retain { t => t.until > w.now }
     st.agent_grace.retain { g => g.at + set.t3_grace_minutes * MINUTE > w.now }
     out.append_move(step_triggers(mut st, set, w, held.is_some()))
+    let sleep_after_work = step_after_work(mut st, set, w)
     if attended(st, set, w) { out.append_move(step_idle(mut st, set, w)) }
     out.append_move(step_lid(mut st, set, w))
     out.append_move(step_drives(mut st, set, w))
+    if sleep_after_work { out.push(.SleepAfterWork) }
     out
 }
 
@@ -636,6 +644,7 @@ pub fn watches(st: State, set: Settings) -> Watches {
 pub fn next_check(st: State, set: Settings, w: World) -> Option<i64> {
     let times: Vec<i64> = []
     smart_times(mut times, st, set, w)
+    if st.sleep_plan.due > w.now { times.push(st.sleep_plan.due) }
     if st.session is .Some(s) {
         match s.until {
             .At { time } => {

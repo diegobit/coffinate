@@ -63,3 +63,54 @@ pub fn smart_times(mut times: Vec<i64>, st: State, set: Settings, w: World) {
         }
     }
 }
+
+/// Only a confirmed working -> idle transition or a final hook Stop may arm sleep.
+/// An expired assertion, a disappearing process and an idle launch cannot arm it.
+@derive(Eq, Show)
+pub struct SleepPlan {
+    pub t3_busy: bool = false
+    pub opencode_busy: bool = false
+    pub hook_finished: bool = false
+    pub due: i64 = 0
+}
+
+pub fn sleep_due(st: State, now: i64) -> bool { st.sleep_plan.due > 0 && now >= st.sleep_plan.due }
+
+pub fn step_after_work(mut st: State, set: Settings, w: World) -> bool {
+    if !set.sleep_after_work || held_back(set, w).is_some() {
+        st.sleep_plan = SleepPlan {}
+        return false
+    }
+    let t3_done = st.sleep_plan.t3_busy && set.t3 && w.t3 == .Working { threads: 0 } && w.waiting_since == 0
+    let oc_done = st.sleep_plan.opencode_busy && set.opencode && w.opencode == .Working { threads: 0 }
+    // Count the full grace from confirmed completion, even after a long polling interval.
+    if t3_done { st.t3_busy_at = .Some(w.now) }
+    if oc_done { st.opencode_busy_at = .Some(w.now) }
+    let finished = t3_done || oc_done || st.sleep_plan.hook_finished
+    st.sleep_plan.hook_finished = false
+    // A fallback assertion (-1) can veto sleep, but only confirmed work can arm it.
+    let t3 = match w.t3 { .Working { threads } => threads, _ => 0 }
+    let oc = match w.opencode { .Working { threads } => threads, _ => 0 }
+    st.sleep_plan.t3_busy = set.t3 && !st.t3_muted && t3 > 0
+    st.sleep_plan.opencode_busy = set.opencode && !st.opencode_muted && oc > 0
+    if t3 != 0 || oc != 0 || w.t3 is .Unreadable { .. } || w.opencode is .Unreadable { .. }
+        || w.waiting_since > 0 || !st.agents.is_empty() {
+        st.sleep_plan.due = 0
+        return false
+    }
+    if finished {
+        // Even with zero grace, finish the CLI reply and take a fresh snapshot first.
+        st.sleep_plan.due = w.now + std.num.max(1, set.t3_grace_minutes * MINUTE)
+        return false
+    }
+    if !sleep_due(st, w.now) { return false }
+    let due = st.sleep_plan.due
+    st.sleep_plan.due = 0
+    // Allow five seconds of timer tolerance plus dispatch jitter. A veto spends this attempt.
+    if w.now > due + 15 || w.lid_shut || wanted(st, set, w).system { return false }
+    if w.next_job > 0 && w.next_job <= w.now + BRIDGE { return false }
+    if w.recent_job > 0 && w.recent_job + START_TIMEOUT > w.now { return false }
+    w.sleep_clear && (w.locked || w.displays_asleep) && w.idle >= sleep_idle_minimum(set) + (w.now - due)
+}
+
+pub fn sleep_idle_minimum(set: Settings) -> i64 { std.num.max(MINUTE, set.t3_grace_minutes * MINUTE) }

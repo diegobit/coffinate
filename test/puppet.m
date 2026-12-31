@@ -4,6 +4,7 @@
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
 #import <CoreAudio/CoreAudio.h>
+#import <IOKit/pwr_mgt/IOPMLib.h>
 #import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
 
@@ -23,7 +24,32 @@ static OSStatus keepListener(AudioObjectID o, const AudioObjectPropertyAddress *
   audioListener = b;
   return AudioObjectAddPropertyListenerBlock(o, a, q, b);
 }
-__attribute__((used, section("__DATA,__interpose"))) static struct { const void *to, *from; } swaps[] = {{(const void *)keepListener, (const void *)AudioObjectAddPropertyListenerBlock}};
+// Exercise the real session and power dictionary readers without locking or sleeping the Mac.
+static CFDictionaryRef testSession(void) {
+  if (!getenv("COFFINATE_TEST_AWAY")) return CGSessionCopyCurrentDictionary();
+  return CFBridgingRetain(@{@"kCGSSessionOnConsoleKey": @YES, @"CGSSessionScreenIsLocked": @YES});
+}
+static CFTimeInterval testIdle(CGEventSourceStateID state, CGEventType type) {
+  return getenv("COFFINATE_TEST_AWAY") ? 900 : CGEventSourceSecondsSinceLastEventType(state, type);
+}
+static IOReturn testAssertions(CFDictionaryRef *out) {
+  const char *path = getenv("COFFINATE_TEST_AWAY");
+  if (!path) return IOPMCopyAssertionsByProcess(out);
+  NSDictionary *own = @{@"AssertType": @"PreventUserIdleSystemSleep", @"AssertLevel": @255};
+  NSDictionary *other = @{@"AssertType": @"NoIdleSleepAssertion", @"AssertName": @"Playing audio",
+                          @"AssertLevel": access(path, F_OK) == 0 ? @255 : @0};
+  NSDictionary *display = @{@"Process Name": @"powerd", @"AssertType": @"PreventUserIdleSystemSleep",
+                            @"AssertName": @"Powerd - Prevent sleep while display is on", @"AssertLevel": @255};
+  NSDictionary *disk = @{@"AssertType": @"ExternalMedia", @"AssertLevel": @255};
+  *out = CFBridgingRetain(@{@(getpid()): @[own], @1: @[other], @2: @[display, disk]});
+  return kIOReturnSuccess;
+}
+__attribute__((used, section("__DATA,__interpose"))) static struct { const void *to, *from; } swaps[] = {
+  {keepListener, AudioObjectAddPropertyListenerBlock},
+  {testSession, CGSessionCopyCurrentDictionary},
+  {testIdle, CGEventSourceSecondsSinceLastEventType},
+  {testAssertions, IOPMCopyAssertionsByProcess}
+};
 
 static NSStatusItem *statusItem(void) {
   for (NSWindow *w in NSApp.windows)

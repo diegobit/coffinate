@@ -13,7 +13,8 @@ pub extern service Act {
     fn mouse_event(source: u64, kind: u32, move at: Point, button: u32) -> Option<Obj> = "CGEventCreateMouseEvent"
     fn location(event: Obj) -> Point = "CGEventGetLocation"
     fn post(tap: u32, event: Obj) = "CGEventPost"
-    fn find_power() -> u32 = "IOPMFindPowerManagement"
+    fn find_power(port: u32) -> u32 = "IOPMFindPowerManagement"
+    fn close_power(connection: u32) -> i32 = "IOServiceClose"
     fn sleep(connection: u32) -> i32 = "IOPMSleepSystem"
 }
 
@@ -63,4 +64,10 @@ pub fn ask_trust() needs { Kit, Act } {
 }
 
 /// Puts the Mac to sleep at once.
-pub fn sleep_now() needs { Act } { let _ = Act.sleep(Act.find_power()) }
+pub fn sleep_now() -> bool needs { Act } {
+    let connection = Act.find_power(0)
+    if connection == 0 { return false }
+    let ok = Act.sleep(connection) == 0
+    let _ = Act.close_power(connection)
+    ok
+}

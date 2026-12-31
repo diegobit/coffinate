@@ -7,7 +7,8 @@ priv fn night_ready() -> bool needs { std.sys.Fs } {
 }
 
 priv fn read_jobs(mut app: App, now: i64, force: bool) needs { Mac } {
-    if !app.set.night_shift {
+    // At a sleep deadline check for nearby jobs even if scheduled waking is off.
+    if !app.set.night_shift && !core.sleep_due(app.st, now) {
         app.jobs_at = 0
         app.next_job = 0
         app.recent_job = 0

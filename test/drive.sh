@@ -14,7 +14,7 @@ pid() { cat "$dir/pid" 2>/dev/null; }
 case $1 in
   start)
     shift; "$here/drive.sh" stop; mkdir -p "$dir/home"; rm -f "$dir/in" "$dir/out"; mkfifo "$dir/in" "$dir/out"
-    [ "$dir/puppet.dylib" -nt "$here/puppet.m" ] || clang -dynamiclib -fobjc-arc -framework AppKit -framework Carbon -framework CoreAudio -framework UserNotifications -Wno-deprecated-declarations -o "$dir/puppet.dylib" "$here/puppet.m"
+    [ "$dir/puppet.dylib" -nt "$here/puppet.m" ] || clang -dynamiclib -fobjc-arc -framework AppKit -framework Carbon -framework CoreAudio -framework IOKit -framework UserNotifications -Wno-deprecated-declarations -o "$dir/puppet.dylib" "$here/puppet.m"
     env COFFINATE_HOME="$dir/home" COFFINATE_DRY_RUN=1 COFFINATE_PUPPET="$dir" COFFINATE_OPENCODE="$dir/no-opencode" COFFINATE_ASSERTIONS="$dir/no-assertions" DYLD_INSERT_LIBRARIES="$dir/puppet.dylib" "$@" \
       "$app/Contents/MacOS/coffinate" >"$dir/log" 2>&1 </dev/null &
     echo $! >"$dir/pid"; disown ;;

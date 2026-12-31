@@ -40,6 +40,7 @@ pub extern service Kit {
     @objc("new") fn make(c: Obj) -> Obj
     @objc("alloc") fn alloc(c: Obj) -> Obj
     @objc("count") fn count(o: Obj) -> u64
+    @objc("allKeys") fn all_keys(o: Obj) -> Obj
     @objc("objectAtIndex:") fn at(o: Obj, i: u64) -> Obj
     @objc("objectForKey:") fn value(o: Obj, key: Obj) -> Option<Obj>
     @objc("longLongValue") fn integer(o: Obj) -> i64

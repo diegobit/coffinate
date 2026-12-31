@@ -38,16 +38,25 @@ Download `Coffinate-vX.Y.Z-arm64.zip` from [Releases](https://github.com/diegobi
 > ```
 > After an update, macOS re-asks for optional permissions (Accessibility, Location, Bluetooth) if you use pointer movement, Wi-Fi, or Bluetooth triggers.
 
-## Smart Sleep in 0.3
+## Smart Sleep
 
 Open **Settings → AI Agents**. Coffinate watches T3 Code and OpenCode through local, read-only SQLite queries. It uses file notifications while idle and checks periodically during work. It never needs a chat title, message or task prompt.
 
 For Claude Code and Codex, move the app to its permanent location and click **Connect**. Coffinate adds lifecycle commands to `~/.claude/settings.json` or `~/.codex/hooks.json`. It preserves other settings and hooks, follows symlinks, and reformats the JSON. Restart the agent and review any trust prompt. **Configured** means the entries are present. **Repair** updates old entries. **Disconnect** removes Coffinate’s commands. Silent turns expire after four hours without an event. A subsequent tool or model event can resume tracking.
 
-Under **Advanced 🦇**, both options are off by default.
+Under **Advanced 🦇**, all three options are off by default.
 
-- **Allow up to 30 minutes for remote approvals** keeps the Mac reachable when T3 or a connected CLI reports a pending request. Repeated observations of the same wait do not restart the clock. A fresh work signal resumes normal protection. OpenCode reports activity only.
 - **Wake for scheduled T3 Code and Codex tasks** enables Night Shift. Approve the one-time setup, leave Coffinate and the scheduling app running and connect the power adapter. The menu shows the next scheduled wake. `coffinate status --json` exposes it as `next_wake` in Unix seconds, or zero when none is scheduled.
+- **Put Mac to sleep after agents finish if you’re away** asks macOS to sleep when the last agent finishes and the grace period expires. Set the delay in **Keep awake after work finishes** (5 minutes by default).
+- **Allow up to 30 minutes for remote approvals** keeps the Mac reachable when T3 or a connected CLI reports a pending request. Repeated observations of the same wait do not restart the clock. A fresh work signal resumes normal protection. OpenCode reports activity only.
+
+### Sleep after work
+
+With the lid open, Coffinate normally releases its keep-awake request and leaves sleep timing to macOS. With the new option enabled, it checks once at the end of the grace period. Your session must be locked or all displays asleep, with no keyboard or pointer activity during the delay and at least one minute of inactivity even if the delay is zero.
+
+Coffinate skips the request if another agent is busy, an approval is pending, a session, hold or trigger is active, or another app is preventing sleep. It also checks for imminent local jobs, even with Night Shift off. If a check fails, Coffinate drops that attempt. New work starts a fresh cycle. **Turn Off** cancels a pending request.
+
+This option needs no additional helper. [Closed-lid mode](#lid-closed-setup) still handles sleep separately.
 
 ### Night Shift (experimental)
 
@@ -107,8 +116,8 @@ test/smart.sh                             # simulated AC and wake events, requir
 test/sessions.sh
 test/triggers.sh
 test/extras.sh
-./release.sh 0.3.1 --no-publish           # local ZIP and SHA-256
-./release.sh 0.3.1                        # tag, GitHub Release & Homebrew tap update
+./release.sh 0.4.0 --no-publish           # local ZIP and SHA-256
+./release.sh 0.4.0                        # tag, GitHub Release & Homebrew tap update
 ```
 
 Local builds use ad-hoc signing. For distribution, set `COFFINATE_SIGN_IDENTITY` to a Developer ID Application identity and `COFFINATE_NOTARY_PROFILE` to a stored notarytool keychain profile. The build signs both helpers and the app, submits the bundle and staples the ticket. Leave both unset for the test bundle so the UI test harness can load.

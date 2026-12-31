@@ -36,6 +36,7 @@ pub enum Preference {
     Sound { name: str }
     AutomaticSounds { on: bool }
     NightShift { on: bool }
+    SleepAfterWork { on: bool }
     RemoteWait { on: bool }
     T3 { on: bool }
     OpenCode { on: bool }
@@ -74,6 +75,7 @@ pub fn apply_preference(set: Settings, pref: Preference) -> Settings {
         .AutomaticSounds { on } => to.automatic_sounds = on
         .Sound { name } => { to.sound = name.clone() }
         .NightShift { on } => to.night_shift = on
+        .SleepAfterWork { on } => to.sleep_after_work = on
         .RemoteWait { on } => to.remote_wait = on
         .T3 { on } => { to.t3 = on; to.quick_agent = "t3" }
         .OpenCode { on } => { to.opencode = on; to.quick_agent = "opencode" }
