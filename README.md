@@ -40,31 +40,69 @@ Download `Coffinate-vX.Y.Z-arm64.zip` from [Releases](https://github.com/diegobi
 
 ## Smart Sleep
 
-Open **Settings → AI Agents**. Coffinate watches T3 Code and OpenCode through local, read-only SQLite queries. It uses file notifications while idle and checks periodically during work. It never needs a chat title, message or task prompt.
+Open **Settings → AI Agents**.
 
-For Claude Code and Codex, move the app to its permanent location and click **Connect**. Coffinate adds lifecycle commands to `~/.claude/settings.json` or `~/.codex/hooks.json`. It preserves other settings and hooks, follows symlinks, and reformats the JSON. Restart the agent and review any trust prompt. **Configured** means the entries are present. **Repair** updates old entries. **Disconnect** removes Coffinate’s commands. Silent turns expire after four hours without an event. A subsequent tool or model event can resume tracking.
-
-Under **Advanced 🦇**, all three options are off by default.
-
-- **Wake for scheduled T3 Code and Codex tasks** enables Night Shift. Approve the one-time setup, leave Coffinate and the scheduling app running and connect the power adapter. The menu shows the next scheduled wake. `coffinate status --json` exposes it as `next_wake` in Unix seconds, or zero when none is scheduled.
-- **Put Mac to sleep after agents finish if you’re away** asks macOS to sleep when the last agent finishes and the grace period expires. Set the delay in **Keep awake after work finishes** (5 minutes by default).
-- **Allow up to 30 minutes for remote approvals** keeps the Mac reachable when T3 or a connected CLI reports a pending request. Repeated observations of the same wait do not restart the clock. A fresh work signal resumes normal protection. OpenCode reports activity only.
+- Coffinate detects **T3 Code** and **OpenCode** automatically by default.
+- For **Claude Code** or **Codex**, move Coffinate to `/Applications` and click **Connect** next to your agent. Restart the agent and review any trust prompt.
 
 ### Sleep after work
 
-With the lid open, Coffinate normally releases its keep-awake request and leaves sleep timing to macOS. With the new option enabled, it checks once at the end of the grace period. Your session must be locked or all displays asleep, with no keyboard or pointer activity during the delay and at least one minute of inactivity even if the delay is zero.
+By default, Coffinate keeps your Mac awake for **5 minutes** after the last agent finishes, then lets macOS decide when to sleep. Change the delay under **Keep awake after work finishes**.
 
-Coffinate skips the request if another agent is busy, an approval is pending, a session, hold or trigger is active, or another app is preventing sleep. It also checks for imminent local jobs, even with Night Shift off. If a check fails, Coffinate drops that attempt. New work starts a fresh cycle. **Turn Off** cancels a pending request.
+Under **Advanced 🦇**, check **Put Mac to sleep after agents finish if you’re away**. Then lock your Mac or let the displays go to sleep. If you use your Mac during the delay or another app needs it awake, Coffinate skips sleep for that run.
 
-This option needs no additional helper. [Closed-lid mode](#lid-closed-setup) still handles sleep separately.
+<p align="center">
+  <img src="assets/smart-sleep.png" alt="AI Agents settings with a five-minute delay. The arrow points to the second checkbox under Advanced, Put Mac to sleep after agents finish if you’re away." width="680">
+</p>
+
+*The screenshot shows all three Advanced options enabled. They’re off by default and work independently.*
+
+For remote work, **Allow up to 30 minutes for remote approvals** keeps your Mac reachable while T3 Code, Claude Code or Codex waits for your response.
+
+<details>
+<summary>When does Coffinate skip sleep?</summary>
+
+With the lid open, Coffinate checks once at the end of the delay. Your session must be locked or all displays asleep. There must be no keyboard or pointer activity during the delay and at least one minute of inactivity, even if the delay is zero.
+
+Coffinate skips sleep if another agent is busy, an approval is pending, a session, hold or trigger is active, or another app is preventing sleep. It also checks for imminent local jobs, even with Night Shift off. New work starts a fresh cycle. **Turn Off** cancels a pending request.
+
+Sleep after work needs no additional helper. [Closed-lid mode](#lid-closed-setup) handles sleep separately.
+
+</details>
+
+<details>
+<summary>How agent detection and hooks work</summary>
+
+Coffinate watches T3 Code and OpenCode through local, read-only SQLite queries. It uses file notifications while idle and checks periodically during work. It never needs a chat title, message or task prompt.
+
+**Connect** adds lifecycle commands to `~/.claude/settings.json` or `~/.codex/hooks.json`. Coffinate preserves other settings and hooks, follows symlinks, and reformats the JSON. **Configured** means the entries are present. **Repair** updates old entries. **Disconnect** removes Coffinate’s commands. Silent turns expire after four hours without an event. A subsequent tool or model event can resume tracking.
+
+For remote approvals, repeated observations of the same wait do not restart the 30-minute clock. A fresh work signal resumes normal protection. OpenCode reports activity only.
+
+</details>
 
 ### Night Shift (experimental)
 
-Coffinate asks macOS for one wake two minutes before the earliest local task. Within three minutes of a start it keeps the system awake with the display free to sleep. Each start stays protected until five minutes after its scheduled time. An unrelated session cannot end that window early. Normal agent tracking keeps longer work awake. Connect Codex hooks for work that extends beyond that window.
+Schedule a local T3 Code or Codex Desktop task for **2:00 AM** and Coffinate asks macOS to wake at **1:58 AM**. Pair this with [Sleep after work](#sleep-after-work) so your Mac can go back to sleep when the agent finishes.
 
-T3 detection must be enabled for T3 schedules. Codex Desktop uses the local automation database. Webhooks without a next run and cloud-only tasks do not trigger wakes. The database formats are private and may change. Schedule changes take effect when Coffinate next reads them while awake. It cannot observe changes while asleep, so unplugging a sleeping Mac may still leave one wake pending. Wake requests are best effort, especially with a closed lid. They do not boot a powered-off Mac, unlock a session or start an agent.
+1. In **Settings → AI Agents → Advanced 🦇**, enable **Wake for scheduled T3 Code and Codex tasks on AC power** and approve the one-time setup.
+2. Keep your Mac plugged in and leave both Coffinate and the scheduling app running. Keep T3 Code detection on for T3 tasks. For Codex, click **Connect** so longer tasks stay protected.
+3. Check the next wake time in the Coffinate menu before you leave.
+
+Wakes are best effort, especially with a closed lid. They do not boot a powered-off Mac, unlock a session or start an agent.
+
+<details>
+<summary>How scheduling and the wake helper work</summary>
+
+Coffinate requests one wake for the earliest local task. Run `coffinate status --json` to see `next_wake` in Unix seconds, or zero when none is scheduled.
+
+Within three minutes of a start, Coffinate keeps the system awake with the display free to sleep. Each start stays protected until five minutes after its scheduled time. An unrelated session cannot end that window early. Normal agent tracking keeps longer work awake.
+
+Codex Desktop uses the local automation database. Webhooks without a next run and cloud-only tasks do not trigger wakes. The database formats are private and may change. Schedule changes take effect when Coffinate next reads them while awake. It cannot observe changes while asleep, so unplugging a sleeping Mac may still leave one wake pending.
 
 The native wake helper lives in `/Library/PrivilegedHelperTools/com.diegobit.coffinate.wake`. A dedicated sudoers rule lets your account call it with a Unix timestamp or zero to cancel. It only manages Coffinate’s own one-shot wake. Disabling Night Shift or quitting normally cancels the request. A crash can leave one pending wake.
+
+</details>
 
 ## Everyday controls
 
