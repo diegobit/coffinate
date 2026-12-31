@@ -45,6 +45,12 @@ is "muted opencode is unchecked in menu" "$($d do menu | grep -c '^\[x\] Keep Aw
 is "muted opencode hides Watching line" "$($d do menu | grep -c 'Watching OpenCode')" 0
 $d do "pick Keep Awake While OpenCode Works" >/dev/null
 is "clicking unchecked item resumes opencode" "$($d held)" "held: PreventUserIdleSystemSleep"
+# Start a timed session alongside OpenCode, then deselect only the timed session
+$d do "pick Keep Awake/30 min" >/dev/null
+is "active session shows checked exact duration" "$($d do menu | grep -c '^\[x\] Keep Awake for 30 min')" 1
+$d do "pick Keep Awake for 30 min" >/dev/null
+is "deselecting session keeps opencode awake" "$(says)" "Awake: OpenCode, 1 session"
+is "deselecting session drops display assertion" "$($d held)" "held: PreventUserIdleSystemSleep"
 $d do rightclick >/dev/null
 is "right-click turns off awake opencode" "$($d held)" "held: none"
 

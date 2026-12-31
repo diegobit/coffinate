@@ -12,6 +12,8 @@ pub enum Choice {
     AskApp
     AskFile
     Extend { minutes: i64 }
+    /// Ends only the manual session, leaving agents, holds and triggers untouched.
+    EndSession
     TurnOff
     /// Semantic preference edit applied onto current settings.
     Edit { pref: Preference }
@@ -117,7 +119,7 @@ pub fn menu(st: State, set: Settings, w: World, extras: Extras) -> Vec<Item> {
     for p in extras.problems { out.push(note("⚠︎ $p")) }
     out.push(line())
     if all.len() > 0 { out.push(pick("Turn Off", .TurnOff)) }
-    if st.session.is_none() { out.push(pick(default_title(set), .StartDefault)) }
+    out.push(session_item(st, set, w))
     out.push(quick_agent_item(st, set, w))
     out.push(submenu("Keep Awake", start_items(st, set)))
     let ends = if st.session is .Some(s) { s.until is .At { .. } } else { false }
@@ -190,6 +192,17 @@ priv fn quick_items(set: Settings) -> Vec<Item> {
         out.push(pick("Set Up Drive Alive…", .OpenSettings { tab: .Some(.Drives) }))
     }
     out
+}
+
+priv fn session_item(st: State, set: Settings, w: World) -> Item {
+    let .Some(s) = st.session else { return pick(default_title(set), .StartDefault) }
+    let title = match s.until {
+        .Forever => "Keep Awake Until Turned Off"
+        .At { time } => "Keep Awake for ${long_left(time - w.now)}"
+        .App { name, .. } => "Keep Awake While $name Is Open"
+        .File { name, .. } => "Keep Awake While $name Downloads"
+    }
+    Item { title, choice: .Some(.EndSession), on: true }
 }
 
 priv fn default_title(set: Settings) -> str {

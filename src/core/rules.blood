@@ -263,6 +263,9 @@ pub fn extend(mut st: State, seconds: i64, now: i64) -> bool {
     true
 }
 
+/// Ends only the manual session, leaving background watchers (agents, triggers, holds) running.
+pub fn stop_session(mut st: State) { st.session = .None }
+
 /// Ends the session and the holds. What runs by itself (T3 Code, triggers) stays off until its
 /// cause has lapsed once, or it would turn straight back on.
 pub fn turn_off(mut st: State, w: World) {

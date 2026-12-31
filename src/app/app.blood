@@ -202,6 +202,7 @@ priv fn choose(mut app: App, move c: core.Choice) -> Option<Ask> needs { Mac } {
             core.start(mut app.st, app.set, app.w, if minutes == 0 { .Forever } else { .At { time: app.w.now + minutes * core.MINUTE } })
         }
         .Extend { minutes } => { let _ = core.extend(mut app.st, minutes * core.MINUTE, app.w.now) }
+        .EndSession => core.stop_session(mut app.st)
         .TurnOff => core.turn_off(mut app.st, app.w)
         .Edit { pref } => {
             let to = core.apply_preference(app.set, pref.clone())
