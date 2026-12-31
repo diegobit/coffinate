@@ -14,6 +14,10 @@ All detection runs locally. No network requests, no telemetry.
 
 Written in 🩸 [BLOOD](https://github.com/anomalyco/blood).
 
+<p align="center">
+  <img src="assets/menu-bar.png" alt="Coffinate is watching T3 Code. The Mac can sleep normally until the next wake at 08:58." width="392">
+</p>
+
 ## Install
 
 Requires **macOS 14.4 or newer** on Apple silicon (`arm64`). Homebrew checks the major Sonoma version. On 14.0–14.3, update macOS before installing or upgrading Coffinate.
@@ -54,10 +58,10 @@ If your Mac is locked, all displays are asleep, or the lid is closed without an 
 Under **Advanced 🦇**, check **Put Mac to sleep after agents finish if you’re away**. Then lock your Mac or let the displays go to sleep. If you use your Mac during the delay or another app needs it awake, Coffinate skips sleep for that run.
 
 <p align="center">
-  <img src="assets/smart-sleep.png" alt="AI Agents settings with a one-minute delay when away. Under Advanced, Put Mac to sleep after agents finish if you’re away is checked." width="680">
+  <img src="assets/advanced.png" alt="All three Advanced options are checked for scheduled wakes on AC power, sleep after work while away, and up to 30 minutes for remote approvals." width="560">
 </p>
 
-*The screenshot shows all three Advanced options enabled. They’re off by default and work independently.*
+*Each option works independently and is off by default.* [View all AI Agents settings](assets/smart-sleep.png)
 
 **Turn Off** pauses each T3 run currently working, including later approvals and resumptions of that run. If a run is already waiting, Turn Off dismisses just that approval. A new run can keep the Mac awake immediately, even in the same thread. Select the paused T3 menu item to resume tracking. These choices last for the current Coffinate process. Older T3 databases without run IDs use a single pause until all work stops.
 
