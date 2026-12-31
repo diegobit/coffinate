@@ -118,3 +118,7 @@ Before relying on unattended wakes, validate on the intended Mac. Schedule a har
 `src/core` holds pure rules, `src/mac` talks to macOS via direct FFI, and `src/app` connects them. Deliberately left out: Cisco VPN/DNS/IP triggers, custom icons, statistics.
 
 </details>
+
+## License
+
+[MIT](LICENSE) © 2026 Diego Giorgini

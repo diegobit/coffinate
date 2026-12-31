@@ -8,7 +8,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 blood build coffinate.main --release -o "$app/Contents/coffinate.new"
 mv "$app/Contents/coffinate.new" "$app/Contents/MacOS/coffinate"
 cp app/Info.plist "$app/Contents/Info.plist"
-cp lid/*.sh app/Coffinate.sdef app/Coffinate.icns app/sounds/*.wav "$app/Contents/Resources/"
+cp LICENSE lid/*.sh app/Coffinate.sdef app/Coffinate.icns app/sounds/*.wav "$app/Contents/Resources/"
 export MACOSX_DEPLOYMENT_TARGET=14.0
 swiftc -O app/hooks.swift -o "$app/Contents/MacOS/coffinate-hooks"
 clang -Os -Wall -Werror lid/wake.c -framework IOKit -framework CoreFoundation -o "$app/Contents/MacOS/coffinate-wake"
