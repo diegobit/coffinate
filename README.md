@@ -1,14 +1,18 @@
 <p align="center">
-  <img src="assets/banner.jpg" alt="Coffinate — Keep your agents alive. Written in Blood." width="760">
+  <img src="assets/banner.jpg" alt="Coffinate — You sleep. They ship. Written in Blood." width="760">
 </p>
 
-# Coffinate 🩸⚰️
+# Coffinate ⚰️
 
-**Your Mac sleeps when your agents do.**
+**Your Mac sleeps when your agents do and wakes up for scheduled tasks.**
 
-A tiny macOS menu bar app written in [Blood](https://github.com/anomalyco/blood) that automatically tracks **T3 Code**, **OpenCode**, **Claude Code**, and **Codex**, alongside timed sessions, triggers, and closed-lid mode.
+Think `caffeinate` or Amphetamine for coding agents. Coffinate keeps your Mac awake while **T3 Code**, **OpenCode**, **Claude Code**, or **Codex** is working. The little coffin in your menu bar closes when your Mac can sleep again.
 
-*Coffin + `caffeinate`: lid open, awake; lid closed, it may sleep.* Local decisions, no network, no telemetry.
+Plug in your Mac and enable [Night Shift](#night-shift-experimental) to wake it two minutes before a scheduled local **T3 Code** or **Codex Desktop** task.
+
+All detection runs locally. No network requests, no telemetry.
+
+Written in 🩸 [BLOOD](https://github.com/anomalyco/blood).
 
 ## Install
 
@@ -40,7 +44,7 @@ Open **Settings → AI Agents**. Coffinate watches T3 Code and OpenCode through 
 
 For Claude Code and Codex, move the app to its permanent location and click **Connect**. Coffinate adds lifecycle commands to `~/.claude/settings.json` or `~/.codex/hooks.json`. It preserves other settings and hooks, follows symlinks, and reformats the JSON. Restart the agent and review any trust prompt. **Configured** means the entries are present. **Repair** updates old entries. **Disconnect** removes Coffinate’s commands. Silent turns expire after four hours without an event. A subsequent tool or model event can resume tracking.
 
-Two optional settings are off by default.
+Under **Advanced 🦇**, both options are off by default.
 
 - **Allow up to 30 minutes for remote approvals** keeps the Mac reachable when T3 or a connected CLI reports a pending request. Repeated observations of the same wait do not restart the clock. A fresh work signal resumes normal protection. OpenCode reports activity only.
 - **Wake for scheduled T3 Code and Codex tasks** enables Night Shift. Approve the one-time setup, leave Coffinate and the scheduling app running and connect the power adapter. The menu shows the next scheduled wake. `coffinate status --json` exposes it as `next_wake` in Unix seconds, or zero when none is scheduled.
