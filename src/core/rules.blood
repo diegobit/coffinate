@@ -54,6 +54,8 @@ pub struct AgentGrace { pub agent: str, pub label: str, pub at: i64 }
 @derive(Eq, Show)
 pub struct State {
     /// Filled on the snapshot reported to the menu and CLI after talking to IOKit.
+    pub lid_warning: bool = false
+    pub lid_restoring: bool = false
     pub system_missing: bool = false
     pub display_missing: bool = false
     pub sleep_plan: SleepPlan = SleepPlan {}
@@ -68,8 +70,10 @@ pub struct State {
     pub agent_grace: Vec<AgentGrace> = []
     /// When T3 Code last had a thread at work.
     pub t3_busy_at: Option<i64> = .None
-    /// Turned off by hand until T3 Code goes quiet.
+    /// Paused in the UI when all current work is muted. Older schemas use this alone.
     pub t3_muted: bool = false
+    pub muted_runs: Vec<str> = []
+    pub dismissed_requests: Vec<str> = []
     /// When OpenCode last had a session at work.
     pub opencode_busy_at: Option<i64> = .None
     pub opencode_muted: bool = false
@@ -82,7 +86,7 @@ pub struct State {
     pub moved_at: i64 = 0
     pub saver_at: i64 = 0
     pub locked_at: i64 = 0
-    /// Sleep with the lid closed is off.
+    /// Requested by the rules. Reporting substitutes the verified global setting.
     pub lid: bool = false
     /// The Mac got hot with the lid closed; cleared once it is cool and open.
     pub lid_hot: bool = false
@@ -173,8 +177,9 @@ pub fn reasons(st: State, set: Settings, w: World) -> Vec<Reason> {
     for h in st.holds {
         out.push(Reason { kind: .Hold, name: h.name.clone(), until: h.until, display: false, process: h.conn })
     }
-    if !waiting_only(w) && db_work_active(set.t3, st.t3_muted, st.t3_busy_at, w.t3, set.t3_grace_minutes, w.now) {
-        let (name, until) = match w.t3 {
+    let (active, since) = eligible(st, w)
+    if !(since > 0 && active == .Working { threads: 0 }) && db_work_active(set.t3, st.t3_muted && w.t3_details.is_none(), st.t3_busy_at, active, set.t3_grace_minutes, w.now) {
+        let (name, until) = match active {
             .Working { threads } => if threads == 0 {
                 ("T3 Code", match st.t3_busy_at { .Some(at) => Option<i64>.Some(at + set.t3_grace_minutes * MINUTE), .None => Option<i64>.None })
             } else if threads == 1 {
@@ -299,9 +304,7 @@ pub fn turn_off(mut st: State, w: World) {
     st.session = .None
     st.holds.clear()
     if st.starting_job > 0 { st.skipped_job = st.starting_job }
-    st.dismissed_wait = w.waiting_since
-    st.t3_busy_at = .None
-    if w.t3 is .Working { threads } { if threads != 0 { st.t3_muted = true } }
+    mute_t3(mut st, w)
     st.opencode_busy_at = .None
     if w.opencode is .Working { threads } { if threads != 0 { st.opencode_muted = true } }
     st.agent_grace.clear()
@@ -455,6 +458,12 @@ priv fn step_session(mut st: State, held: Option<str>, w: World) -> Vec<Action> 
 }
 
 priv fn step_t3(mut st: State, w: World) {
+    if w.t3_details is .Some(d) {
+        track_runs(mut st, d)
+        // For detailed snapshots only a completed eligible run starts grace.
+        if st.sleep_plan.t3_busy { st.t3_busy_at = .None }
+        return
+    }
     match w.t3 {
         .Working { threads } => {
             if threads != 0 {
@@ -669,13 +678,9 @@ pub fn next_check(st: State, set: Settings, w: World) -> Option<i64> {
     if live_drives(st, set, w).len() > 0 { times.push(drives_due(st, set, w.now)) }
     if set.t3 {
         if w.t3_due is .Some(at) { times.push(at) }
-        if w.t3 is .Working { threads } {
-            if threads == 0 {
-                if st.t3_busy_at is .Some(at) {
-                    let end = at + set.t3_grace_minutes * MINUTE
-                    if end > w.now { times.push(end) }
-                }
-            }
+        if eligible(st, w).0 == (.Working { threads: 0 }) && st.t3_busy_at is .Some(at) {
+            let end = at + set.t3_grace_minutes * MINUTE
+            if end > w.now { times.push(end) }
         }
     }
     if set.opencode {

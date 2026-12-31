@@ -3,6 +3,7 @@
 namespace mac
 
 pub extern service Dispatch {
+    fn submit(queue: u64, context: u64, callback: std.ffi.CFn<fn(u64) -> ()>) = "dispatch_async_f"
     fn symbol(image: i64, name: std.ffi.CStr) -> u64 = "dlsym"
     fn create(kind: u64, handle: u64, mask: u64, queue: u64) -> Option<Obj> = "dispatch_source_create"
     fn set_context(source: Obj, context: u64) = "dispatch_set_context"

@@ -23,42 +23,142 @@ pub fn Lid.ready(l: Lid) -> bool needs { std.sys.Fs } {
     (std.sys.Fs.exists(LID_RULE) ?? false) && (std.sys.Fs.exists(agent) ?? false)
 }
 
-/// Turns sleep off, with the guard at its post first. Answers what went wrong, or nothing.
-pub fn Lid.awake(l: Lid) -> str needs { Rt, Kit, Sense, Proc, Me, std.sys.Clock, std.sys.Fs, std.sys.Process } {
-    // Whoever turned it off decides when it comes back.
-    if !l.marked() && l.sleep_off() { return "Another app already keeps the Mac awake with the lid closed" }
-    if !l.ready() { return "Set up closed-lid mode in Settings → Sessions" }
-    try { std.sys.Fs.write(mark(l), [])? } catch { _ => return "The closed lid's state couldn't be saved" }
-    if !l.post_guard() {
-        let _ = try std.sys.Fs.remove(mark(l))
-        return "The closed lid's guard doesn't start; repeat setup in Settings → Sessions"
+/// O_EXLOCK | O_NONBLOCK on a stable inode. Never lock the marker itself, which is replaced.
+/// The descriptor closes on exec and on process death, even after a crash.
+pub fn exclusive(home: str, name: str) -> i32 needs { Disk } {
+    let path = std.path.join(home, name)
+    provide { std.mem.Arena } {
+        // O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_EXLOCK | O_NONBLOCK
+        Disk.create(std.ffi.CStr.from_str(path) ?? c"", 0x100_0326, 0x180)
     }
-    if l.set(true) { return "" }
-    let _ = l.restore()
-    "Sleep with the lid closed couldn't be turned off; repeat setup in Settings → Sessions"
 }
 
-/// Turns sleep back on if Coffinate turned it off; answers whether it is on again.
-pub fn Lid.restore(l: Lid) -> bool needs { Rt, Kit, Sense, std.sys.Fs, std.sys.Process } {
-    if !l.marked() { return true }
-    if !l.set(false) { return false }
-    let _ = try std.sys.Fs.remove(mark(l))
-    true
+pub const EXTERNAL: str = "Another app already keeps the Mac awake with the lid closed"
+pub const CHECK_LID: str = "Could not verify the system sleep setting"
+pub const RESTORE_LID: str = "Sleep is still disabled. Check closed-lid setup in Settings → Sessions"
+priv const CLEANUP: str = "Sleep restored, but the closed-lid marker could not be removed"
+
+pub struct LidResult {
+    pub hard: bool = false
+    pub problem: str = ""
+    pub released: bool = false
+    pub cleanup: bool = false
+    pub stale: bool = false
+    pub generation: str = ""
 }
 
-priv fn Lid.sleep_off(l: Lid) -> bool needs { Rt, Kit, Sense, std.sys.Process } {
-    if l.fake.is_empty() { sleep_disabled() } else { run([l.fake.clone(), "state"]).0 }
+/// An empty marker belongs to v0.5.0. Absence and unreadable content are different.
+pub fn Lid.token(l: Lid) -> str needs { std.sys.Fs } {
+    if !(std.sys.Fs.exists(mark(l)) ?? true) { return "" }
+    let text = std.sys.Fs.read_text(mark(l)) ?? "unknown"
+    if text.is_empty() { return "legacy" }
+    if text == "cleanup" { return text }
+    let parts = text.split("-")
+    if parts.len() != 3 || (parts[0] != "hold" && parts[0] != "release") || number(parts[1]).is_none() || number(parts[2]).is_none() { return "unknown" }
+    text
 }
 
-priv fn Lid.set(l: Lid, off: bool) -> bool needs { Rt, Kit, Sense, std.sys.Process } {
+priv fn Lid.record(l: Lid, token: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.write_atomic(mark(l), token)?; true } catch { _ => false }
+}
+
+pub fn Lid.disabled(l: Lid) -> Option<bool> needs { Rt, Kit, Sense, std.sys.Process } {
+    if l.fake.is_empty() { return sleep_disabled() }
+    let (ok, text) = run([l.fake.clone(), "state"])
+    if !ok { return .None }
+    match text.trim() { "1" => .Some(true), "0" => .Some(false), _ => .None }
+}
+
+/// Return the observed state and whether the writer finished before the deadline.
+priv fn Lid.set(l: Lid, off: bool) -> (Option<bool>, bool) needs { Rt, Kit, Sense, std.sys.Process } {
     let value = if off { "1" } else { "0" }
-    if !l.fake.is_empty() { return run([l.fake.clone(), value]).0 }
-    run(["/usr/bin/sudo", "-n", "/usr/bin/pmset", "-a", "disablesleep", value]).0 && sleep_disabled() == off
+    let words: Vec<str> = if !l.fake.is_empty() { [l.fake.clone(), value] }
+        else { ["/usr/bin/sudo", "-n", "/usr/bin/pmset", "-a", "disablesleep", value] }
+    let cmd = lid_command(words)
+    let finished = try { let _ = std.sys.Process.run_status(cmd)?; true } catch { _ => false }
+    (l.disabled(), finished)
+}
+
+priv fn Lid.clean(l: Lid, released: bool) -> LidResult needs { std.sys.Fs } {
+    if l.token() != "cleanup" { let _ = l.record("cleanup") }
+    try { std.sys.Fs.remove(mark(l))?; LidResult { released } }
+    catch { _ => LidResult { released, cleanup: true, problem: CLEANUP } }
+}
+
+/// Called under lid.lock by both the app and guard. A stale guard must never undo a new hold.
+pub fn Lid.reconcile(l: Lid, expected: str, on: bool) -> LidResult needs { Disk, Sock, Rt, Kit, Sense, Proc, Me, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let fd = exclusive(l.home, "lid.lock")
+    if fd < 0 { return LidResult { stale: true, problem: "Closed-lid operation in progress" } }
+    // If even atomic replacement failed (e.g. an immutable marker), remember
+    // the released generation on the stable lock inode across app/guard restarts.
+    let journal = std.sys.Fs.read_text(std.path.join(l.home, "lid.lock")) ?? "unknown"
+    if !journal.is_empty() && expected.is_empty() && l.token().is_empty() {
+        let _ = Disk.truncate(fd, 0)
+    }
+    let result = if expected != l.token() { LidResult { stale: true, problem: "Closed-lid state changed. Checking again…" } }
+        else if !journal.is_empty() && journal == expected && journal != "unknown" { l.clean(false) }
+        else if !journal.is_empty() && !expected.is_empty() { LidResult { cleanup: true, problem: "Check closed-lid recovery files manually" } }
+        else { l.apply_locked(expected, on) }
+    if result.cleanup && journal.is_empty() && l.token() != "cleanup" && l.token() != "unknown" {
+        let _ = Sock.write(fd, std.bytes.of_str(l.token()))
+    } else if !journal.is_empty() && l.token().is_empty() {
+        let _ = Disk.truncate(fd, 0)
+    }
+    let _ = Sock.close(fd)
+    result
+}
+
+priv fn Lid.apply_locked(l: Lid, token: str, on: bool) -> LidResult needs { Rt, Kit, Sense, Proc, Me, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    if token == "unknown" { return LidResult { cleanup: true, problem: "Cannot read the closed-lid marker. Check sleep settings manually" } }
+    if token == "cleanup" { return l.clean(false) }
+    if !on && token.is_empty() { return LidResult {} }
+    let .Some(disabled) = l.disabled() else { return LidResult { problem: CHECK_LID } }
+    if !on {
+        // A retry can be the first successful read-back of an earlier release.
+        let releasing = token.starts_with("release-")
+        if !disabled { return l.clean(releasing) }
+        if !releasing { let _ = l.record("release-${std.sys.Process.pid()}-${std.sys.Clock.wall().ns}") }
+        return match l.set(false).0 {
+            .Some(false) => l.clean(true)
+            .Some(true) => LidResult { hard: true, problem: RESTORE_LID }
+            .None => LidResult { problem: CHECK_LID }
+        }
+    }
+    if token.is_empty() && disabled { return LidResult { problem: EXTERNAL } }
+    if !l.ready() { return LidResult { hard: disabled, problem: "Set up closed-lid mode in Settings → Sessions" } }
+    let generation = "hold-${std.sys.Process.pid()}-${std.sys.Clock.wall().ns}"
+    if !l.record(generation) { return LidResult { hard: disabled, problem: "The closed lid's state couldn't be saved" } }
+    if !l.post_guard() {
+        if !disabled && token.is_empty() {
+            let result = l.clean(false)
+            if result.cleanup { return result }
+        }
+        return LidResult { hard: disabled, problem: "The closed lid's guard didn't start. Check Settings → Sessions" }
+    }
+    if disabled { return LidResult { hard: true, generation } }
+    let (observed, finished) = l.set(true)
+    match observed {
+        .Some(true) => LidResult { hard: true, generation }
+        .None => LidResult { problem: CHECK_LID }
+        // A failed or timed-out enable can land just after the read-back.
+        // After a timeout, retain the marker until an independent reconciliation.
+        .Some(false) => match l.set(false).0 {
+            .Some(false) => {
+                if finished {
+                    let result = l.clean(false)
+                    if result.cleanup { return result }
+                }
+                LidResult { problem: "Sleep could not be disabled. Check Settings → Sessions" }
+            }
+            .Some(true) => LidResult { hard: true, problem: RESTORE_LID }
+            .None => LidResult { problem: CHECK_LID }
+        }
+    }
 }
 
 priv fn Lid.post_guard(l: Lid) -> bool needs { Proc, Me, std.sys.Clock, std.sys.Process } {
     if !l.fake.is_empty() { return run([l.fake.clone(), "guard"]).0 }
-    let (ok, said) = run(["/bin/launchctl", "kickstart", "-p", "gui/${Me.uid()}/$LID_AGENT"])
+    let (ok, said) = run(["/bin/launchctl", "kickstart", "-k", "-p", "gui/${Me.uid()}/$LID_AGENT"])
     let words = said.trim().split(" ")
     let pid = number(words[words.len() - 1]) ?? 0
     if !ok || pid <= 1 { return false }
@@ -73,19 +173,25 @@ priv fn Lid.post_guard(l: Lid) -> bool needs { Proc, Me, std.sys.Clock, std.sys.
 }
 
 /// Puts the Mac to sleep if its lid is closed: macOS decides that only when the lid moves.
-pub fn Lid.sleep_if_shut(l: Lid) needs { Rt, Kit, Sense, Act, std.sys.Process } {
-    if l.sleep_off() { return }
-    if !l.fake.is_empty() {
-        let _ = run([l.fake.clone(), "sleep"])
-    } else if lid_shut() {
-        let _ = sleep_now()
+pub fn Lid.sleep_if_shut(l: Lid) needs { Rt, Kit, Sense, Act, Power, Disk, Sock, std.sys.Fs, std.sys.Process } {
+    let fd = exclusive(l.home, "lid.lock")
+    if fd < 0 { return }
+    if l.token().is_empty() && l.disabled() == .Some(false) {
+        if !l.fake.is_empty() {
+            if std.sys.Fs.exists(std.path.join(l.home, "test-lid-closed")) ?? false { let _ = run([l.fake.clone(), "sleep"]) }
+        } else if lid_shut() && sleep_unblocked() { let _ = sleep_now() }
     }
+    let _ = Sock.close(fd)
 }
 
-/// Runs a short system tool; whether it succeeded, and its output.
-priv fn run(words: Vec<str>) -> (bool, str) needs { std.sys.Process } {
+priv fn lid_command(words: Vec<str>) -> std.sys.Command {
     let cmd = std.sys.argv_command(words)
-    cmd.stdout = .Capture
     std.sys.timeout(mut cmd, 5_000_000_000)
+    cmd
+}
+
+priv fn run(words: Vec<str>) -> (bool, str) needs { std.sys.Process } {
+    let cmd = lid_command(words)
+    cmd.stdout = .Capture
     try { (true, std.sys.Process.run(cmd)?.stdout) } catch { _ => (false, "") }
 }

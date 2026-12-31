@@ -74,8 +74,8 @@ priv fn launched_job(app: App, now: i64) -> i64 needs { Mac } {
     let at = app.st.starting_job
     if !app.set.night_shift || at == 0 || at == app.st.skipped_job || at > now || at + core.START_TIMEOUT <= now
         || app.recent_job > 0 || !app.jobs_problem.is_empty() { return 0 }
-    if app.set.t3 && !app.st.t3_muted && app.w.t3 is .Working { threads } {
-        if threads > 0 && mac.t3_launched(app.t3_home, at, now) { return at }
+    if app.set.t3 && (app.w.t3_details.is_some() || !app.st.t3_muted) && core.eligible(app.st, app.w).0 is .Working { threads } {
+        if threads > 0 && mac.t3_launched(app.t3_home, at, now, app.st.muted_runs) { return at }
     }
     for turn in app.st.agents {
         if turn.agent == "codex" && !turn.muted && !turn.paused && turn.until > now

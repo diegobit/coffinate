@@ -544,8 +544,9 @@ pub fn sync_settings(mut win: SettingsWindow, view: SettingsView) needs { Rt, Ki
     Kit.set_state(win.user_switch_chk, if set.end_on_user_switch { 1 } else { 0 })
     Kit.set_state(win.forced_sleep_chk, if set.end_on_forced_sleep { 1 } else { 0 })
     Kit.set_state(win.lid_chk, if set.lid { 1 } else { 0 })
-    Kit.set_hidden(win.lid_setup_btn, view.lid_ready)
-    Kit.set_hidden(win.lid_ready_lbl, !view.lid_ready)
+    let ready = view.lid_ready && (view.lid_problem.is_empty() || view.lid_problem == EXTERNAL)
+    Kit.set_hidden(win.lid_setup_btn, ready)
+    Kit.set_hidden(win.lid_ready_lbl, !ready)
     if view.lid_problem.is_empty() {
         Kit.set_text(win.lid_note, ns("Sleeps anyway below 20% battery or when the Mac gets hot."))
         Kit.set_text_color(win.lid_note, Kit.secondary_label_color(Kit.ns_color()))
@@ -556,7 +557,7 @@ pub fn sync_settings(mut win: SettingsWindow, view: SettingsView) needs { Rt, Ki
 
     // AI Agents
     Kit.set_state(win.t3_chk, if set.t3 { 1 } else { 0 })
-    Kit.set_text(win.t3_status, ns(if set.t3 && view.st.t3_muted { "Paused (Turn Off)" } else if set.t3 && core.waiting_only(view.w) { "Waiting for answer" } else { core.work_status(set.t3, view.w.t3, "thread", "threads") }))
+    Kit.set_text(win.t3_status, ns(if set.t3 && view.st.t3_muted { "Paused (Turn Off)" } else if set.t3 && core.waiting_only(view.st, view.w) { "Waiting for answer" } else { core.work_status(set.t3, core.eligible(view.st, view.w).0, "thread", "threads") }))
     Kit.set_state(win.opencode_chk, if set.opencode { 1 } else { 0 })
     Kit.set_text(win.opencode_status, ns(if set.opencode && view.st.opencode_muted { "Paused (Turn Off)" } else { core.work_status(set.opencode, view.w.opencode, "session", "sessions") }))
     let grace_presets: Vec<i64> = [0]

@@ -1,4 +1,4 @@
-/// T3 Code's state, read from its own database: how many threads are at work, and nothing else.
+/// T3 Code's state, read from its own database: work and approval metadata only.
 /// The format is T3 Code's private business and may change; then this says so.
 namespace mac
 
@@ -9,6 +9,8 @@ pub extern service Sqlite {
     fn prepare(db: u64, sql: std.ffi.CStr, len: i32, mut statement: u64, tail: u64) -> i32 = "sqlite3_prepare_v2"
     fn bind_text(statement: u64, index: i32, text: std.ffi.CStr, length: i32, destructor: u64) -> i32 = "sqlite3_bind_text"
     fn step(statement: u64) -> i32 = "sqlite3_step"
+    fn text(statement: u64, i: i32) -> Option<str> = "sqlite3_column_text"
+    fn bytes(statement: u64, i: i32) -> i32 = "sqlite3_column_bytes"
     fn column(statement: u64, i: i32) -> i64 = "sqlite3_column_int64"
     fn finalize(statement: u64) -> i32 = "sqlite3_finalize"
     fn message(db: u64) -> Option<str> = "sqlite3_errmsg"
@@ -24,11 +26,64 @@ priv const COUNT: str = "SELECT count(DISTINCT r.thread_id) FROM orchestration_v
 @derive(std.Json)
 struct Server { pid: i64, startedAt: str }
 
-pub fn t3_state(folder: str) -> core.T3 needs { Proc, Sqlite, std.sys.Fs } {
-    let db = std.path.join(folder, "statev2.sqlite")
-    if !(std.sys.Fs.exists(db) ?? false) { return .Absent }
-    if !server_lives(folder) { return .Stopped }
-    count(db)
+pub fn t3_snapshot(folder: str, muted: Vec<str>) -> (core.T3, i64, Option<core.T3Details>) needs { Proc, Sqlite, std.sys.Fs } {
+    let path = std.path.join(folder, "statev2.sqlite")
+    if !(std.sys.Fs.exists(path) ?? false) { return (.Absent, 0, .None) }
+    if !server_lives(folder) { return (.Stopped, 0, .None) }
+    // Probe optional metadata separately. A broken required column must remain a visible error.
+    let columns = metrics(path, "SELECT EXISTS(SELECT 1 FROM pragma_table_info('orchestration_v2_projection_runs') WHERE name='run_id'),coalesce(sum(CASE name WHEN 'created_at' THEN 1 WHEN 'runtime_request_id' THEN 2 ELSE 0 END),0) FROM pragma_table_info('orchestration_v2_projection_runtime_requests')")
+    let .Some((ids, fields)) = columns else { return (.Unreadable { why: "cannot read schema" }, 0, .None) }
+    if ids == 0 {
+        let activity = count(path)
+        let since = if activity is .Working { .. } { t3_waiting(folder) } else { 0 }
+        return (activity, since, .None)
+    }
+    let time = if fields == 1 || fields == 3 { "unixepoch(q.created_at)" } else { "0" }
+    let key = if fields >= 2 { "q.runtime_request_id" } else { "NULL" }
+    // One statement gives a consistent view even if an approval arrives during the read.
+    // Include terminal rows only for muted IDs. Never fetch the user's prompt.
+    let sql = "SELECT r.run_id,r.thread_id,r.status,q.thread_id,$key,$time FROM orchestration_v2_projection_runs r LEFT JOIN orchestration_v2_projection_runtime_requests q ON q.thread_id=r.thread_id AND q.status='pending' AND q.kind NOT IN ('auth_refresh','dynamic_tool_call') WHERE r.status IN ('queued','preparing','starting','running','waiting') OR r.run_id IN (SELECT value FROM json_each(?1))"
+    provide { std.mem.Arena } {
+        let db: u64 = 0
+        let stmt: u64 = 0
+        let rc = Sqlite.open(std.ffi.CStr.from_str(path) ?? c"", mut db, 0x8001, 0)
+        let rows = core.T3Details {}
+        let done = false
+        let ids_json = std.json.encode(muted)
+        if rc == 0 && Sqlite.busy_timeout(db, 250) == 0 && Sqlite.prepare(db, std.ffi.CStr.from_str(sql) ?? c"", -1, mut stmt, 0) == 0
+            && Sqlite.bind_text(stmt, 1, std.ffi.CStr.from_str(ids_json) ?? c"", -1, 0) == 0 {
+            while true {
+                let step = Sqlite.step(stmt)
+                if step != 100 { done = step == 101; break }
+                let id = field(stmt, 0)
+                let thread = field(stmt, 1)
+                let state = field(stmt, 2)
+                if id.is_empty() || thread.is_empty() { break }
+                if state == "completed" || state == "failed" || state == "cancelled" || state == "canceled" || state == "interrupted" {
+                    rows.finished.push(id)
+                } else if state == "waiting" {
+                    rows.paused.push(id)
+                } else if state == "queued" || state == "preparing" || state == "starting" || state == "running" {
+                    let since = Sqlite.column(stmt, 5)
+                    let request = field(stmt, 4)
+                    if request.is_empty() && !field(stmt, 3).is_empty() { request = "$thread/$since" }
+                    rows.runs.push(core.T3Run { id, thread, request, since })
+                }
+            }
+        }
+        let why = if done || db == 0 { "" } else { Sqlite.message(db) ?? "" }
+        let _ = Sqlite.finalize(stmt)
+        let _ = Sqlite.close(db)
+        if !done { return (core.T3.Unreadable { why }, 0, Option<core.T3Details>.None) }
+        let (activity, since) = rows.activity([], [])
+        (activity, since, Option.Some(rows))
+    }
+}
+
+/// Copy SQLite-owned text before the next step. Reject IDs with embedded NULs.
+priv fn field(stmt: u64, column: i32) -> str needs { Sqlite } {
+    let text = Sqlite.text(stmt, column) ?? ""
+    if text.len() == Sqlite.bytes(stmt, column).to_u64() { text.clone() } else { "" }
 }
 
 /// Whether the server that wrote the file still runs. A process that took its number over started
@@ -114,9 +169,11 @@ pub fn codex_jobs(path: str, now: i64) -> Option<(i64, i64)> needs { Sqlite } {
 
 /// Match scheduling metadata, never the text of the request. Older schemas
 /// without these fields retain the short launch timeout.
-pub fn t3_launched(folder: str, at: i64, now: i64) -> bool needs { Sqlite } {
-    let sql = "SELECT 1,0 FROM orchestration_v2_projection_runs r WHERE r.status='running' AND unixepoch(r.requested_at) BETWEEN $at AND $now AND json_extract(r.payload_json,'$.userMessageId') GLOB 'scheduled-task-message:*:scheduled' AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests q WHERE q.thread_id=r.thread_id AND q.status='pending' AND q.kind NOT IN ('auth_refresh','dynamic_tool_call')) LIMIT 1"
-    metrics(std.path.join(folder, "statev2.sqlite"), sql).is_some()
+pub fn t3_launched(folder: str, at: i64, now: i64, muted: Vec<str>) -> bool needs { Sqlite } {
+    let filter = if muted.is_empty() { "" } else { "AND r.run_id NOT IN (SELECT value FROM json_each(?1))" }
+    let sql = "SELECT 1,0 FROM orchestration_v2_projection_runs r WHERE r.status='running' $filter AND unixepoch(r.requested_at) BETWEEN $at AND $now AND json_extract(r.payload_json,'$.userMessageId') GLOB 'scheduled-task-message:*:scheduled' AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runtime_requests q WHERE q.thread_id=r.thread_id AND q.status='pending' AND q.kind NOT IN ('auth_refresh','dynamic_tool_call')) LIMIT 1"
+    let parameter = if muted.is_empty() { Option<str>.None } else { Option.Some(std.json.encode(muted)) }
+    query_metrics(std.path.join(folder, "statev2.sqlite"), sql, parameter).is_some()
 }
 
 pub fn codex_launched(path: str, session: str, at: i64, now: i64) -> bool needs { Sqlite } {

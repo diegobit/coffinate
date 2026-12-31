@@ -129,8 +129,44 @@ for exe in "$bundle"/Contents/MacOS/*; do
   fi
 done
 
+write_cask() {
+  cat > "$1" <<EOF
+cask "coffinate" do
+  version "$ver"
+  sha256 "$sha"
+
+  url "https://github.com/diegobit/coffinate/releases/download/v#{version}/Coffinate-v#{version}-arm64.zip"
+  name "Coffinate"
+  desc "Keep your Mac awake from the menu bar"
+  homepage "https://github.com/diegobit/coffinate"
+
+  depends_on arch: :arm64
+  depends_on macos: :sonoma
+
+  app "Coffinate.app"
+  binary "#{appdir}/Coffinate.app/Contents/MacOS/coffinate"
+
+  uninstall quit: "com.diegobit.coffinate"
+
+  zap trash: "~/Library/Application Support/Coffinate/settings.json"
+
+  caveats <<~EOS
+    Coffinate requires macOS $minimum or later on Apple silicon.
+    Before uninstalling, Disconnect Claude Code and Codex in Settings,
+    turn off Night Shift and closed-lid mode, then quit Coffinate.
+    If you installed helpers, run this before removing the app and retry on error:
+      "#{appdir}/Coffinate.app/Contents/Resources/setup.sh" --remove
+    Uninstall leaves hooks and helpers in place. Zap only removes settings.json.
+    The app is ad-hoc signed. If Gatekeeper blocks the first launch, run
+      xattr -cr "#{appdir}/Coffinate.app"
+  EOS
+end
+EOF
+}
+write_cask build/coffinate.rb
+
 if [ "$publish" -eq 0 ]; then
-  echo "==> Done (--no-publish): $archive_path"
+  echo "==> Done (--no-publish): $archive_path and build/coffinate.rb"
   exit 0
 fi
 
@@ -161,36 +197,7 @@ if [ ! -d "$tap_dir/.git" ]; then
 fi
 
 mkdir -p "$tap_dir/Casks"
-cat > "$tap_dir/Casks/coffinate.rb" <<EOF
-cask "coffinate" do
-  version "$ver"
-  sha256 "$sha"
-
-  url "https://github.com/diegobit/coffinate/releases/download/v#{version}/Coffinate-v#{version}-arm64.zip"
-  name "Coffinate"
-  desc "Keep your Mac awake from the menu bar"
-  homepage "https://github.com/diegobit/coffinate"
-
-  depends_on arch: :arm64
-  depends_on macos: :sonoma
-
-  app "Coffinate.app"
-  binary "#{appdir}/Coffinate.app/Contents/MacOS/coffinate"
-
-  uninstall quit: "com.diegobit.coffinate"
-
-  zap trash: [
-    "~/Library/Application Support/Coffinate",
-    "~/Library/LaunchAgents/com.diegobit.coffinate.lid.plist",
-  ]
-
-  caveats <<~EOS
-    Coffinate requires macOS $minimum or later on Apple silicon.
-    The app is ad-hoc signed. If Gatekeeper blocks the first launch, run
-      xattr -cr #{appdir}/Coffinate.app
-  EOS
-end
-EOF
+cp build/coffinate.rb "$tap_dir/Casks/coffinate.rb"
 
 (
   cd "$tap_dir"

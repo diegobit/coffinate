@@ -10,8 +10,10 @@ pub extern service Sock {
     fn connect(fd: i32, address: [u8]) -> i32 = "connect"
     fn listen(fd: i32, backlog: i32) -> i32 = "listen"
     fn accept(fd: i32, address: u64, len: u64) -> i32 = "accept"
-    fn poll(mut fd: PollFd, count: u32, ms: i32) -> i32 = "poll"
-    fn read(fd: i32, mut into: [u8]) -> i64 = "read"
+    fn control(fd: i32, command: i32, ...flag: i32) -> i32 = "fcntl"
+    fn monotonic(clock: u32) -> u64 = "clock_gettime_nsec_np"
+    fn poll(mut fd: PollFd, count: u32, ms: i32) -> i32 fails { std.os.Errno } = "poll"
+    fn read(fd: i32, mut into: [u8]) -> i64 fails { std.os.Errno } = "read"
     fn write(fd: i32, bytes: [u8]) -> i64 = "write"
     fn close(fd: i32) -> i32 = "close"
     fn umask(mode: u16) -> u16 = "umask"
@@ -31,6 +33,14 @@ priv fn address(path: str) -> Vec<u8> {
     out
 }
 
+/// F_SETFD, FD_CLOEXEC. An inherited listener keeps accepting connections after a crash.
+pub fn private_fd(fd: i32) -> bool needs { Sock } {
+    if fd < 0 { return false }
+    if Sock.control(fd, 2, 1) == 0 { return true }
+    let _ = Sock.close(fd)
+    false
+}
+
 /// A connection to the app, or `.None` when nobody listens at `path`.
 pub fn dial(path: str) -> Option<i32> needs { Sock } {
     let to = address(path)
@@ -38,7 +48,7 @@ pub fn dial(path: str) -> Option<i32> needs { Sock } {
     // SIGPIPE, SIG_IGN: a peer that hung up is an error, not the end of this process.
     let _ = Sock.signal(13, 1)
     let fd = Sock.socket(1, 1, 0)
-    if fd < 0 { return .None }
+    if !private_fd(fd) { return .None }
     if Sock.connect(fd, to) == 0 { return .Some(fd) }
     let _ = Sock.close(fd)
     .None
@@ -50,7 +60,7 @@ pub fn listen_at(path: str) -> Option<i32> needs { Sock } {
     if at.is_empty() { return .None }
     let _ = Sock.signal(13, 1)
     let fd = Sock.socket(1, 1, 0)
-    if fd < 0 { return .None }
+    if !private_fd(fd) { return .None }
     let before = Sock.umask(0x7F)
     let bound = Sock.bind(fd, at) == 0
     let _ = Sock.umask(before)
@@ -63,10 +73,19 @@ pub fn listen_at(path: str) -> Option<i32> needs { Sock } {
 pub fn read_line(fd: i32, ms: i32) -> Option<str> needs { Sock } {
     let all = std.bytes.Bytes.new()
     let part: [u8; 4096] = [0u8; 4096]
+    // CLOCK_MONOTONIC, in milliseconds. Signals and partial reads share one budget.
+    let deadline = Sock.monotonic(6) / 1_000_000 + ms.to_u64()
     while all.len() < LONGEST_LINE {
+        let now = Sock.monotonic(6) / 1_000_000
+        if now >= deadline { return .None }
         let p = PollFd { fd, events: 1, revents: 0 }
-        if Sock.poll(mut p, 1, ms) <= 0 { return .None }
-        let n = Sock.read(fd, mut part)
+        let n = try {
+            if Sock.poll(mut p, 1, (deadline - now).to_i32())? == 0 { return .None }
+            Sock.read(fd, mut part)?
+        } catch { std.os.Errno { code } => {
+            if code == 4 { continue }
+            return .None
+        } }
         if n <= 0 { return .None }
         for i in 0..n.to_u64() {
             if part[i] == '\n' { return try { Option.Some(all.into_str()?) } catch { _ => .None } }

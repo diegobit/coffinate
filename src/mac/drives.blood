@@ -5,6 +5,7 @@ priv const DRIVE_FILE: str = ".coffinate-drive-alive"
 
 pub extern service Disk {
     fn create(path: std.ffi.CStr, flags: i32, ...mode: u32) -> i32 = "open"
+    fn truncate(fd: i32, length: i64) -> i32 = "ftruncate"
     fn queue(name: u64, attributes: u64) -> u64 = "dispatch_queue_create"
 }
 

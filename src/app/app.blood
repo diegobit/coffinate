@@ -20,7 +20,7 @@ pub struct App {
     open_icon: mac.Obj
     closed_icon: mac.Obj
     /// What the menu bar shows: the open coffin or not, and the text.
-    shown: Option<(bool, str)> = .None
+    shown: Option<(bool, str, str)> = .None
     choices: Vec<core.Choice> = []
     system: Option<mac.Assertion> = .None
     display: Option<mac.Assertion> = .None
@@ -61,7 +61,15 @@ pub struct App {
     assertions_fake: str = ""
     lid: mac.Lid
     lid_observer: bool = false
+    lid_menu_dirty: bool = false
     lid_problem: str = ""
+    lid_hard: bool = false
+    lid_generation: str = ""
+    lid_pending: bool = false
+    lid_released: bool = false
+    lid_queue: u64 = 0
+    lid_retry: i64 = 0
+    lid_backoff: i64 = 1
     act_problem: str = ""
     wifi_problem: str = ""
     /// The last reading of the processor's counters, and when.
@@ -100,6 +108,7 @@ pub enum Event {
     SettingsFocus
     SuspendHotKey
     ResumeHotKey
+    LidFinished { on: bool, result: mac.LidResult }
     SetupDone { night: bool, installed: bool }
     HookUpdated { note: str }
     MenuOpens
@@ -151,6 +160,9 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
         app.opencode_wrote = true
         forget_opencode(mut app)
     }
+    if e is .LidFinished { result, .. } {
+        if result.released { app.t3_read_at = 0; app.opencode_read_at = 0 }
+    }
     app.w = read_world(mut app, e is .MenuOpens | .SettingsFocus | .ForcedSleep)
     bury(mut app)
     let ask: Option<Ask> = .None
@@ -179,12 +191,13 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
         .ResumeHotKey => {
             bind_key(mut app)
         }
+        .LidFinished { on, result } => lid_finished(mut app, on, result)
         .SetupDone { night, installed } => {
             // The guard can restore sleep while the authorization prompt is open.
-            if !app.lid.marked() { app.st.lid = false }
+            if !night && !app.lid.marked() { app.st.lid = false }
             if installed {
                 let to = app.set.clone()
-                if night { to.night_shift = true } else { to.lid = true; app.lid_problem = "" }
+                if night { to.night_shift = true } else { to.lid = true; app.lid_retry = 0 }
                 change(mut app, move to)
             }
         }
@@ -203,6 +216,7 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
             return .None
         }
         .HotKey | .RightClick => {
+            fresh_for_off(mut app)
             if app.st.session.is_some() || core.wanted(app.st, app.set, app.w).system {
                 core.turn_off(mut app.st, app.w)
             } else {
@@ -213,7 +227,11 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
         .UserSwitched => played = perform_all(mut app, core.user_switched(mut app.st, app.set))
         .Quitting => {
             if app.wake_at > 0 || !app.wake_problem.is_empty() { reconcile_wake(mut app, 0) }
-            let _ = app.lid.restore()
+            // The guard covers an operation in flight, a failed release or an abrupt exit.
+            if !app.lid_pending && (!app.dry || !app.lid.fake.is_empty()) && app.lid.marked() {
+                let result = app.lid.reconcile(app.lid.token(), false)
+                if result.released { app.lid.sleep_if_shut() }
+            }
             return .None
         }
         .Start { until } => core.start(mut app.st, app.set, app.w, move until)
@@ -252,7 +270,7 @@ priv fn choose(mut app: App, move c: core.Choice) -> Option<Ask> needs { Mac } {
         .MuteTrigger { name } => core.mute_trigger(mut app.st, name)
         .MuteHook { agent } => core.mute_hook(mut app.st, agent)
         .ReleaseHold { name } => { let _ = core.release(mut app.st, name) }
-        .TurnOff => core.turn_off(mut app.st, app.w)
+        .TurnOff => { fresh_for_off(mut app); core.turn_off(mut app.st, app.w) }
         .Edit { pref } => {
             let to = core.apply_preference(app.set, pref.clone())
             if to.night_shift && !app.set.night_shift && !app.dry && !night_ready() { return .Some(.NightSetup) }
@@ -260,7 +278,7 @@ priv fn choose(mut app: App, move c: core.Choice) -> Option<Ask> needs { Mac } {
             if !to.lid && !app.lid.marked() { app.lid_problem = "" }
             match pref {
                 .T3 { on } => {
-                    app.st.t3_muted = false
+                    core.resume_t3(mut app.st)
                     if on { app.t3_read_at = 0 } else { app.st.t3_busy_at = .None }
                 }
                 .OpenCode { on } => {
@@ -286,7 +304,7 @@ priv fn choose(mut app: App, move c: core.Choice) -> Option<Ask> needs { Mac } {
                     change(mut app, move to)
                 }
             } else {
-                app.st.t3_muted = false
+                core.resume_t3(mut app.st)
                 app.t3_read_at = 0
                 if app.set.quick_agent != "t3" {
                     let to = app.set.clone()
@@ -344,26 +362,31 @@ priv fn preview_sound_clip(app: App, sound: str, start: bool) needs { Mac } {
 
 /// Answers one AppleScript command.
 pub fn script(mut app: App, name: str, for_: Option<str>) -> core.Said needs { Mac } {
+    if name == "end session" { app.t3_read_at = 0 }
     app.w = read_world(mut app, true)
     let set = app.set.clone()
     let said = core.run_script(mut app.st, mut set, app.w, name, for_)
     if set != app.set { change(mut app, move set) }
     refresh(mut app, false, name == "start session" || name == "end session")
-    if name == "awake" { return .Truth { is: app.system.is_some() || (app.st.lid && app.lid.marked()) } }
+    if name == "start session" && said is .Words { .. } { return .Words { text: core.summary(reported_state(app), app.set, app.w, problems(app)) } }
+    if name == "awake" { return .Truth { is: app.system.is_some() || app.lid_hard } }
     said
 }
 
 /// Answers one terminal command.
 priv fn serve(mut app: App) needs { Mac } {
     let fd = mac.Sock.accept(app.listener, 0, 0)
-    if fd < 0 { return }
+    if !mac.private_fd(fd) { return }
     // The command writes as soon as it connects. Whoever doesn't can't hold up the menu for long.
     if mac.read_line(fd, 200) is .Some(line) {
         let manual = false
         let query = false
+        let off = false
         let reply = try {
             let request = std.json.decode<core.Request>(line)?
             query = request is .Status
+            off = request is .Off
+            if off { fresh_for_off(mut app) }
             manual = request is .On { .. } | .Off | .Hold { .. } | .Release { .. } | .Run { .. }
             let pid: i64 = match request {
                 .Run { pid, .. } => pid
@@ -379,9 +402,12 @@ priv fn serve(mut app: App) needs { Mac } {
         refresh(mut app, false, manual)
         let actual = reported_state(app)
         reply.status = core.status(actual, app.set, app.w, problems(app))
-        if query || (reply.ok && !app.power_problem.is_empty()) {
+        reply.keep_lid = .Some(app.st.lid)
+        reply.lid_pending = app.lid_pending
+        reply.lid_failed = !app.st.lid && (!app.lid_problem.is_empty() || app.lid_pending)
+        if query || off || (reply.ok && !app.power_problem.is_empty()) {
             reply.text = core.summary(actual, app.set, app.w, problems(app))
-            if !query && !reply.status.awake { reply.ok = false }
+            if off { reply.ok = !reply.lid_failed } else if !query && !reply.status.awake { reply.ok = false }
             if reply.status.awake { reply.text = "${reply.text}\n  ${core.protection_label(actual.lid)}" }
         }
         mac.send_line(fd, std.json.encode(reply))
@@ -445,7 +471,7 @@ priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
     let checking = app.set.sleep_after_work && core.sleep_due(app.st, now)
     let lid_shut = if app.dry && !app.lid.fake.is_empty() {
         std.sys.Fs.exists(std.path.join(app.home, "test-lid-closed")) ?? false
-    } else { (watch.lid || watch.presence || checking || app.st.lid) && mac.lid_shut() }
+    } else { (watch.lid || watch.presence || checking || app.st.lid || app.lid_pending) && mac.lid_shut() }
     let closing = lid_shut && !app.w.lid_shut
     // On closure a new agent may still be inside the debounce window. Also
     // recheck before dropping the last closed-lid hold, even without Smart Sleep.
@@ -510,6 +536,7 @@ priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
         battery: supply.battery
         plugged: supply.plugged || (app.dry && std.sys.Env.var("COFFINATE_TEST_AC") == .Some("1"))
         idle: if watch.idle || checking { mac.idle_seconds() } else { 0 }
+        t3_details: if watch.t3 { app.w.t3_details.clone() } else { .None }
         waiting_since: if watch.t3 { app.w.waiting_since } else { 0 }
         next_job: app.next_job
         recent_job: app.recent_job
@@ -583,6 +610,12 @@ priv fn hear(app: App, center: mac.Obj, had: bool, want: bool, names: Vec<str>) 
     }
 }
 
+priv fn fresh_for_off(mut app: App) needs { Mac } {
+    if !app.set.t3 { return }
+    app.t3_read_at = 0
+    app.w = read_world(mut app, true)
+}
+
 priv fn t3_due(app: App) -> Option<i64> { core.t3_due(app.w.t3, app.t3_read_at, app.t3_wrote, app.t3_wake.is_some()) }
 
 priv fn read_t3(mut app: App, now: i64, fresh: bool) needs { Mac } {
@@ -591,8 +624,10 @@ priv fn read_t3(mut app: App, now: i64, fresh: bool) needs { Mac } {
     if app.t3_read_at != 0 && age >= 0 && !due && !(fresh && age >= 5) { return }
     // Listening starts before the reading, so a write in between isn't missed.
     if app.t3_wake.is_none() { app.t3_wake = mac.wake_on_t3(app.t3_home, Callbacks.t3(), app.me) }
-    app.w.t3 = mac.t3_state(app.t3_home)
-    app.w.waiting_since = if app.w.t3 is .Working { .. } { mac.t3_waiting(app.t3_home) } else { 0 }
+    let (activity, since, details) = mac.t3_snapshot(app.t3_home, app.st.muted_runs)
+    app.w.t3 = activity
+    app.w.waiting_since = since
+    app.w.t3_details = details
     app.t3_read_at = now
     app.t3_wrote = false
     let quiet = if app.w.t3 is .Working { threads } { threads == 0 } else { false }
@@ -633,6 +668,8 @@ priv fn refresh(mut app: App, already_played: bool, manual: bool) needs { Mac } 
         app.w = read_world(mut app, false)
     }
     let actions = core.step(mut app.st, app.set, app.w)
+    let old_lid_problem = app.lid_problem.clone()
+    let old_hard = app.lid_hard
     reconcile_wake(mut app, core.wake_target(app.set, app.w))
     let want = core.wanted(app.st, app.set, app.w)
     app.system = keep(app.system, want.system, false, app)
@@ -643,7 +680,8 @@ priv fn refresh(mut app: App, already_played: bool, manual: bool) needs { Mac } 
             "Could not renew sleep protection. Retrying…"
         } else { "" }
     let notified = perform_all(mut app, move actions)
-    let awake = app.system.is_some() || (app.st.lid && app.lid.marked())
+    reconcile_lid(mut app)
+    let awake = app.system.is_some() || app.lid_hard
     let flipped = if app.shown is .Some(before) { before.0 != awake } else { false }
     show(mut app, awake)
     if !already_played && !notified && flipped && (manual || app.set.automatic_sounds) {
@@ -652,12 +690,12 @@ priv fn refresh(mut app: App, already_played: bool, manual: bool) needs { Mac } 
     sync_window(mut app)
     if app.tracking_menu {
         let counting = awake && core.release_in(core.reasons(app.st, app.set, app.w), app.w.now) > 0
-        if flipped || counting != app.showing_countdown {
+        if flipped || counting != app.showing_countdown || old_lid_problem != app.lid_problem || old_hard != app.lid_hard || app.lid_menu_dirty {
             fill(mut app)
         } else if counting {
             // Keep the menu and its selection intact as the seconds change.
             if mac.Kit.menu_item(app.menu, 0) is .Some(item) {
-                mac.Kit.set_title(item, mac.ns(core.headline(app.st, app.set, app.w)))
+                mac.Kit.set_title(item, mac.ns(core.headline(reported_state(app), app.set, app.w)))
             }
         }
         app.showing_countdown = counting
@@ -756,18 +794,24 @@ priv fn keep(old: Option<mac.Assertion>, want: bool, display: bool, app: App) ->
 
 priv fn show(mut app: App, open: bool) needs { mac.Kit } {
     let title = core.bar_title(app.st, app.set, app.w)
-    let now = (open, title.clone())
+    let warning = !app.lid_problem.is_empty() && app.lid_problem != mac.EXTERNAL
+    let label = if warning { "Coffinate, check closed-lid protection" }
+        else if app.lid_pending && !app.st.lid { "Coffinate, restoring sleep" }
+        else if open { "Coffinate, awake" } else { "Coffinate, sleeping normally" }
+    let now = (open, title.clone(), label.clone())
     if app.shown is .Some(before) { if before == now { return } }
     let button = mac.Kit.button(app.item)
     mac.Kit.set_image(button, if open { app.open_icon } else { app.closed_icon })
     mac.Kit.set_title(button, mac.ns(if title.is_empty() { "" } else { " $title" }))
-    mac.Kit.set_accessibility_label(button, mac.ns(if open { "Coffinate, awake" } else { "Coffinate, sleeping normally" }))
+    mac.Kit.set_accessibility_label(button, mac.ns(label))
     app.shown = .Some(now)
 }
 
 /// Arms the timer for the next moment the rules care about, or none at all.
 priv fn schedule(mut app: App) needs { mac.Rt, mac.Kit, std.sys.Clock } {
     let next = core.next_check(app.st, app.set, app.w)
+    if !app.lid_pending && app.lid_retry > 0 { next = .Some(std.num.min(next ?? app.lid_retry, app.lid_retry)) }
+    if app.lid_hard { next = .Some(std.num.min(next ?? (app.w.now + 10), app.w.now + 10)) }
     if !app.power_problem.is_empty() { next = .Some(std.num.min(next ?? (app.w.now + 5), app.w.now + 5)) }
     if app.showing_countdown { next = .Some(app.w.now + 1) }
     // If IOKit refused registration, poll only during a hold.
@@ -801,13 +845,12 @@ priv fn perform(mut app: App, a: core.Action) -> bool needs { Mac } {
         .StartScreenSaver => mac.start_screen_saver()
         .LockScreen => { app.act_problem = if mac.lock_screen() { "" } else { "The screen couldn't be locked" } }
         .MovePointer => { app.act_problem = if mac.move_pointer() { "" } else { "Moving the pointer needs the Accessibility permission" } }
-        .KeepLidAwake { on } => {
-            app.lid_problem = if on { app.lid.awake() } else if app.lid.restore() { "" } else { "Sleep couldn't be turned back on: run `sudo pmset -a disablesleep 0`" }
-        }
-        .SleepNow => { if app.lid_problem.is_empty() { app.lid.sleep_if_shut() } }
+        .KeepLidAwake { .. } => { app.lid_retry = 0; app.lid_backoff = 1; app.lid_generation = "" }
+        // Only the owner of the verified release may request sleep.
+        .SleepNow => {}
         .SleepAfterWork => {
             // The lid helper and wake scheduler can take time. Recheck before requesting sleep.
-            if app.lid_problem.is_empty() && app.wake_problem.is_empty() && !mac.sleep_disabled()
+            if app.lid_problem.is_empty() && app.wake_problem.is_empty() && mac.sleep_disabled() == .Some(false)
                 && mac.on_console() && (mac.screen_locked() || mac.displays_asleep())
                 && mac.sleep_unblocked() && mac.idle_seconds() >= core.sleep_idle_minimum(app.set) {
                 app.act_problem = if mac.sleep_now() { "" } else { "macOS declined the sleep request" }
@@ -842,7 +885,9 @@ pub fn problems(app: App) -> Vec<str> {
 /// A failed setup must never be shown as an active hard block.
 priv fn reported_state(app: App) -> core.State needs { std.sys.Fs } {
     let actual = app.st.clone()
-    actual.lid = app.st.lid && app.lid.marked()
+    actual.lid = app.lid_hard
+    actual.lid_restoring = app.lid_pending && !app.st.lid
+    actual.lid_warning = !app.lid_problem.is_empty() && app.lid_problem != mac.EXTERNAL
     let want = core.wanted(app.st, app.set, app.w)
     actual.system_missing = want.system && app.system.is_none()
     actual.display_missing = want.display && app.display.is_none()
@@ -854,6 +899,7 @@ priv fn fill(mut app: App) needs { mac.Rt, mac.Kit, std.sys.Fs } {
     let choices: Vec<core.Choice> = []
     mac.fill_menu(app.menu, items, app.target, mut choices)
     app.choices = choices
+    app.lid_menu_dirty = false
 }
 
 // The settings file

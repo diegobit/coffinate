@@ -6,7 +6,7 @@ is() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got «$2», 
 says() { $d do menu | awk '/^-$/{exit} /^   (Watching|Soft|Hard) /{next} {sub(/  \(text\)$/,""); print}'; }
 sql() { sqlite3 "$oc/opencode.db" "$1"; }
 svc() { printf '{"pid":%s,"url":"http://127.0.0.1:49374","password":"secret"}\n' "$1" >"$oc/service.json"; }
-begin() { $d start COFFINATE_T3="$dir/no-t3" COFFINATE_OPENCODE="$oc" COFFINATE_ASSERTIONS="$af"; for _ in $(seq 40); do $d cli status >/dev/null && break; sleep 0.05; done; }
+begin() { $d start COFFINATE_T3="$dir/no-t3" COFFINATE_OPENCODE="$oc" COFFINATE_ASSERTIONS="$af" || exit 1; }
 hook() { printf '%s' "$2" | env -u T3CODE_THREAD_ID -u T3_THREAD_ID -u T3_ACP_MCP_NODE COFFINATE_HOME="$dir/home" COFFINATE_DRY_RUN=1 "${@:3}" "$PWD/../build/test/Coffinate.app/Contents/MacOS/coffinate" hook "$1"; }
 
 rm -f "$dir/home/claude/settings.json"

@@ -16,7 +16,7 @@ Written in 🩸 [BLOOD](https://github.com/anomalyco/blood).
 
 ## Install
 
-Requires macOS 14.4 (Sonoma) or newer on Apple Silicon (`arm64`).
+Requires **macOS 14.4 or newer** on Apple silicon (`arm64`). Homebrew checks the major Sonoma version. On 14.0–14.3, update macOS before installing or upgrading Coffinate.
 
 ### Homebrew
 
@@ -58,6 +58,8 @@ Under **Advanced 🦇**, check **Put Mac to sleep after agents finish if you’r
 </p>
 
 *The screenshot shows all three Advanced options enabled. They’re off by default and work independently.*
+
+**Turn Off** pauses each T3 run currently working, including later approvals and resumptions of that run. If a run is already waiting, Turn Off dismisses just that approval. A new run can keep the Mac awake immediately, even in the same thread. Select the paused T3 menu item to resume tracking. These choices last for the current Coffinate process. Older T3 databases without run IDs use a single pause until all work stops.
 
 For remote work, **Allow up to 30 minutes for remote approvals** keeps your Mac reachable while T3 Code, Claude Code or Codex waits for your response.
 
@@ -118,7 +120,9 @@ The native wake helper lives in `/Library/PrivilegedHelperTools/com.diegobit.cof
 
 ## Terminal
 
-The menu and `coffinate status` show the active protection. In `coffinate status --json`, `protection` is `off`, `soft` (idle sleep blocked), or `hard` (system sleep disabled). The `lid` flag is true while Coffinate holds the hard block.
+The menu and `coffinate status` show the active protection. In `coffinate status --json`, `protection` is `off`, `soft` (idle sleep blocked), or `hard` (system sleep disabled). The `lid` flag is true while Coffinate can verify its hard block. A failed restore can therefore leave `awake` and `lid` true after Turn Off. Check `problems` even if `protection` is `off`, especially if macOS cannot report the sleep setting.
+
+`coffinate off` exits with code 1 if recovery fails or is still pending after the short wait. Check `coffinate status --json` for updates. Coffinate retries in the background and checks again on launch. Use **Settings → Sessions → Set Up** to repair authorization. Leave the app, guard and `lid-awake` file in place until recovery completes. The sleep switch is system-wide. Coffinate leaves a pre-existing block alone, but macOS cannot identify a second owner that sets the switch during a Coffinate hold.
 
 ```bash
 coffinate on [2h | 45m | 18:30 | forever]
@@ -136,10 +140,16 @@ Choose **Settings → Sessions → Set Up** and approve the administrator prompt
 
 ```bash
 /Applications/Coffinate.app/Contents/Resources/setup.sh          # install
-/Applications/Coffinate.app/Contents/Resources/setup.sh --remove # remove both lid and wake helpers
 ```
 
 It installs a narrow `sudoers` rule for `pmset -a disablesleep 0|1` and the `launchd` safety guard. Don't put an awake laptop in a bag.
+
+### Uninstall
+
+1. In **Settings → AI Agents**, click **Disconnect** for Claude Code and Codex if connected. Restart those agents to reload their hooks.
+2. Disable Night Shift and closed-lid mode. Choose **Turn Off**, check for recovery errors, then quit Coffinate.
+3. If you installed either helper, run `/Applications/Coffinate.app/Contents/Resources/setup.sh --remove` as your usual user. If it fails, keep the app installed, resolve the reported problem and retry.
+4. Run `brew uninstall --cask coffinate` or remove the app manually. Homebrew leaves hook files, helper configuration and recovery data alone. Adding `--zap` removes only `settings.json`. After successful helper removal, you can delete `~/Library/Application Support/Coffinate` to discard the remaining local files.
 
 <details>
 <summary><strong>Build from source, tests &amp; releases</strong></summary>
@@ -156,10 +166,11 @@ test/t3.sh
 test/ai.sh
 test/smart.sh                             # simulated AC and wake events, requires jq
 test/sessions.sh
+test/helpers.sh                           # mocked helper setup and removal
+test/socket.sh                            # delayed clients and interrupted reads
 test/triggers.sh
 test/extras.sh
-./release.sh 0.5.0 --no-publish           # local ZIP and SHA-256
-./release.sh 0.5.0                        # tag, GitHub Release & Homebrew tap update
+./release.sh 0.5.1 --no-publish           # updates source versions, builds ZIP, SHA-256 and local cask
 ```
 
 Local builds use ad-hoc signing. For distribution, set `COFFINATE_SIGN_IDENTITY` to a Developer ID Application identity and `COFFINATE_NOTARY_PROFILE` to a stored notarytool keychain profile. The build signs both helpers and the app, submits the bundle and staples the ticket. Leave both unset for the test bundle so the UI test harness can load.

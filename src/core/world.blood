@@ -66,6 +66,7 @@ pub struct World {
     pub audio: str = ""
     pub volumes: Vec<str> = []
     pub cpu: i64 = 0
+    pub t3_details: Option<T3Details> = .None
     pub waiting_since: i64 = 0
     pub next_job: i64 = 0
     pub recent_job: i64 = 0

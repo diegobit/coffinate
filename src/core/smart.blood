@@ -6,7 +6,10 @@ pub const BRIDGE: i64 = 3 * MINUTE
 pub const START_TIMEOUT: i64 = MINUTE
 pub const ANSWER_TIMEOUT: i64 = 30 * MINUTE
 
-pub fn waiting_only(w: World) -> bool { w.waiting_since > 0 && w.t3 == .Working { threads: 0 } }
+pub fn waiting_only(st: State, w: World) -> bool {
+    let (active, since) = eligible(st, w)
+    since > 0 && active == .Working { threads: 0 }
+}
 
 pub fn night_allowed(set: Settings, w: World) -> bool {
     set.night_shift && w.plugged && !w.hot && held_back(set, w).is_none()
@@ -17,7 +20,7 @@ pub fn wake_target(set: Settings, w: World) -> i64 {
 }
 
 pub fn step_smart(mut st: State, set: Settings, w: World) {
-    if waiting_only(w) { st.t3_busy_at = .None }
+    if waiting_only(st, w) { st.t3_busy_at = .None }
     if w.waiting_since == 0 { st.dismissed_wait = 0 }
     if !night_allowed(set, w) { st.starting_job = 0; st.recent_job = 0; return }
     // Keep an absolute launch deadline. A different agent can start or
@@ -40,8 +43,9 @@ pub fn smart_reasons(mut out: Vec<Reason>, st: State, set: Settings, w: World) {
         out.push(Reason { kind: .Night, name: "Scheduled run at ${local_clock(st.starting_job, w)}", until: .Some(st.starting_job + START_TIMEOUT), display: false })
     }
     if !set.remote_wait || w.hot { return }
-    let end = w.waiting_since + ANSWER_TIMEOUT
-    if set.t3 && waiting_only(w) && w.waiting_since > st.dismissed_wait && end > w.now {
+    let since = eligible(st, w).1
+    let end = since + ANSWER_TIMEOUT
+    if set.t3 && waiting_only(st, w) && since > st.dismissed_wait && end > w.now {
         out.push(Reason { kind: .T3, name: "T3 Code waiting until ${local_clock(end, w)}", until: .Some(end), display: false })
     }
     for t in st.agents {
@@ -60,7 +64,8 @@ pub fn smart_times(mut times: Vec<i64>, st: State, set: Settings, w: World) {
         if st.starting_job > 0 { times.push(st.starting_job + START_TIMEOUT) }
     }
     if set.remote_wait {
-        if w.waiting_since > 0 && w.waiting_since + ANSWER_TIMEOUT > w.now { times.push(w.waiting_since + ANSWER_TIMEOUT) }
+        let since = eligible(st, w).1
+        if since > 0 && since + ANSWER_TIMEOUT > w.now { times.push(since + ANSWER_TIMEOUT) }
         for t in st.agents {
             if t.paused && t.paused_at + ANSWER_TIMEOUT > w.now { times.push(std.num.min(t.until, t.paused_at + ANSWER_TIMEOUT)) }
         }
@@ -72,6 +77,7 @@ pub fn smart_times(mut times: Vec<i64>, st: State, set: Settings, w: World) {
 @derive(Eq, Show)
 pub struct SleepPlan {
     pub t3_busy: bool = false
+    pub t3_runs: Vec<str> = []
     pub opencode_busy: bool = false
     pub hook_finished: bool = false
     pub due: i64 = 0
@@ -90,7 +96,12 @@ pub fn step_after_work(mut st: State, set: Settings, w: World) -> bool {
         st.sleep_plan = SleepPlan {}
         return false
     }
-    let t3_done = st.sleep_plan.t3_busy && set.t3 && w.t3 == .Working { threads: 0 } && w.waiting_since == 0
+    // A separate muted or paused run vetoes forced sleep, not the away delay.
+    let active = eligible(st, w).0
+    let t3_done = st.sleep_plan.t3_busy && set.t3 && active == .Working { threads: 0 } && match w.t3_details {
+        .Some(d) => st.sleep_plan.t3_runs.any { id => !d.paused.contains(id) && !d.runs.any { r => r.id == id } }
+        .None => w.waiting_since == 0
+    }
     let oc_done = st.sleep_plan.opencode_busy && set.opencode && w.opencode == .Working { threads: 0 }
     // Count the full grace from confirmed completion, even after a long polling interval.
     if away && set.t3_grace_minutes > 0 {
@@ -102,10 +113,14 @@ pub fn step_after_work(mut st: State, set: Settings, w: World) -> bool {
     // A fallback assertion (-1) can veto sleep, but only confirmed work can arm it.
     let t3 = match w.t3 { .Working { threads } => threads, _ => 0 }
     let oc = match w.opencode { .Working { threads } => threads, _ => 0 }
-    st.sleep_plan.t3_busy = set.t3 && !st.t3_muted && t3 > 0
+    st.sleep_plan.t3_busy = set.t3 && !st.t3_muted && active != .Working { threads: 0 } && t3 > 0
+    st.sleep_plan.t3_runs.clear()
+    if st.sleep_plan.t3_busy && w.t3_details is .Some(d) {
+        st.sleep_plan.t3_runs = [r.id.clone() for r in d.runs if r.request.is_empty() && !st.muted_runs.contains(r.id)]
+    }
     st.sleep_plan.opencode_busy = set.opencode && !st.opencode_muted && oc > 0
     if !away || !set.sleep_after_work || t3 != 0 || oc != 0 || w.t3 is .Unreadable { .. } || w.opencode is .Unreadable { .. }
-        || w.waiting_since > 0 || !st.agents.is_empty() {
+        || t3_waiting_raw(w) || !st.agents.is_empty() {
         st.sleep_plan.due = 0
         return false
     }

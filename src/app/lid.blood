@@ -1,0 +1,104 @@
+/// The worker owns only a copy of the input. All AppKit and App mutations stay on the main queue.
+namespace coffinate
+
+priv struct LidJob {
+    app: u64
+    lid: mac.Lid
+    token: str
+    on: bool
+    result: mac.LidResult = mac.LidResult {}
+}
+
+@c_fn("coffinate_lid_work")
+pub fn lid_work(id: u64) {
+    provide { Mac } {
+        let .Claimed { value } = std.hot.try_box_claim<LidJob>(id) else { return }
+        let job = value
+        job.result = job.lid.reconcile(job.token, job.on)
+        std.hot.box_put<LidJob>(id, move job)
+        let main = mac.Dispatch.symbol(-2, c"_dispatch_main_q")
+        mac.Dispatch.submit(main, id, Callbacks.lid_done())
+    }
+}
+
+@c_fn("coffinate_lid_done")
+pub fn lid_done(id: u64) {
+    provide { std.Unsafe, Mac } {
+        let .Claimed { value } = std.hot.try_box_claim<LidJob>(id) else { return }
+        let h = value.app
+        // Unlike a tick, the completion cannot be discarded by a nested event loop.
+        let .Claimed { value: current } = std.hot.try_box_claim<App>(h) else {
+            std.hot.box_put<LidJob>(id, move value)
+            mac.Dispatch.submit(mac.Dispatch.symbol(-2, c"_dispatch_main_q"), id, Callbacks.lid_done())
+            return
+        }
+        let on = value.on
+        let result = value.result.clone()
+        std.hot.box_put<LidJob>(id, move value)
+        let _ = std.hot.try_box_drop<LidJob>(id)
+        let app = current
+        let _ = handle(mut app, .LidFinished { on, result })
+        std.hot.box_put<App>(h, move app)
+    }
+}
+
+/// A change of intent while a tool was running invalidates its decision, but we
+/// still have to reconcile any change it actually made to the global setting.
+priv fn lid_finished(mut app: App, on: bool, result: mac.LidResult) {
+    app.lid_menu_dirty = true
+    app.lid_pending = false
+    app.lid_retry = 0
+    if !result.stale { app.lid_hard = result.hard }
+    app.lid_problem = result.problem.clone()
+    if on != app.st.lid {
+        app.lid_problem = ""
+        app.lid_backoff = 1
+        return
+    }
+    app.lid_generation = result.generation.clone()
+    app.lid_released = result.released
+    if !result.problem.is_empty() || result.stale {
+        app.lid_retry = app.w.now + app.lid_backoff
+        app.lid_backoff = std.num.min(60, app.lid_backoff * 2)
+    } else {
+        app.lid_backoff = 1
+    }
+}
+
+priv fn reconcile_lid(mut app: App) needs { Mac } {
+    if app.dry && app.lid.fake.is_empty() { return }
+    if app.lid_pending { return }
+    let token = app.lid.token()
+    let on = app.st.lid
+    if token.is_empty() {
+        app.lid_hard = false
+        if !on {
+            app.lid_problem = ""
+            app.lid_retry = 0
+            app.lid_backoff = 1
+        }
+    }
+    if app.lid_released {
+        app.lid_released = false
+        if !on && app.w.lid_shut && (!core.wanted(app.st, app.set, app.w).system || !core.lid_safe(app.st, app.w)) {
+            app.lid.sleep_if_shut()
+        }
+    }
+    if !on && token.is_empty() { return }
+    if app.lid_retry > app.w.now { return }
+    if on && app.lid_hard && app.lid_problem.is_empty() && token == app.lid_generation {
+        // IOKit is a local read. Never launch a tool or restart the guard for a healthy hold.
+        if !app.lid.fake.is_empty() || mac.sleep_disabled() == .Some(true) { return }
+        app.lid_hard = false
+    }
+    let job = LidJob { app: app.me, lid: app.lid.clone(), token, on }
+    let .Ok(id) = std.hot.try_box_new_shared(move job) else {
+        app.lid_problem = "Could not start closed-lid operation"
+        app.lid_retry = app.w.now + 5
+        return
+    }
+    if app.lid_queue == 0 { app.lid_queue = mac.Disk.queue(0, 0) }
+    app.lid_pending = true
+    if !on { app.lid_menu_dirty = true }
+    mac.Dispatch.submit(app.lid_queue, id, Callbacks.lid_work())
+}

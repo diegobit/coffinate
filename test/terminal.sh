@@ -13,7 +13,7 @@ is "a command without the app" "$($d cli -- bash -c 'echo hi; exit 7'; echo $?)"
 is "help" "$($d cli help | head -1)" "Keeps this Mac awake."
 $d cli on soon 2>/dev/null; is "a mistake" $? 2
 mkdir -p "${COFFINATE_TEST_DIR:-/tmp/coffinate-test}/home"; echo '{"t3":false,"lid":false}' >"${COFFINATE_TEST_DIR:-/tmp/coffinate-test}/home/settings.json"
-$d start; for _ in $(seq 40); do $d cli status >/dev/null && break; sleep 0.05; done
+$d start || exit 1
 is "status at rest" "$($d cli status)" "Sleeping normally"; is "at rest" "$($d held)" "$none"
 is "on 2h" "$($d cli on 2h | cut -c1-16)" "Awake for 2 h, u"; is "session" "$($d held)" "$both"
 $d cli hold build >/dev/null; $d cli release build >/dev/null; is "a hold leaves the session" "$($d held)" "$both"
@@ -33,7 +33,7 @@ is "nothing logged" "$($d log)" ""
 $d stop
 flag=${COFFINATE_TEST_DIR:-/tmp/coffinate-test}/refuse-power
 touch "$flag"
-$d start COFFINATE_TEST_REFUSE_POWER="$flag"
+$d start COFFINATE_TEST_REFUSE_POWER="$flag" || exit 1
 $d do rightclick >/dev/null
 is "refused power has no assertion" "$($d held)" "$none"
 is "refused power shown in menu" "$($d do menu | head -1)" "Sleep protection unavailable  (text)"

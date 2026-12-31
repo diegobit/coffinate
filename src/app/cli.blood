@@ -4,7 +4,7 @@ namespace coffinate
 /// The command failed, as opposed to being wrong (2).
 priv const FAILED: u8 = 1
 
-pub layer Terminal = { mac.Sock, mac.Proc, mac.Rt, mac.Kit, mac.Sense, mac.Act, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.ProcSys }
+pub layer Terminal = { mac.Power, mac.Disk, mac.Me, mac.Sock, mac.Proc, mac.Rt, mac.Kit, mac.Sense, mac.Act, std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemStdio, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.ProcSys }
 
 /// Whether this start is a command. macOS and Xcode pass words of their own to an app.
 pub fn is_command() -> bool needs { std.sys.Env } {
@@ -27,6 +27,7 @@ pub fn run_command() -> u8 needs { Terminal } {
         .Run { argv } => return run_awake(argv)
         .Hook { agent } => return run_hook(agent)
         .LidGuard => return guard()
+        .LidSetup { remove } => return setup_lid(remove)
         .Ask { request, json } => return send(request, json)
     }
     0
@@ -65,6 +66,19 @@ priv fn send(request: core.Request, json: bool) -> u8 needs { Terminal } {
         say(if json { std.json.encode(core.Status {}) } else { "Coffinate isn't running" })
         return if request is .Off { 0 } else { FAILED }
     }
+    if reply.lid_pending && request is .On { .. } | .Off {
+        // Never repeat a mutating command. The UI remains responsive while pmset runs.
+        for _ in 0..60 {
+            std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
+            let .Some(updated) = talk(.Status) else { return complain("Coffinate stopped during closed-lid operation", FAILED) }
+            if !updated.lid_pending {
+                if !updated.ok || (request is .Off && updated.lid_failed) || (request is .On { .. } && !updated.status.awake) { return complain(updated.text, FAILED) }
+                say(updated.text)
+                return 0
+            }
+        }
+        return complain("Closed-lid operation still pending. Check coffinate status.", FAILED)
+    }
     if !reply.ok { return complain(if reply.text.is_empty() { "Invalid reply from Coffinate" } else { reply.text }, FAILED) }
     if json { say(std.json.encode(reply.status)) } else { say(reply.text) }
     0
@@ -73,6 +87,7 @@ priv fn send(request: core.Request, json: bool) -> u8 needs { Terminal } {
 /// Opens the app this command belongs to, without bringing anything to the front, and waits for
 /// it to listen.
 priv fn open_app() -> bool needs { Terminal } {
+    if std.sys.Env.var("COFFINATE_DRY_RUN") == .Some("1") { return false }
     let me = std.sys.Process.self_path() catch { _ => return false }
     let bundle: str = me
     for _ in 0..3u64 { bundle = std.path.parent(bundle) ?? "" }
@@ -89,10 +104,7 @@ priv fn open_app() -> bool needs { Terminal } {
     std.sys.arg(mut cmd, bundle)
     let _ = std.sys.Process.run(cmd) catch { _ => return false }
     for _ in 0..100u64 {
-        if mac.dial(socket_path(home())) is .Some(fd) {
-            let _ = mac.Sock.close(fd)
-            return true
-        }
+        if talk(.Status) is .Some(reply) { return reply.ok }
         std.sys.Clock.sleep(std.time.Duration { ns: 50_000_000 })
     }
     false
@@ -151,19 +163,73 @@ priv fn run_awake(argv: Vec<str>) -> u8 needs { Terminal } {
     become("/usr/bin/caffeinate", words)
 }
 
+/// Keep both descriptors until the command exits, including any interactive sudo prompt.
+/// Older versions lack instance.lock, so also check the socket and registered GUI app.
+priv fn setup_lid(remove: bool) -> u8 needs { Terminal } {
+    let dry = std.sys.Env.var("COFFINATE_DRY_RUN") == .Some("1")
+    let folder = home()
+    let l = lid(folder)
+    if dry && (l.fake.is_empty() || std.sys.Env.var("COFFINATE_HOME").is_none()) {
+        return complain("Helper setup disabled in dry runs", FAILED)
+    }
+    if !dry && (!l.fake.is_empty() || std.sys.Env.var("COFFINATE_HOME").is_some()) {
+        return complain("Unset test overrides before changing helpers", FAILED)
+    }
+    let exe = std.sys.Process.self_path() catch { _ => return FAILED }
+    let contents = std.path.parent(std.path.parent(exe) ?? "") ?? ""
+    let script = std.path.join(contents, "Resources/setup.sh")
+    let _ = try std.sys.Fs.make_dir_all(folder)
+    if remove {
+        if mac.exclusive(folder, "instance.lock") < 0 || mac.dial(socket_path(folder)).is_some()
+            || (!dry && mac.running_apps(false).any { a => a.id == "com.diegobit.coffinate" }) {
+            return complain("Quit Coffinate before removing helpers", FAILED)
+        }
+        let result = l.reconcile(l.token(), false)
+        if result.stale || !result.problem.is_empty() {
+            return complain("Could not finish closed-lid recovery. ${result.problem} Try again.", FAILED)
+        }
+    }
+    if mac.exclusive(folder, "lid.lock") < 0 || (remove && !l.token().is_empty()) {
+        return complain("Closed-lid operation in progress. Try again.", FAILED)
+    }
+    let action = if remove { "--remove-locked" } else { "--install-locked" }
+    let cmd = std.sys.argv_command(["/bin/bash", script, action])
+    cmd.stdout = .Inherit
+    cmd.stderr = .Inherit
+    try { let _ = std.sys.Process.run(cmd)?; 0u8 } catch { _ => FAILED }
+}
+
 /// Lives while the closed-lid mode is on. When the app stops answering, or says that the mode is
 /// off and hasn't cleaned up, turns sleep back on.
 priv fn guard() -> u8 needs { Terminal } {
     let l = lid(home())
+    if std.sys.Env.var("COFFINATE_DRY_RUN") == .Some("1") && l.fake.is_empty() { return FAILED }
     let misses: u64 = 0
+    let token = ""
     while l.marked() {
-        let on = match talk(.Status) { .Some(reply) => reply.status.lid, .None => false }
+        let current = l.token()
+        if current == "cleanup" || current == "unknown" { return 0 }
+        if current != token { token = current; misses = 0 }
+        let on = match talk(.Status) {
+            .Some(reply) => reply.ok && (reply.keep_lid ?? reply.status.lid)
+            .None => false
+        }
         misses = if on { 0 } else { misses + 1 }
         if misses >= 3 {
-            // launchd starts the guard again after a failure.
-            if !l.restore() { return FAILED }
-            l.sleep_if_shut()
-            return 0
+            let result = l.reconcile(token, false)
+            if result.stale { misses = 0 }
+            else if result.cleanup { return 0 }
+            else if !result.problem.is_empty() { return FAILED }
+            else {
+                if result.released {
+                    let active = match talk(.Status) {
+                        .Some(latest) => !latest.ok || (latest.keep_lid ?? latest.status.lid)
+                        .None => false
+                    }
+                    if !active { l.sleep_if_shut() }
+                }
+                return 0
+            }
         }
         std.sys.Clock.sleep(std.time.Duration { ns: if on { 20_000_000_000 } else { 5_000_000_000 } })
     }

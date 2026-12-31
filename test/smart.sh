@@ -89,6 +89,23 @@ sql "UPDATE orchestration_v2_projection_runs SET payload_json=json_object('userM
 ./drive.sh cli status --json | jq -e '[.reasons[].kind] == ["t3"]'
 echo "ok   T3 scheduled start hands off to ordinary tracking"
 
+# A muted scheduled run cannot consume another launch, even with eligible
+# manual work available. The next eligible scheduled run can.
+sql "ALTER TABLE orchestration_v2_projection_runs ADD COLUMN run_id TEXT;
+UPDATE orchestration_v2_projection_runs SET run_id='A', requested_at=datetime('now')"
+./drive.sh cli off >/dev/null
+sql "INSERT INTO scheduled_tasks VALUES(1,datetime('now','-2 seconds'),NULL);
+INSERT INTO orchestration_v2_projection_runs VALUES('manual','running',datetime('now'),NULL,'B')"
+sleep 5.2
+menu >/dev/null
+./drive.sh cli status --json | jq -e '([.reasons[].kind]|sort) == ["night","t3"]'
+sql "DELETE FROM scheduled_tasks"
+menu >/dev/null
+./drive.sh cli status --json | jq -e '([.reasons[].kind]|sort) == ["night","t3"]'
+sql "UPDATE orchestration_v2_projection_runs SET payload_json=json_object('userMessageId','scheduled-task-message:example:scheduled') WHERE run_id='B'"
+./drive.sh cli status --json | jq -e '[.reasons[].kind] == ["t3"]'
+echo "ok   only eligible T3 runs can consume the scheduled launch"
+
 ./drive.sh stop
 sql "DELETE FROM orchestration_v2_projection_runs"
 sqlite3 "$db" "CREATE TABLE automation_runs(thread_id TEXT,created_at INTEGER);
@@ -165,7 +182,7 @@ test "$(./drive.sh held)" = 'held: none'
 echo "ok   countdown ticks while open, return cancels it, no delay at desk or on relock"
 
 # With the normal one-minute preference, T3 should release on the first idle read.
-sql "INSERT INTO orchestration_v2_projection_runs VALUES('local','running',datetime('now'),NULL)"
+sql "INSERT INTO orchestration_v2_projection_runs VALUES('local','running',datetime('now'),NULL,'local')"
 ./drive.sh stop
 ./drive.sh start COFFINATE_TEST_AWAY="$dir/blocker" COFFINATE_T3="$dir/t3" COFFINATE_ASSERTIONS="$dir/apps"
 ./drive.sh do "desk 1" menu "tracking 1" | grep 'Awake: T3 Code, 1 thread'

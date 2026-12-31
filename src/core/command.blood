@@ -28,6 +28,7 @@ pub enum Cli {
     Hook { agent: str }
     /// The guard of the closed lid, started by launchd.
     LidGuard
+    LidSetup { remove: bool }
     Help
     Version
     Wrong { why: str }
@@ -72,6 +73,7 @@ pub fn parse_cli(args: Vec<str>) -> Cli {
         }
         "release" => if n == 2 { ask(.Release { name: args[1].clone() }) } else { wrong("`release` needs one name") }
         "hook" => if n == 2 && (args[1] == "claude" || args[1] == "codex") { .Hook { agent: args[1].clone() } } else { wrong("`hook` takes `claude` or `codex`") }
+        "lid-remove" | "lid-install" => if n == 1 { .LidSetup { remove: args[0] == "lid-remove" } } else { wrong("unexpected setup arguments") }
         "lid-guard" => if n == 1 { .LidGuard } else { wrong("`lid-guard` takes nothing else") }
         "help" | "--help" | "-h" => .Help
         "version" | "--version" | "-V" => .Version
@@ -93,7 +95,15 @@ pub fn parse_when(text: str) -> Option<When> {
 
 /// The app's answer. `ok` is false when nothing was done.
 @derive(std.Json, Eq, Show)
-pub struct Reply { pub ok: bool = false, pub text: str = "", pub status: Status = Status {} }
+pub struct Reply {
+    /// Private guard consent. Older apps omit this and report only status.lid.
+    pub keep_lid: Option<bool> = .None
+    pub lid_pending: bool = false
+    pub lid_failed: bool = false
+    pub ok: bool = false
+    pub text: str = ""
+    pub status: Status = Status {}
+}
 
 /// `coffinate status --json`. Times are seconds since 1970.
 @derive(std.Json, Eq, Show)

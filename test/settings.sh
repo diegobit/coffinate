@@ -10,8 +10,7 @@ rm -f "$dir/home/codex/hooks.json"
 mkdir -p "$dir/home" "$shots"
 echo '{"t3":false,"opencode":false,"sound":"Coffin Lid","triggers":[{"name":"At least 1 display","on":true,"display_sleep":false,"all":[{"Displays":{"is":"AtLeast","count":1}}]}],"drives_on":false,"drives":[{"path":"/Volumes/Backup","always":false}]}' >"$dir/home/settings.json"
 $d stop
-$d start COFFINATE_T3="$dir/no-t3" COFFINATE_OPENCODE="$dir/no-oc"
-for _ in $(seq 60); do $d cli status >/dev/null && break; sleep 0.05; done
+$d start COFFINATE_T3="$dir/no-t3" COFFINATE_OPENCODE="$dir/no-oc" || exit 1
 
 # 1. Slim menu + Quick Settings + invisible mainMenu (⌘W and Edit, no ⌘Q)
 menu=$($d do menu)
@@ -122,7 +121,7 @@ $d stop
 # Keep the preference from General. Remove other reasons so each change flips the icon.
 jq '.t3=false | .opencode=false | .lid=false | .t3_grace_minutes=0 | .battery_floor=0 | .end_when_unplugged=false' "$dir/home/settings.json" >"$dir/quiet.json"
 mv "$dir/quiet.json" "$dir/home/settings.json"
-$d start COFFINATE_T3="$dir/no-t3" COFFINATE_OPENCODE="$dir/no-oc"
+$d start COFFINATE_T3="$dir/no-t3" COFFINATE_OPENCODE="$dir/no-oc" || exit 1
 geometry=$($d do icon-size)
 has "closed image canvas" "$geometry" "22x18"
 $d do rightclick >/dev/null

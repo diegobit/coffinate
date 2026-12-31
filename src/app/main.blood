@@ -316,6 +316,8 @@ pub fn on_key(next: Option<std.ffi.Ptr<u8>>, event: Option<std.ffi.Ptr<u8>>, con
 }
 
 pub extern service Callbacks {
+    @c_symbol("coffinate_lid_work") fn lid_work() -> std.ffi.CFn<fn(u64) -> ()>
+    @c_symbol("coffinate_lid_done") fn lid_done() -> std.ffi.CFn<fn(u64) -> ()>
     @c_symbol("coffinate_pick") fn pick() -> std.ffi.CFn<fn(mac.Obj, mac.Sel, Option<mac.Obj>) -> ()>
     @c_symbol("coffinate_pref") fn pref() -> std.ffi.CFn<fn(mac.Obj, mac.Sel, Option<mac.Obj>) -> ()>
     @c_symbol("coffinate_open_settings") fn open_settings() -> std.ffi.CFn<fn(mac.Obj, mac.Sel, Option<mac.Obj>) -> ()>
@@ -374,6 +376,9 @@ priv fn make_script_class() needs { mac.Rt, Callbacks } {
 
 priv fn run_app() -> u8 needs { std.Unsafe, Mac } {
     let folder = home()
+    let _ = try std.sys.Fs.make_dir_all(folder)
+    // Keep this lock for the lifetime of the app, including startup before listen().
+    if mac.exclusive(folder, "instance.lock") < 0 { return broken("already running or settings folder unavailable") }
     if mac.dial(socket_path(folder)) is .Some(fd) {
         let _ = mac.Sock.close(fd)
         return broken("already running")
@@ -436,8 +441,7 @@ priv fn run_app() -> u8 needs { std.Unsafe, Mac } {
     for name in ["NSSystemClockDidChangeNotification", "NSSystemTimeZoneDidChangeNotification", "NSApplicationWillTerminateNotification"] {
         mac.Kit.observe(center, target, mac.Rt.sel(c"note:"), mac.ns(name), .None)
     }
-    // Left behind by a crash or a power cut.
-    let _ = lid(folder).restore()
+    // The first refresh reconciles any marker left by a crash, off the main queue.
     deliver(h, .Tick)
     mac.Kit.run(nsapp)
     0

@@ -3,7 +3,7 @@
 cd "$(dirname "$0")"; root=/tmp/coffinate-test-parts; mkdir -p $root
 d() { COFFINATE_TEST_DIR=$root/$part ./drive.sh "$@"; }
 is() { if [ "$2" = "$3" ]; then echo "ok   $part: $1"; else echo "FAIL $part: $1: got «$2», wanted «$3»"; echo x >>$root/failed; fi; }
-begin() { d stop; mkdir -p $root/$part/home; echo "$1" >$root/$part/home/settings.json; shift; d start "$@"; for _ in $(seq 60); do d cli status >/dev/null && break; sleep 0.05; done; }
+begin() { d stop; mkdir -p $root/$part/home; echo "$1" >$root/$part/home/settings.json; shift; d start "$@" || exit 1; }
 none='held: none'; both='held: PreventUserIdleDisplaySleep PreventUserIdleSystemSleep'
 
 # As Apple events the app sends to itself: from outside, macOS would ask the user for permission.

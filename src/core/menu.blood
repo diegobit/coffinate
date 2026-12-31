@@ -82,6 +82,8 @@ pub fn release_in(all: Vec<Reason>, now: i64) -> i64 {
 
 /// The first line: whether the Mac stays awake, and until when.
 pub fn headline(st: State, set: Settings, w: World) -> str {
+    if st.lid_warning { return "Check closed-lid protection" }
+    if st.lid_restoring { return "Restoring sleep…" }
     if st.system_missing && !st.lid { return "Sleep protection unavailable" }
     let all = reasons(st, set, w)
     if all.is_empty() {
@@ -139,8 +141,8 @@ pub fn protection_label(hard: bool) -> str {
 pub fn menu(st: State, set: Settings, w: World, extras: Extras) -> Vec<Item> {
     let out: Vec<Item> = [note(headline(st, set, w))]
     let all = reasons(st, set, w)
-    if !all.is_empty() && (!st.system_missing || st.lid) { out.push(note("   ${protection_label(st.lid)}")) }
-    if all.is_empty() && held_back(set, w).is_none() {
+    if st.lid || (!all.is_empty() && !st.system_missing) { out.push(note("   ${protection_label(st.lid)}")) }
+    if !st.lid && !st.lid_warning && !st.lid_restoring && all.is_empty() && held_back(set, w).is_none() {
         let watching = watching_note(st, set, w)
         if !watching.is_empty() { out.push(note("   $watching")) }
     }
@@ -182,11 +184,11 @@ priv fn has_agent_reason(all: Vec<Reason>, agent: str) -> bool {
     false
 }
 
-priv fn agent_detail(all: Vec<Reason>, agent: str, w: World) -> str {
+priv fn agent_detail(st: State, all: Vec<Reason>, agent: str, w: World) -> str {
     let is_t3 = agent == "t3"
-    if is_t3 && waiting_only(w) && has_agent_reason(all, agent) { return " (waiting)" }
+    if is_t3 && waiting_only(st, w) && has_agent_reason(all, agent) { return " (waiting)" }
     if !has_agent_reason(all, agent) { return "" }
-    let state = if is_t3 { w.t3 } else { w.opencode }
+    let state = if is_t3 { eligible(st, w).0 } else { w.opencode }
     match state {
         .Working { threads } => {
             if threads == 0 { "" }
@@ -207,7 +209,7 @@ priv fn agent_item(move title: str, agent: str, enabled: bool, muted: bool) -> I
 }
 
 priv fn agent_row(st: State, set: Settings, w: World, agent: str, all: Vec<Reason>) -> Item {
-    let detail = agent_detail(all, agent, w)
+    let detail = agent_detail(st, all, agent, w)
     if agent == "opencode" {
         agent_item("Keep Awake While OpenCode Works$detail", "opencode", set.opencode, st.opencode_muted)
     } else {

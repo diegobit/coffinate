@@ -41,12 +41,12 @@ pub fn front_app() -> str needs { Kit } {
 pub fn is_hot() -> bool needs { Kit } { Kit.thermal_state(Kit.process_info(Kit.ns_process_info())) >= 2 }
 
 /// A yes-or-no property of the power management root.
-priv fn power_flag(key: str) -> bool needs { Rt, Kit, Sense } {
+priv fn power_flag(key: str) -> Option<bool> needs { Rt, Kit, Sense } {
     let root = Sense.service(0, Sense.matching(std.ffi.cstr_static("IOPMrootDomain")))
-    if root == 0 { return false }
-    let out = false
+    if root == 0 { return .None }
+    let out: Option<bool> = .None
     if Sense.property(root, ns(key), 0, 0) is .Some(v) {
-        out = Kit.integer(v) != 0
+        out = .Some(Kit.integer(v) != 0)
         Rt.release(v)
     }
     let _ = Sense.drop_entry(root)
@@ -54,11 +54,11 @@ priv fn power_flag(key: str) -> bool needs { Rt, Kit, Sense } {
 }
 
 /// Whether something turned all sleep off, as `pmset disablesleep 1` does.
-pub fn sleep_disabled() -> bool needs { Rt, Kit, Sense } { power_flag("SleepDisabled") }
+pub fn sleep_disabled() -> Option<bool> needs { Rt, Kit, Sense } { power_flag("SleepDisabled") }
 
 /// The lid is closed and no external display is in use.
 pub fn lid_shut() -> bool needs { Rt, Kit, Sense } {
-    if !power_flag("AppleClamshellState") { return false }
+    if power_flag("AppleClamshellState") != .Some(true) { return false }
     for d in active_displays() {
         // 'unkn': the stand-in that macOS keeps when no real display is left.
         if Sense.builtin(d) == 0 && Sense.vendor(d) != 0x756E_6B6E { return false }

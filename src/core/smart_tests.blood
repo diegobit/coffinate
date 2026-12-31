@@ -372,3 +372,89 @@ test "Turn Off skips only the selected launch, even when a new job comes earlier
         assert wanted(st, set, w).system == (at != 10170)
     }
 }
+
+test "a muted T3 run never inherits another approval's timer or arms Smart Sleep" {
+    let a = T3Run { id: "A", thread: "one" }
+    let b = T3Run { id: "B", thread: "two", request: "qB", since: 9999 }
+    let st = State {}
+    let set = Settings { sleep_after_work: true, remote_wait: true }
+    let w = World { now: 10000, locked: true, t3: .Working { threads: 1 }, t3_details: .Some(T3Details { runs: [a.clone()] }) }
+    let _ = step(mut st, set, w)
+    turn_off(mut st, w)
+    w.t3_details = .Some(T3Details { runs: [a.clone(), b.clone()] })
+    w.waiting_since = 9999
+    let _ = step(mut st, set, w)
+    assert latest_end(st, set, w, false) == .Some(11799)
+    assert !wanted(st, Settings { remote_wait: false }, w).system
+    w.now = 11799
+    let _ = step(mut st, set, w)
+    assert !wanted(st, set, w).system && st.sleep_plan.due == 0
+    b.request = ""
+    w.waiting_since = 0
+    w.t3 = .Working { threads: 2 }
+    w.t3_details = .Some(T3Details { runs: [a.clone(), b] })
+    let _ = step(mut st, set, w)
+    assert wanted(st, set, w).system
+    w.t3 = .Working { threads: 1 }
+    w.now += 7
+    w.t3_details = .Some(T3Details { runs: [a] })
+    let _ = step(mut st, set, w)
+    assert wanted(st, set, w).system && st.sleep_plan.due == 0
+    assert next_check(st, set, w) == .Some(w.now + MINUTE)
+    w.now += MINUTE
+    assert step(mut st, set, w).is_empty()
+    assert !wanted(st, set, w).system && st.sleep_plan.due == 0
+}
+
+test "Turn Off dismisses the pending request but keeps other work muted across errors" {
+    let a = T3Run { id: "A", thread: "one", request: "qA", since: 9999 }
+    let c = T3Run { id: "C", thread: "two" }
+    let st = State {}
+    let set = Settings { remote_wait: true }
+    let w = World { now: 10000, locked: true, waiting_since: 9999, t3: .Working { threads: 1 }, t3_details: .Some(T3Details { runs: [a.clone(), c.clone()] }) }
+    turn_off(mut st, w)
+    turn_off(mut st, w)
+    let _ = step(mut st, set, w)
+    assert st.muted_runs == ["C"] && st.dismissed_requests == ["qA"]
+    assert !wanted(st, set, w).system
+    w.t3_details = .None
+    for status in [T3.Stopped, T3.Unreadable { why: "busy" }] {
+        w.t3 = status.clone()
+        let _ = step(mut st, set, w)
+        assert st.muted_runs == ["C"] && st.dismissed_requests == ["qA"]
+    }
+    w.t3 = .Working { threads: 2 }
+    w.waiting_since = 0
+    a.request = ""
+    w.t3_details = .Some(T3Details { runs: [a, c] })
+    let _ = step(mut st, set, w)
+    assert eligible(st, w).0 == .Working { threads: 1 }
+    assert st.dismissed_requests.is_empty()
+    w.t3 = .Working { threads: 0 }
+    w.t3_details = .Some(T3Details { paused: ["C"] })
+    let _ = step(mut st, set, w)
+    assert st.muted_runs == ["C"] && st.sleep_plan.due == 0
+    assert latest_end(st, set, w, false) == .Some(w.now + MINUTE)
+    w.t3_details = .Some(T3Details { finished: ["C"] })
+    let _ = step(mut st, set, w)
+    assert st.muted_runs.is_empty()
+}
+
+test "an ambiguous T3 approval stays eligible unless every matching run is muted" {
+    let a = T3Run { id: "A", thread: "one", request: "q", since: 9000 }
+    let b = T3Run { id: "B", thread: "one", request: "q", since: 9000 }
+    let d = T3Details { runs: [a, b] }
+    assert d.activity(["A"], []).1 == 9000
+    assert d.activity(["A", "B"], []).1 == 0
+}
+
+test "undated approval and paused work veto sleep even when a hook just finished" {
+    let set = Settings { sleep_after_work: true }
+    let w = World { now: 10000, locked: true, t3: .Working { threads: 0 } }
+    for details in [T3Details { paused: ["A"] }, T3Details { runs: [T3Run { id: "A", thread: "one", request: "q" }] }] {
+        let st = State { sleep_plan: SleepPlan { hook_finished: true, t3_busy: true, t3_runs: ["A"] } }
+        w.t3_details = .Some(details.clone())
+        let _ = step(mut st, set, w)
+        assert st.sleep_plan.due == 0 && !wanted(st, set, w).system
+    }
+}

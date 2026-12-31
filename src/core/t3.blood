@@ -1,0 +1,77 @@
+/// One row per live run and pending user request. A pending request applies to
+/// the thread, so another run there can still make that request eligible.
+namespace core
+
+@derive(Eq, Show)
+pub struct T3Run {
+    pub id: str
+    pub thread: str
+    pub request: str = ""
+    pub since: i64 = 0
+}
+
+@derive(Eq, Show)
+pub struct T3Details {
+    pub runs: Vec<T3Run> = []
+    pub finished: Vec<str> = []
+    /// A nonterminal pause may have no associated timestamp or runtime request.
+    pub paused: Vec<str> = []
+}
+
+pub fn T3Details.activity(d: T3Details, muted: Vec<str>, dismissed: Vec<str>) -> (T3, i64) {
+    let threads: Vec<str> = []
+    let since: i64 = 0
+    for r in d.runs {
+        if muted.contains(r.id) { continue }
+        if !r.request.is_empty() {
+            if !dismissed.contains(r.request) { since = std.num.max(since, r.since) }
+        } else if !threads.contains(r.thread) { threads.push(r.thread.clone()) }
+    }
+    (.Working { threads: threads.len().to_i64() }, since)
+}
+
+/// Even an undated request or a muted run vetoes forced sleep.
+pub fn t3_waiting_raw(w: World) -> bool {
+    if w.t3_details is .Some(d) { return !d.paused.is_empty() || d.runs.any { r => !r.request.is_empty() } }
+    w.waiting_since > 0
+}
+
+/// The world always retains the unfiltered observations for polling and sleep vetoes.
+pub fn eligible(st: State, w: World) -> (T3, i64) {
+    if w.t3_details is .Some(d) { return d.activity(st.muted_runs, st.dismissed_requests) }
+    (w.t3.clone(), w.waiting_since)
+}
+
+pub fn resume_t3(mut st: State) {
+    st.t3_muted = false
+    st.muted_runs.clear()
+    st.dismissed_requests.clear()
+    st.dismissed_wait = 0
+}
+
+priv fn mute_t3(mut st: State, w: World) {
+    st.t3_busy_at = .None
+    if w.t3_details is .Some(d) {
+        st.dismissed_wait = 0
+        for r in d.runs {
+            if r.request.is_empty() {
+                if !st.muted_runs.contains(r.id) { st.muted_runs.push(r.id.clone()) }
+            } else if !st.dismissed_requests.contains(r.request) {
+                st.dismissed_requests.push(r.request.clone())
+            }
+        }
+        st.t3_muted = !d.runs.is_empty()
+    } else {
+        st.dismissed_wait = w.waiting_since
+        if w.t3 is .Working { threads } { if threads != 0 { st.t3_muted = true } }
+    }
+}
+
+priv fn track_runs(mut st: State, d: T3Details) {
+    st.muted_runs.retain { id => !d.finished.contains(id) }
+    let pending = [r.request.clone() for r in d.runs if !r.request.is_empty()]
+    st.dismissed_requests.retain { id => pending.contains(id) }
+    let (active, since) = d.activity(st.muted_runs, st.dismissed_requests)
+    st.t3_muted = !d.runs.is_empty() && active == .Working { threads: 0 } && since == 0
+        && (!st.dismissed_requests.is_empty() || d.runs.any { r => st.muted_runs.contains(r.id) })
+}
