@@ -76,6 +76,38 @@ menu | grep 'Scheduled run'
 check_wake 0
 echo "ok   late startup with no later task"
 
+# An ordinary T3 thread must not consume the scheduled launch. Only the
+# scheduled message hands off, even if its task row has already disappeared.
+sql "ALTER TABLE orchestration_v2_projection_runs ADD COLUMN requested_at TEXT;
+ALTER TABLE orchestration_v2_projection_runs ADD COLUMN payload_json TEXT;
+DELETE FROM scheduled_tasks;
+INSERT INTO orchestration_v2_projection_runs VALUES('scheduled','running',datetime('now'),json_object('userMessageId','manual'))"
+sleep 5.2
+menu >/dev/null
+./drive.sh cli status --json | jq -e '([.reasons[].kind]|sort) == ["night","t3"]'
+sql "UPDATE orchestration_v2_projection_runs SET payload_json=json_object('userMessageId','scheduled-task-message:example:scheduled')"
+./drive.sh cli status --json | jq -e '[.reasons[].kind] == ["t3"]'
+echo "ok   T3 scheduled start hands off to ordinary tracking"
+
+./drive.sh stop
+sql "DELETE FROM orchestration_v2_projection_runs"
+sqlite3 "$db" "CREATE TABLE automation_runs(thread_id TEXT,created_at INTEGER);
+UPDATE automations SET status='ACTIVE',next_run_at=(unixepoch()-5)*1000 WHERE execution_environment='local';
+INSERT INTO automation_runs VALUES('job',unixepoch()*1000)"
+./drive.sh start COFFINATE_ASSERTIONS="$dir/apps" COFFINATE_TEST_AC=1 COFFINATE_T3="$dir/t3"
+menu | grep 'Scheduled run'
+sqlite3 "$db" "UPDATE automations SET status='PAUSED'"
+menu >/dev/null
+for sid in manual job; do
+  printf '{"hook_event_name":"UserPromptSubmit","session_id":"%s"}' "$sid" |
+    env -u T3CODE_THREAD_ID -u T3_THREAD_ID -u T3_ACP_MCP_NODE ./drive.sh cli hook codex
+  if [[ $sid == manual ]]; then
+    ./drive.sh cli status --json | jq -e '([.reasons[].kind]|sort) == ["hook","night"]'
+  fi
+done
+./drive.sh cli status --json | jq -e '[.reasons[].kind] == ["hook"]'
+echo "ok   only the matching Codex automation hook consumes the launch"
+
 # Zero grace still takes a separate, fresh snapshot after the final hook reply.
 # The dry-run dispatcher logs sleep requests but never calls IOPMSleepSystem.
 ./drive.sh stop
@@ -111,3 +143,34 @@ sleep 1.5
 ./drive.sh cli status >/dev/null
 test "$(grep -c 'action: Action.SleepAfterWork' "$dir/log")" = 1
 echo "ok   one sleep request, nearby job without Night Shift, other app assertion and wake vetoes"
+
+# A locked Mac shows a live countdown. Returning clears it without another menu click.
+./drive.sh stop
+echo '{"sleep_after_work":true,"t3_grace_minutes":1,"lid":false,"opencode":false}' >"$dir/home/settings.json"
+./drive.sh start COFFINATE_TEST_AWAY="$dir/blocker" COFFINATE_T3="$dir/t3" COFFINATE_ASSERTIONS="$dir/apps"
+menu >/dev/null
+turn
+menu | grep -E '^Releasing in [0-9]+s'
+first=$(./drive.sh do "tracking 1" headline)
+sleep 1.4
+second=$(./drive.sh do headline)
+test "$first" != "$second"
+./drive.sh do "desk 1" headline | grep 'Sleeping normally'
+./drive.sh do "tracking 0" >/dev/null
+test "$(./drive.sh held)" = 'held: none'
+turn
+test "$(./drive.sh held)" = 'held: none'
+./drive.sh do "desk 0" >/dev/null
+test "$(./drive.sh held)" = 'held: none'
+echo "ok   countdown ticks while open, return cancels it, no delay at desk or on relock"
+
+# With the normal one-minute preference, T3 should release on the first idle read.
+sql "INSERT INTO orchestration_v2_projection_runs VALUES('local','running',datetime('now'),NULL)"
+./drive.sh stop
+./drive.sh start COFFINATE_TEST_AWAY="$dir/blocker" COFFINATE_T3="$dir/t3" COFFINATE_ASSERTIONS="$dir/apps"
+./drive.sh do "desk 1" menu "tracking 1" | grep 'Awake: T3 Code, 1 thread'
+sql "UPDATE orchestration_v2_projection_runs SET status='completed' WHERE thread_id='local'"
+sleep 6
+./drive.sh do headline "tracking 0" | grep 'Sleeping normally'
+test "$(./drive.sh held)" = 'held: none'
+echo "ok   T3 releases at the desk without waiting out the saved minute"

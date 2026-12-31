@@ -74,6 +74,21 @@ pub fn next_clock(minute: i64, now: i64, offset: i64) -> i64 {
     if today > now { today } else { today + DAY }
 }
 
+/// The first occurrence wins on a repeated hour. A skipped time ends at
+/// the first real minute after the jump.
+pub fn next_local_clock(minute: i64, w: World) -> i64 {
+    let usual = next_clock(minute, w.now, w.offset)
+    let .Some(change) = w.zone_change else { return usual }
+    if change.0 <= w.now || usual < change.0 { return usual }
+    if usual + w.offset < change.0 + change.1 { return change.0 }
+    next_clock(minute, change.0 - 1, change.1)
+}
+
+pub fn local_clock(at: i64, w: World) -> str {
+    if w.zone_change is .Some(change) { if at >= change.0 { return clock(at, change.1) } }
+    clock(at, w.offset)
+}
+
 priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
 
 /// `18:05`, the local time of `at`.

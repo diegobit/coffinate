@@ -17,7 +17,10 @@ test "Night Shift schedules one wake, bridges a short gap and times out a missed
     w.next_job = 17000
     let _ = step(mut st, set, w)
     assert wanted(st, set, w).system && wake_target(set, w) == 16880
-    w.now = 14300
+    w.now = 14059
+    let _ = step(mut st, set, w)
+    assert wanted(st, set, w).system
+    w.now = 14060
     let _ = step(mut st, set, w)
     assert !wanted(st, set, w).system
 }
@@ -113,10 +116,10 @@ test "Unrelated work cannot end overlapping scheduled startup windows" {
     assert st.starting_job == 10010
     w.next_job = 10100
     let _ = step(mut st, set, w)
-    w.now = 10311
+    w.now = 10111
     w.next_job = 0
     let _ = step(mut st, set, w)
-    assert latest_end(st, set, w, false) == .Some(10400)
+    assert latest_end(st, set, w, false) == .Some(10160)
 }
 
 test "Smart Sleep is opt-in and fires once after the last confirmed database completion" {
@@ -135,10 +138,10 @@ test "Smart Sleep is opt-in and fires once after the last confirmed database com
         w.now += 60
         w.opencode = .Working { threads: 0 }
         let _ = step(mut st, set, w)
-        if enabled { assert st.sleep_plan.due == 10420 }
-        w.now = 10419
+        if enabled { assert st.sleep_plan.due == 10180 }
+        w.now = 10179
         assert step(mut st, set, w).is_empty()
-        if enabled { assert wanted(st, set, w).system && next_check(st, set, w) == .Some(10420) }
+        assert wanted(st, set, w).system && next_check(st, set, w) == .Some(10180)
         w.now += 1
         let actions = step(mut st, set, w)
         if enabled { assert actions == [Action.SleepAfterWork] } else { assert actions.is_empty() }
@@ -148,7 +151,7 @@ test "Smart Sleep is opt-in and fires once after the last confirmed database com
 
 test "Smart Sleep declines an unattended stop if activity, another blocker or a job intervenes" {
     let set = Settings { sleep_after_work: true, lid: false }
-    let clear = World { now: 10300, idle: 300, displays_asleep: true, sleep_clear: true }
+    let clear = World { now: 10300, idle: 60, displays_asleep: true, sleep_clear: true }
     let armed = State { sleep_plan: SleepPlan { due: 10300 } }
     for delay in [0i64, 6] {
         let ok = armed.clone()
@@ -162,7 +165,7 @@ test "Smart Sleep declines an unattended stop if activity, another blocker or a 
         let w = clear.clone()
         let prefs = set.clone()
         match reason {
-            0 => w.idle = 299
+            0 => w.idle = 59
             1 => w.displays_asleep = false
             2 => w.sleep_clear = false
             3 => w.next_job = w.now + BRIDGE
@@ -238,5 +241,134 @@ test "Smart Sleep never interprets a lost agent, approval or mute as a completio
         w.t3 = .Working { threads: 0 }
         let _ = step(mut st, set, w)
         assert st.sleep_plan.due == 0
+    }
+}
+
+test "one minute after the last agent, a shut lid releases and sleeps exactly once" {
+    let st = State {}
+    let set = Settings { sleep_after_work: true }
+    let w = World { now: 10000, t3: .Working { threads: 1 } }
+    assert set.t3_grace_minutes == 1
+    assert step(mut st, set, w).is_empty()
+    assert status(st, set, w, []).protection == "soft"
+    w.lid_shut = true
+    assert step(mut st, set, w) == [Action.KeepLidAwake { on: true }]
+    assert status(st, set, w, []).protection == "hard"
+    w.now += 20
+    w.t3 = .Working { threads: 0 }
+    assert step(mut st, set, w).is_empty()
+    w.now += 59
+    w.lid_shut = false
+    assert step(mut st, set, w) == [Action.KeepLidAwake { on: false }]
+    assert status(st, set, w, []).protection == "off" && st.sleep_plan.due == 0
+    w.t3 = .Working { threads: 1 }
+    w.lid_shut = true
+    assert step(mut st, set, w) == [Action.KeepLidAwake { on: true }]
+    w.now += 2
+    assert step(mut st, set, w).is_empty() && st.sleep_plan.due == 0
+    w.t3 = .Working { threads: 0 }
+    assert step(mut st, set, w).is_empty()
+    w.now += 60
+    assert step(mut st, set, w) == [Action.KeepLidAwake { on: false }, Action.SleepNow]
+    assert status(st, set, w, []).protection == "off"
+    assert step(mut st, set, w).is_empty()
+}
+
+test "An unlocked Mac with a lit display releases all agent delays even without recent input" {
+    for delay in [0i64, 1, 5] {
+        let set = Settings { sleep_after_work: true, t3_grace_minutes: delay }
+        let st = State {}
+        let w = World { now: 10000, idle: 900, sleep_clear: true, t3: .Working { threads: 1 }, opencode: .Working { threads: 1 } }
+        let _ = step(mut st, set, w)
+        assert watches(st, set).presence
+        w.now += 5
+        w.t3 = .Working { threads: 0 }
+        let _ = step(mut st, set, w)
+        assert reasons(st, set, w).len() == 1 && reasons(st, set, w)[0].kind == .OpenCode
+        w.opencode = .Working { threads: 0 }
+        let _ = step(mut st, set, w)
+        assert !wanted(st, set, w).system && st.sleep_plan.due == 0
+        for agent in ["claude", "codex"] {
+            agent_hook(mut st, agent, agent, "s", .Start, 42, w.now)
+            let _ = step(mut st, set, w)
+            assert wanted(st, set, w).system
+            agent_hook(mut st, agent, agent, "s", .End { grace: true }, 42, w.now)
+            assert watches(st, set).presence
+            let _ = step(mut st, set, w)
+            assert !wanted(st, set, w).system && st.sleep_plan.due == 0
+        }
+        w.locked = true
+        w.now += 1
+        assert step(mut st, set, w).is_empty() && !wanted(st, set, w).system
+        assert !watches(st, set).presence && next_check(st, set, w).is_none()
+    }
+}
+
+test "Returning cancels both release and sleep for good while preserving another hold" {
+    let set = Settings { sleep_after_work: true, lid: false, t3_grace_minutes: 5 }
+    let st = State {}
+    let w = World { now: 10000, locked: true, displays_asleep: true, sleep_clear: true, idle: 900, t3: .Working { threads: 1 } }
+    agent_hook(mut st, "codex", "Codex", "s", .Start, 42, w.now)
+    let _ = step(mut st, set, w)
+    w.t3 = .Working { threads: 0 }
+    let _ = step(mut st, set, w)
+    assert headline(st, set, w) == "Awake: Codex"
+    w.now += 10
+    agent_hook(mut st, "codex", "Codex", "s", .End { grace: true }, 42, w.now)
+    let _ = step(mut st, set, w)
+    assert st.sleep_plan.due == 10310
+    w.now += 18
+    w.displays_asleep = false
+    let _ = step(mut st, set, w)
+    assert headline(st, set, w) == "Releasing in 4m 42s"
+    hold(mut st, Hold { name: "build" })
+    assert headline(st, set, w) == "Awake: build"
+    w.locked = false
+    assert step(mut st, set, w).is_empty()
+    assert st.sleep_plan.due == 0 && reasons(st, set, w).len() == 1
+    assert release(mut st, "build")
+    w.locked = true
+    let _ = step(mut st, set, w)
+    assert !wanted(st, set, w).system
+    w.now = 10310
+    assert step(mut st, set, w).is_empty()
+}
+
+test "Night Shift hands a confirmed run to the agent without a second hold" {
+    for delay in [0i64, 1, 5] {
+        let st = State {}
+        let set = Settings { night_shift: true, t3_grace_minutes: delay }
+        let w = World { now: 10000, next_job: 10120, lid_shut: true }
+        assert step(mut st, set, w) == [Action.KeepLidAwake { on: true }]
+        w.now = 10124
+        w.next_job = 0
+        w.t3 = .Working { threads: 1 }
+        w.launched_job = 10120
+        assert step(mut st, set, w).is_empty()
+        assert st.starting_job == 0
+        assert reasons(st, set, w).len() == 1 && reasons(st, set, w)[0].kind == .T3
+        w.now += 5
+        w.launched_job = 0
+        w.t3 = .Working { threads: 0 }
+        if delay > 0 {
+            assert step(mut st, set, w).is_empty()
+            assert latest_end(st, set, w, false) == .Some(w.now + delay * MINUTE)
+            w.now += delay * MINUTE
+        }
+        assert step(mut st, set, w) == [Action.KeepLidAwake { on: false }, Action.SleepNow]
+    }
+}
+
+test "Turn Off skips only the selected launch, even when a new job comes earlier" {
+    let st = State {}
+    let set = Settings { night_shift: true }
+    let w = World { now: 10000, next_job: 10170 }
+    let _ = step(mut st, set, w)
+    turn_off(mut st, w)
+    w.now += 5
+    for at in [10100i64, 10170, 10180] {
+        w.next_job = at
+        let _ = step(mut st, set, w)
+        assert wanted(st, set, w).system == (at != 10170)
     }
 }

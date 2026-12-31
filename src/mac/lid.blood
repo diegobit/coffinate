@@ -74,6 +74,7 @@ priv fn Lid.post_guard(l: Lid) -> bool needs { Proc, Me, std.sys.Clock, std.sys.
 
 /// Puts the Mac to sleep if its lid is closed: macOS decides that only when the lid moves.
 pub fn Lid.sleep_if_shut(l: Lid) needs { Rt, Kit, Sense, Act, std.sys.Process } {
+    if l.sleep_off() { return }
     if !l.fake.is_empty() {
         let _ = run([l.fake.clone(), "sleep"])
     } else if lid_shut() {

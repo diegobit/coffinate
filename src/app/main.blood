@@ -26,7 +26,7 @@ priv fn answer(h: u64, a: Ask) needs { Mac } {
             let .Some(text) = mac.ask_text("Keep awake until when?", detail, "Keep Awake", core.clock(now() + core.HOUR, mac.zone_offset())) else { return }
             let minute = core.parse_clock(text) ?? -1
             if minute < 0 { return mac.warn("“$text” isn't a time", detail) }
-            deliver(h, .Start { until: .At { time: core.next_clock(minute, now(), mac.zone_offset()) } })
+            deliver(h, .Start { until: .At { time: core.next_local_clock(minute, core.World { now: now(), offset: mac.zone_offset(), zone_change: mac.zone_change() }) } })
         }
         .App => {
             let apps = mac.running_apps(true)
@@ -218,6 +218,9 @@ pub fn on_note(this: mac.Obj, cmd: mac.Sel, note: Option<mac.Obj>) {
             "NSWorkspaceWillSleepNotification" => .ForcedSleep
             "NSWorkspaceDidWakeNotification" | "NSSystemClockDidChangeNotification" => .ResetSleep
             "NSWorkspaceSessionDidResignActiveNotification" => .UserSwitched
+            "NSWorkspaceDidLaunchApplicationNotification" => .AppLaunched
+            "NSMenuDidBeginTrackingNotification" => .MenuTracking { open: true }
+            "NSMenuDidEndTrackingNotification" => .MenuTracking { open: false }
             "NSApplicationWillTerminateNotification" => .Quitting
             _ => .Tick
         })
@@ -243,6 +246,12 @@ pub fn on_t3(context: Option<std.ffi.Ptr<u8>>) {
 @c_fn("coffinate_opencode")
 pub fn on_opencode(context: Option<std.ffi.Ptr<u8>>) {
     provide { std.Unsafe, Mac } { if context is .Some(p) { deliver(p.raw(), .OpenCodeWrote) } }
+}
+
+@c_fn("coffinate_lid")
+pub fn on_lid(context: Option<std.ffi.Ptr<u8>>, service: u32, message: u32, argument: u64) {
+    // Reread the sensor on the main queue. A queued event can already be stale.
+    if message == mac.CLAMSHELL_CHANGED { on_tick_c(context) }
 }
 
 @c_fn("coffinate_usb")
@@ -320,6 +329,7 @@ pub extern service Callbacks {
     @c_symbol("coffinate_knock") fn knock() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
     @c_symbol("coffinate_t3") fn t3() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
     @c_symbol("coffinate_opencode") fn opencode() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>) -> ()>
+    @c_symbol("coffinate_lid") fn lid() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, u32, u32, u64) -> ()>
     @c_symbol("coffinate_usb") fn usb() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, u32) -> ()>
     @c_symbol("coffinate_audio") fn audio() -> std.ffi.CFn<fn(std.ffi.Ptr<u64>, u32, u64) -> ()>
     @c_symbol("coffinate_wifi") fn wifi() -> std.ffi.CFn<fn(u64, u64, Option<std.ffi.Ptr<u8>>) -> ()>
@@ -413,10 +423,16 @@ priv fn run_app() -> u8 needs { std.Unsafe, Mac } {
         mac.Power.add_source(mac.Power.main_loop(), source, mac.ns("kCFRunLoopCommonModes"))
     }
     let workspace = mac.Kit.workspace_center(mac.Kit.shared_workspace(mac.Kit.ns_workspace()))
-    for name in ["NSWorkspaceWillSleepNotification", "NSWorkspaceDidWakeNotification", "NSWorkspaceSessionDidResignActiveNotification"] {
+    for name in ["NSWorkspaceWillSleepNotification", "NSWorkspaceDidWakeNotification", "NSWorkspaceSessionDidResignActiveNotification", "NSWorkspaceScreensDidSleepNotification", "NSWorkspaceScreensDidWakeNotification"] {
         mac.Kit.observe(workspace, target, mac.Rt.sel(c"note:"), mac.ns(name), .None)
     }
     let center = mac.Kit.default_center(mac.Kit.ns_notification_center())
+    for name in ["NSMenuDidBeginTrackingNotification", "NSMenuDidEndTrackingNotification"] {
+        mac.Kit.observe(center, target, mac.Rt.sel(c"note:"), mac.ns(name), .Some(menu))
+    }
+    // Unlocking an already lit display need not send a display wake.
+    let distributed = mac.Kit.default_center(mac.Kit.ns_distributed_center())
+    mac.Kit.observe(distributed, target, mac.Rt.sel(c"note:"), mac.ns("com.apple.screenIsUnlocked"), .None)
     for name in ["NSSystemClockDidChangeNotification", "NSSystemTimeZoneDidChangeNotification", "NSApplicationWillTerminateNotification"] {
         mac.Kit.observe(center, target, mac.Rt.sel(c"note:"), mac.ns(name), .None)
     }
@@ -427,10 +443,11 @@ priv fn run_app() -> u8 needs { std.Unsafe, Mac } {
     0
 }
 
-priv fn with_me(h: u64) {
+priv fn with_me(h: u64) needs { Mac } {
     let .Claimed { value } = std.hot.try_box_claim<App>(h) else { return }
     let app = value
     app.me = h
+    app.lid_observer = mac.watch_lid(Callbacks.lid(), h)
     std.hot.box_put<App>(h, move app)
 }
 

@@ -5,12 +5,13 @@ cd "$(dirname "$0")"
 app=${1:-build/Coffinate.app}
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 # Beside, then moved over: a running copy keeps the file it started from.
-blood build coffinate.main --release -o "$app/Contents/coffinate.new"
+MACOSX_DEPLOYMENT_TARGET=$(plutil -extract LSMinimumSystemVersion raw app/Info.plist)
+export MACOSX_DEPLOYMENT_TARGET
+blood build coffinate.main --release --target macos-arm64 -o "$app/Contents/coffinate.new"
 mv "$app/Contents/coffinate.new" "$app/Contents/MacOS/coffinate"
 cp app/Info.plist "$app/Contents/Info.plist"
 cp LICENSE lid/*.sh app/Coffinate.sdef app/Coffinate.icns app/sounds/*.wav "$app/Contents/Resources/"
-export MACOSX_DEPLOYMENT_TARGET=14.0
-swiftc -O app/hooks.swift -o "$app/Contents/MacOS/coffinate-hooks"
+swiftc -target "arm64-apple-macosx$MACOSX_DEPLOYMENT_TARGET" -O app/hooks.swift -o "$app/Contents/MacOS/coffinate-hooks"
 clang -Os -Wall -Werror lid/wake.c -framework IOKit -framework CoreFoundation -o "$app/Contents/MacOS/coffinate-wake"
 sign=(--force --sign "${COFFINATE_SIGN_IDENTITY:--}")
 if [[ -n ${COFFINATE_SIGN_IDENTITY:-} ]]; then sign+=(--options runtime --timestamp); fi

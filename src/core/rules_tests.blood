@@ -30,7 +30,7 @@ test "the default session is two hours with the display on" {
     start_default(mut st, set, w)
     assert wanted(st, set, w) == Wanted { system: true, display: true }
     w.now = NOW + 2 * HOUR - 1
-    assert step(mut st, set, w) == [Action.KeepLidAwake { on: true }]
+    assert step(mut st, set, w).is_empty()
     assert awake(st, set, w)
     w.now = NOW + 2 * HOUR
     assert ended(step(mut st, set, w)) == "Time is up."
@@ -168,7 +168,7 @@ test "turning off ends holds too" {
     assert !awake(st, set, w)
 }
 
-test "T3 Code keeps the Mac awake while threads run, plus a margin" {
+test "T3 Code keeps the Mac awake after work while locked" {
     let st = State {}
     let set = Settings {}
     let w = plugged()
@@ -180,12 +180,14 @@ test "T3 Code keeps the Mac awake while threads run, plus a margin" {
     let _ = step(mut st, set, w)
     assert reasons(st, set, w)[0].name == "T3 Code, 2 threads"
     assert !wanted(st, set, w).display
+    w.locked = true
     w.t3 = .Working { threads: 0 }
-    w.now = NOW + 299
+    let _ = step(mut st, set, w)
+    w.now = NOW + 59
     let _ = step(mut st, set, w)
     assert awake(st, set, w)
-    assert next_check(st, set, w) == .Some(NOW + 300)
-    w.now = NOW + 300
+    assert next_check(st, set, w) == .Some(NOW + 60)
+    w.now = NOW + 60
     let _ = step(mut st, set, w)
     assert !awake(st, set, w)
 }
@@ -471,9 +473,10 @@ test "the closed lid follows the session and puts the Mac to sleep at its end" {
     let w = plugged()
     assert step(mut st, set, w).is_empty()
     start(mut st, set, w, .At { time: NOW + HOUR })
-    assert step(mut st, set, w) == [Action.KeepLidAwake { on: true }]
     assert step(mut st, set, w).is_empty()
     w.lid_shut = true
+    assert step(mut st, set, w) == [Action.KeepLidAwake { on: true }]
+    assert step(mut st, set, w).is_empty()
     w.now = NOW + HOUR
     let actions = step(mut st, set, w)
     assert actions.len() == 3
@@ -483,7 +486,7 @@ test "the closed lid follows the session and puts the Mac to sleep at its end" {
     start(mut st, set, w, .Forever)
     let _ = step(mut st, set, w)
     turn_off(mut st, w)
-    assert step(mut st, set, w) == [Action.KeepLidAwake { on: false }]
+    assert step(mut st, set, w).is_empty()
 }
 
 test "heat or a battery under 20% ends the closed lid, not the session" {
@@ -491,8 +494,8 @@ test "heat or a battery under 20% ends the closed lid, not the session" {
     let set = Settings { t3: false, lid: true }
     let w = on_battery(20)
     start(mut st, set, w, .Forever)
-    assert step(mut st, set, w) == [Action.KeepLidAwake { on: true }]
     w.lid_shut = true
+    assert step(mut st, set, w) == [Action.KeepLidAwake { on: true }]
     w.battery = .Some(19)
     assert step(mut st, set, w) == [Action.KeepLidAwake { on: false }, Action.SleepNow]
     assert awake(st, set, w)
@@ -504,6 +507,8 @@ test "heat or a battery under 20% ends the closed lid, not the session" {
     w.hot = false
     assert step(mut st, set, w).is_empty()
     w.lid_shut = false
+    assert step(mut st, set, w).is_empty()
+    w.lid_shut = true
     assert step(mut st, set, w) == [Action.KeepLidAwake { on: true }]
 }
 
@@ -549,15 +554,15 @@ test "a clock set back doesn't freeze the idle count" {
 test "T3 Code is read again only when something can have changed" {
     let quiet = T3.Working { threads: 0 }
     assert t3_due(quiet, 1000, false, true) == .None
-    assert t3_due(quiet, 1000, true, false) == .Some(1020)
+    assert t3_due(quiet, 1000, true, false) == .Some(1002)
     assert t3_due(quiet, 1000, false, false) == .Some(1060)
-    assert t3_due(.Working { threads: 1 }, 1000, false, false) == .Some(1060)
+    assert t3_due(.Working { threads: 1 }, 1000, false, false) == .Some(1005)
     assert t3_due(.Stopped, 1000, false, false) == .Some(1300)
     assert t3_due(.Unreadable { why: "x" }, 1000, false, false) == .Some(1300)
-    assert t3_due(.Absent, 1000, false, false) == .None
+    assert t3_due(.Absent, 1000, false, false) == .Some(1060)
 }
 
-test "OpenCode keeps the Mac awake while sessions run, plus a margin, and mutes on Turn Off" {
+test "OpenCode delays release with sleeping displays and mutes on Turn Off" {
     let st = State {}
     let set = Settings { t3: false }
     let w = plugged()
@@ -565,14 +570,16 @@ test "OpenCode keeps the Mac awake while sessions run, plus a margin, and mutes 
     let _ = step(mut st, set, w)
     assert reasons(st, set, w)[0].name == "OpenCode, 2 sessions"
     assert !wanted(st, set, w).display
+    w.displays_asleep = true
     w.opencode = .Working { threads: 0 }
-    w.now = NOW + 299
+    let _ = step(mut st, set, w)
+    w.now = NOW + 59
     let _ = step(mut st, set, w)
     assert awake(st, set, w)
-    assert reasons(st, set, w)[0].name == "OpenCode just finished"
-    assert reasons(st, set, w)[0].until == .Some(NOW + 300)
-    assert next_check(st, set, w) == .Some(NOW + 300)
-    w.now = NOW + 300
+    assert headline(st, set, w) == "Releasing in 1s"
+    assert reasons(st, set, w)[0].until == .Some(NOW + 60)
+    assert next_check(st, set, w) == .Some(NOW + 60)
+    w.now = NOW + 60
     let _ = step(mut st, set, w)
     assert !awake(st, set, w)
     assert next_check(st, set, w).is_none()
@@ -635,13 +642,14 @@ test "CLI agent hooks handle concurrent sessions, permission pause/resume, grace
     agent_hook(mut st, "claude", "Claude Code", "s2", .Start, 100, w.now + 20)
     let _ = step(mut st, set, w)
     assert awake(st, set, w)
-    // Stop gives 5-minute grace with explicit `until`.
+    // Stop while locked gives one minute of grace with explicit `until`.
+    w.locked = true
     w.now = NOW + 30
     agent_hook(mut st, "claude", "Claude Code", "s2", .End { grace: true }, 100, w.now)
     let _ = step(mut st, set, w)
-    assert awake(st, set, w) && reasons(st, set, w)[0].name == "Claude Code just finished"
-    assert reasons(st, set, w)[0].until == .Some(NOW + 330)
-    w.now = NOW + 330
+    assert awake(st, set, w) && headline(st, set, w) == "Releasing in 60s"
+    assert reasons(st, set, w)[0].until == .Some(NOW + 90)
+    w.now = NOW + 90
     let _ = step(mut st, set, w)
     assert !awake(st, set, w) && next_check(st, set, w).is_none()
     // Crash drops by PID.
@@ -649,4 +657,18 @@ test "CLI agent hooks handle concurrent sessions, permission pause/resume, grace
     agent_exited(mut st, 200)
     let _ = step(mut st, set, w)
     assert !awake(st, set, w)
+}
+
+test "CPU triggers always release when load falls to zero" {
+    for percent in [1i64, 5, 6, 50] {
+        let st = State {}
+        let set = one(.Cpu { percent })
+        let w = plugged()
+        w.cpu = percent
+        let _ = step(mut st, set, w)
+        assert awake(st, set, w)
+        w.cpu = 0
+        let _ = step(mut st, set, w)
+        assert !awake(st, set, w)
+    }
 }

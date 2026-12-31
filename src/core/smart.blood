@@ -3,7 +3,7 @@ namespace core
 
 pub const WAKE_LEAD: i64 = 2 * MINUTE
 pub const BRIDGE: i64 = 3 * MINUTE
-pub const START_TIMEOUT: i64 = 5 * MINUTE
+pub const START_TIMEOUT: i64 = MINUTE
 pub const ANSWER_TIMEOUT: i64 = 30 * MINUTE
 
 pub fn waiting_only(w: World) -> bool { w.waiting_since > 0 && w.t3 == .Working { threads: 0 } }
@@ -20,11 +20,14 @@ pub fn step_smart(mut st: State, set: Settings, w: World) {
     if waiting_only(w) { st.t3_busy_at = .None }
     if w.waiting_since == 0 { st.dismissed_wait = 0 }
     if !night_allowed(set, w) { st.starting_job = 0; st.recent_job = 0; return }
-    // Activity counts cannot identify a scheduled turn. Keep the bounded
-    // startup window even if an unrelated agent starts and stops in it.
+    // Keep an absolute launch deadline. A different agent can start or
+    // finish in the meantime, and must never extend or cancel this deadline.
     if st.starting_job <= w.now { st.recent_job = std.num.max(st.recent_job, st.starting_job) }
     st.recent_job = std.num.max(st.recent_job, w.recent_job)
     if st.recent_job + START_TIMEOUT <= w.now || st.recent_job > w.now { st.recent_job = 0 }
+    // A confirmed start transfers ownership to the ordinary agent rules.
+    // If metadata is missing, the fixed deadline still bounds the wait.
+    if st.recent_job == w.launched_job { st.recent_job = 0 }
     // A future start can be cancelled without losing an earlier window.
     st.starting_job = st.recent_job
     if w.next_job > 0 && w.next_job <= w.now + BRIDGE && w.next_job + START_TIMEOUT > w.now {
@@ -33,18 +36,18 @@ pub fn step_smart(mut st: State, set: Settings, w: World) {
 }
 
 pub fn smart_reasons(mut out: Vec<Reason>, st: State, set: Settings, w: World) {
-    if night_allowed(set, w) && st.starting_job > 0 && st.starting_job > st.skipped_job && w.now < st.starting_job + START_TIMEOUT {
-        out.push(Reason { kind: .Night, name: "Scheduled run at ${clock(st.starting_job, w.offset)}", until: .Some(st.starting_job + START_TIMEOUT), display: false })
+    if night_allowed(set, w) && st.starting_job > 0 && st.starting_job != st.skipped_job && w.now < st.starting_job + START_TIMEOUT {
+        out.push(Reason { kind: .Night, name: "Scheduled run at ${local_clock(st.starting_job, w)}", until: .Some(st.starting_job + START_TIMEOUT), display: false })
     }
     if !set.remote_wait || w.hot { return }
     let end = w.waiting_since + ANSWER_TIMEOUT
     if set.t3 && waiting_only(w) && w.waiting_since > st.dismissed_wait && end > w.now {
-        out.push(Reason { kind: .T3, name: "T3 Code waiting until ${clock(end, w.offset)}", until: .Some(end), display: false })
+        out.push(Reason { kind: .T3, name: "T3 Code waiting until ${local_clock(end, w)}", until: .Some(end), display: false })
     }
     for t in st.agents {
         let until = std.num.min(t.until, t.paused_at + ANSWER_TIMEOUT)
         if t.paused && !t.muted && until > w.now {
-            out.push(Reason { kind: .Hook, name: "${t.label} waiting until ${clock(until, w.offset)}", until: .Some(until), display: false })
+            out.push(Reason { kind: .Hook, name: "${t.label} waiting until ${local_clock(until, w)}", until: .Some(until), display: false })
         }
     }
 }
@@ -77,15 +80,23 @@ pub struct SleepPlan {
 pub fn sleep_due(st: State, now: i64) -> bool { st.sleep_plan.due > 0 && now >= st.sleep_plan.due }
 
 pub fn step_after_work(mut st: State, set: Settings, w: World) -> bool {
-    if !set.sleep_after_work || held_back(set, w).is_some() {
+    let away = w.lid_shut || w.locked || w.displays_asleep
+    // Discard the delay permanently on return. Locking again is not a new finish.
+    let cutoff = w.now - set.t3_grace_minutes * MINUTE
+    if st.t3_busy_at is .Some(at) { if !away || at <= cutoff { st.t3_busy_at = .None } }
+    if st.opencode_busy_at is .Some(at) { if !away || at <= cutoff { st.opencode_busy_at = .None } }
+    if !away { st.agent_grace.clear() }
+    if held_back(set, w).is_some() {
         st.sleep_plan = SleepPlan {}
         return false
     }
     let t3_done = st.sleep_plan.t3_busy && set.t3 && w.t3 == .Working { threads: 0 } && w.waiting_since == 0
     let oc_done = st.sleep_plan.opencode_busy && set.opencode && w.opencode == .Working { threads: 0 }
     // Count the full grace from confirmed completion, even after a long polling interval.
-    if t3_done { st.t3_busy_at = .Some(w.now) }
-    if oc_done { st.opencode_busy_at = .Some(w.now) }
+    if away && set.t3_grace_minutes > 0 {
+        if t3_done { st.t3_busy_at = .Some(w.now) }
+        if oc_done { st.opencode_busy_at = .Some(w.now) }
+    }
     let finished = t3_done || oc_done || st.sleep_plan.hook_finished
     st.sleep_plan.hook_finished = false
     // A fallback assertion (-1) can veto sleep, but only confirmed work can arm it.
@@ -93,7 +104,7 @@ pub fn step_after_work(mut st: State, set: Settings, w: World) -> bool {
     let oc = match w.opencode { .Working { threads } => threads, _ => 0 }
     st.sleep_plan.t3_busy = set.t3 && !st.t3_muted && t3 > 0
     st.sleep_plan.opencode_busy = set.opencode && !st.opencode_muted && oc > 0
-    if t3 != 0 || oc != 0 || w.t3 is .Unreadable { .. } || w.opencode is .Unreadable { .. }
+    if !away || !set.sleep_after_work || t3 != 0 || oc != 0 || w.t3 is .Unreadable { .. } || w.opencode is .Unreadable { .. }
         || w.waiting_since > 0 || !st.agents.is_empty() {
         st.sleep_plan.due = 0
         return false

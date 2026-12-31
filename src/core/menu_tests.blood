@@ -58,8 +58,8 @@ test "the menu during a session shows its end and offers more time" {
     let w = World { now: 1798660800, offset: 3600 }
     start_default(mut st, set, w)
     let items = menu(st, set, w, Extras { problems: ["no luck"] })
-    assert titles(items) == "Awake for 2 h, until 23:00|⚠︎ no luck|-|Keep Awake for 2 h|Keep Awake While OpenCode Works|-|Keep Awake|Extend by|Turn Off|-|Quick Settings|Settings…|-|Quit Coffinate"
-    assert items[3].on && items[3].choice == .Some(.EndSession)
+    assert titles(items) == "Awake for 2 h, until 23:00|   Soft · Preventing idle sleep|⚠︎ no luck|-|Keep Awake for 2 h|Keep Awake While OpenCode Works|-|Keep Awake|Extend by|Turn Off|-|Quick Settings|Settings…|-|Quit Coffinate"
+    assert items[4].on && items[4].choice == .Some(.EndSession)
     assert bar_title(st, set, w) == ""
     assert bar_title(st, Settings { show_time: true }, w) == "2:00"
 }
@@ -134,4 +134,13 @@ test "a Quick Settings toggle carries a semantic preference edit" {
     assert found.len() == 1
     assert !found[0].on
     assert found[0].choice == .Some(.Edit { pref: .DisplaySleep { on: true } })
+}
+
+test "a process and a named hold do not share a release action" {
+    let st = State {}
+    hold(mut st, Hold { name: "build", conn: 123 })
+    hold(mut st, Hold { name: "build" })
+    let items = menu(st, Settings {}, World {}, Extras {})
+    assert titles(items).contains("Command: build (PID 123)|Hold: build")
+    assert [i.clone() for i in items if i.choice == .Some(.ReleaseHold { name: "build" })].len() == 1
 }

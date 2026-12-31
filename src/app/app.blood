@@ -15,6 +15,8 @@ pub struct App {
     target: mac.Obj
     item: mac.Obj
     menu: mac.Obj
+    tracking_menu: bool = false
+    showing_countdown: bool = false
     open_icon: mac.Obj
     closed_icon: mac.Obj
     /// What the menu bar shows: the open coffin or not, and the text.
@@ -22,6 +24,7 @@ pub struct App {
     choices: Vec<core.Choice> = []
     system: Option<mac.Assertion> = .None
     display: Option<mac.Assertion> = .None
+    power_problem: str = ""
     timer: Option<(mac.Obj, i64)> = .None
     key: Option<mac.Obj> = .None
     /// The handle of the app's own box, for callbacks.
@@ -57,6 +60,7 @@ pub struct App {
     /// Test override for OpenCode Desktop assertion fallback; empty in normal use.
     assertions_fake: str = ""
     lid: mac.Lid
+    lid_observer: bool = false
     lid_problem: str = ""
     act_problem: str = ""
     wifi_problem: str = ""
@@ -99,6 +103,8 @@ pub enum Event {
     SetupDone { night: bool, installed: bool }
     HookUpdated { note: str }
     MenuOpens
+    MenuTracking { open: bool }
+    AppLaunched
     /// T3 Code wrote to its database.
     T3Wrote
     /// OpenCode wrote to its database.
@@ -127,6 +133,10 @@ pub enum Ask { Length, Clock, App, File, Drive, HotKey, LidSetup, NightSetup, To
 pub layer Mac = { mac.Rt, mac.Kit, mac.Power, mac.Carbon, mac.Dispatch, mac.Sock, mac.Proc, mac.Sqlite, mac.Sense, mac.Act, mac.Devices, mac.Notices, mac.Disk, mac.Me, Callbacks, std.sys.SystemFs, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.Clock.Live, std.sys.SystemStdio }
 
 priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
+    if e is .AppLaunched {
+        if app.w.t3 is .Absent | .Stopped | .Unreadable { .. } { app.t3_read_at = 0 }
+        if app.w.opencode is .Absent | .Stopped | .Unreadable { .. } { app.opencode_read_at = 0 }
+    }
     if e is .ForcedSleep | .ResetSleep | .UserSwitched {
         app.st.sleep_plan = core.SleepPlan {}
         app.t3_read_at = 0
@@ -147,7 +157,7 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
     let played = false
     let manual = e is .HotKey | .RightClick | .Start { .. }
     match move e {
-        .Tick | .T3Wrote | .OpenCodeWrote | .SettingsFocus | .ResetSleep => {}
+        .Tick | .AppLaunched | .T3Wrote | .OpenCodeWrote | .SettingsFocus | .ResetSleep => {}
         .Pick { index } => {
             if app.choices.get_cloned(index) is .Some(c) {
                 manual = c is .StartDefault | .Start { .. } | .EndSession | .TurnOff | .MuteTrigger { .. }
@@ -187,6 +197,7 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
             fill(mut app)
             return .None
         }
+        .MenuTracking { open } => app.tracking_menu = open
         .Knock => {
             serve(mut app)
             return .None
@@ -338,6 +349,7 @@ pub fn script(mut app: App, name: str, for_: Option<str>) -> core.Said needs { M
     let said = core.run_script(mut app.st, mut set, app.w, name, for_)
     if set != app.set { change(mut app, move set) }
     refresh(mut app, false, name == "start session" || name == "end session")
+    if name == "awake" { return .Truth { is: app.system.is_some() || (app.st.lid && app.lid.marked()) } }
     said
 }
 
@@ -348,22 +360,30 @@ priv fn serve(mut app: App) needs { Mac } {
     // The command writes as soon as it connects. Whoever doesn't can't hold up the menu for long.
     if mac.read_line(fd, 200) is .Some(line) {
         let manual = false
+        let query = false
         let reply = try {
             let request = std.json.decode<core.Request>(line)?
+            query = request is .Status
             manual = request is .On { .. } | .Off | .Hold { .. } | .Release { .. } | .Run { .. }
             let pid: i64 = match request {
                 .Run { pid, .. } => pid
                 .AgentHook { pid, .. } => pid
                 _ => 0
             }
-            let answer = core.obey(mut app.st, app.set, app.w, move request, problems(app))
+            let answer = if query { core.Reply { ok: true } }
+                else { core.obey(mut app.st, app.set, app.w, move request, problems(app)) }
             if pid > 1 { follow(mut app, pid.to_u64()) }
             answer
         } catch { _ => core.Reply { text: "Coffinate doesn't know that command; are the app and the command the same version?" } }
         // The assertion exists before the command hears that it does.
         refresh(mut app, false, manual)
-        reply.status = core.status(app.st, app.set, app.w, problems(app))
-        reply.status.lid = app.st.lid && app.lid.marked()
+        let actual = reported_state(app)
+        reply.status = core.status(actual, app.set, app.w, problems(app))
+        if query || (reply.ok && !app.power_problem.is_empty()) {
+            reply.text = core.summary(actual, app.set, app.w, problems(app))
+            if !query && !reply.status.awake { reply.ok = false }
+            if reply.status.awake { reply.text = "${reply.text}\n  ${core.protection_label(actual.lid)}" }
+        }
         mac.send_line(fd, std.json.encode(reply))
     }
     let _ = mac.Sock.close(fd)
@@ -423,8 +443,16 @@ priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
     let supply = mac.supply()
     let watch = core.watches(app.st, app.set)
     let checking = app.set.sleep_after_work && core.sleep_due(app.st, now)
-    if checking {
-        // Never decide to sleep from cached agent counts, even inside the debounce window.
+    let lid_shut = if app.dry && !app.lid.fake.is_empty() {
+        std.sys.Fs.exists(std.path.join(app.home, "test-lid-closed")) ?? false
+    } else { (watch.lid || watch.presence || checking || app.st.lid) && mac.lid_shut() }
+    let closing = lid_shut && !app.w.lid_shut
+    // On closure a new agent may still be inside the debounce window. Also
+    // recheck before dropping the last closed-lid hold, even without Smart Sleep.
+    let ending = app.st.lid && (match core.latest_end(app.st, app.set, app.w, false) {
+        .Some(at) => now >= at, .None => false
+    })
+    if checking || closing || ending {
         app.t3_read_at = 0
         app.opencode_read_at = 0
     }
@@ -436,7 +464,7 @@ priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
         app.t3_read_at = 0
         app.t3_wrote = false
     }
-    read_jobs(mut app, now, checking || fresh || app.t3_read_at == now)
+    read_jobs(mut app, now, checking || closing || ending || fresh || app.t3_read_at == now)
     let opencode_fallback_poll = false
     if watch.opencode {
         let (running_ai, asserting_ai): (Vec<str>, Vec<str>) = mac.app_assertions([mac.OPENCODE_APP.clone()], app.assertions_fake)
@@ -478,12 +506,14 @@ priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
         audio: if watch.audio { mac.audio_output() } else { "" }
         volumes: if watch.volumes { mac.volumes() } else { [] }
         offset: mac.zone_offset()
+        zone_change: mac.zone_change()
         battery: supply.battery
         plugged: supply.plugged || (app.dry && std.sys.Env.var("COFFINATE_TEST_AC") == .Some("1"))
         idle: if watch.idle || checking { mac.idle_seconds() } else { 0 }
         waiting_since: if watch.t3 { app.w.waiting_since } else { 0 }
         next_job: app.next_job
         recent_job: app.recent_job
+        launched_job: launched_job(app, now)
         scheduled_wake: std.num.max(0, app.wake_at)
         t3: if watch.t3 { app.w.t3.clone() } else { .Absent }
         t3_due: if watch.t3 { t3_due(app) } else { Option<i64>.None }
@@ -492,12 +522,12 @@ priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
         opencode_fallback_poll
         apps: if watch.apps { [a.id.clone() for a in mac.running_apps(false)] } else { [] }
         front: if watch.front { mac.front_app() } else { "" }
-        locked: (watch.idle || checking) && mac.screen_locked()
-        displays_asleep: checking && mac.displays_asleep()
+        locked: (watch.idle || watch.presence || checking) && mac.screen_locked()
+        displays_asleep: (watch.presence || checking) && mac.displays_asleep()
         sleep_clear: checking && app.jobs_problem.is_empty() && app.wake_problem.is_empty()
             && mac.on_console() && mac.sleep_unblocked()
         hot: watch.lid && mac.is_hot()
-        lid_shut: (watch.lid || checking) && mac.lid_shut()
+        lid_shut
         file: watched_file(app.st)
     }
 }
@@ -528,7 +558,7 @@ priv fn listen(mut app: App) needs { Mac } {
     hear(app, space, had.apps, want.apps, ["NSWorkspaceDidLaunchApplicationNotification", "NSWorkspaceDidTerminateApplicationNotification"])
     hear(app, space, had.front, want.front, ["NSWorkspaceDidActivateApplicationNotification"])
     hear(app, center, had.lid, want.lid, ["NSProcessInfoThermalStateDidChangeNotification"])
-    hear(app, center, had.displays, want.displays, ["NSApplicationDidChangeScreenParametersNotification"])
+    hear(app, center, had.displays || had.lid, want.displays || want.lid, ["NSApplicationDidChangeScreenParametersNotification"])
     hear(app, space, had.volumes, want.volumes, ["NSWorkspaceDidMountNotification", "NSWorkspaceDidUnmountNotification", "NSWorkspaceDidRenameVolumeNotification"])
     app.heard = want
     if want.usb && !app.wired.usb { mac.watch_usb(Callbacks.usb(), app.me) }
@@ -605,15 +635,33 @@ priv fn refresh(mut app: App, already_played: bool, manual: bool) needs { Mac } 
     let actions = core.step(mut app.st, app.set, app.w)
     reconcile_wake(mut app, core.wake_target(app.set, app.w))
     let want = core.wanted(app.st, app.set, app.w)
-    let flipped = if app.shown is .Some(before) { before.0 != want.system } else { false }
     app.system = keep(app.system, want.system, false, app)
     app.display = keep(app.display, want.display, true, app)
+    app.power_problem = if want.system && app.system.is_none() { "macOS declined idle sleep protection" }
+        else if want.display && app.display.is_none() { "macOS declined display sleep protection" }
+        else if !matches_deadline(app.system, app, false) || !matches_deadline(app.display, app, true) {
+            "Could not renew sleep protection. Retrying…"
+        } else { "" }
     let notified = perform_all(mut app, move actions)
-    show(mut app, want.system)
+    let awake = app.system.is_some() || (app.st.lid && app.lid.marked())
+    let flipped = if app.shown is .Some(before) { before.0 != awake } else { false }
+    show(mut app, awake)
     if !already_played && !notified && flipped && (manual || app.set.automatic_sounds) {
-        play_sound(app, want.system)
+        play_sound(app, awake)
     }
     sync_window(mut app)
+    if app.tracking_menu {
+        let counting = awake && core.release_in(core.reasons(app.st, app.set, app.w), app.w.now) > 0
+        if flipped || counting != app.showing_countdown {
+            fill(mut app)
+        } else if counting {
+            // Keep the menu and its selection intact as the seconds change.
+            if mac.Kit.menu_item(app.menu, 0) is .Some(item) {
+                mac.Kit.set_title(item, mac.ns(core.headline(app.st, app.set, app.w)))
+            }
+        }
+        app.showing_countdown = counting
+    } else { app.showing_countdown = false }
     schedule(mut app)
 }
 
@@ -687,13 +735,22 @@ priv fn play_sound(app: App, start: bool) needs { mac.Kit, std.sys.Stdio } {
     if app.dry { std.sys.Stdio.eprintln("sound: $name") } else { mac.play(name) }
 }
 
+priv fn matches_deadline(assertion: Option<mac.Assertion>, app: App, display: bool) -> bool {
+    let .Some(a) = assertion else { return true }
+    a.until == core.latest_end(app.st, app.set, app.w, display)
+}
+
 /// The assertion as it must be now: the old one, a new one or none.
 priv fn keep(old: Option<mac.Assertion>, want: bool, display: bool, app: App) -> Option<mac.Assertion> needs { mac.Kit, mac.Power } {
     let until = if want { core.latest_end(app.st, app.set, app.w, display) } else { Option<i64>.None }
     if old is .Some(a) { if want && a.until == until { return old } }
     // The new one first, so there is no gap in which the Mac could sleep.
     let next: Option<mac.Assertion> = if want { mac.Assertion.new(display, "Coffinate", until, app.w.now) } else { .None }
-    if old is .Some(a) { a.end() }
+    if old is .Some(a) {
+        // A failed renewal must not throw away a still-valid assertion.
+        if want && next.is_none() && (a.until.is_none() || (a.until ?? 0) + 30 > app.w.now) { return old }
+        a.end()
+    }
     next
 }
 
@@ -711,6 +768,10 @@ priv fn show(mut app: App, open: bool) needs { mac.Kit } {
 /// Arms the timer for the next moment the rules care about, or none at all.
 priv fn schedule(mut app: App) needs { mac.Rt, mac.Kit, std.sys.Clock } {
     let next = core.next_check(app.st, app.set, app.w)
+    if !app.power_problem.is_empty() { next = .Some(std.num.min(next ?? (app.w.now + 5), app.w.now + 5)) }
+    if app.showing_countdown { next = .Some(app.w.now + 1) }
+    // If IOKit refused registration, poll only during a hold.
+    if !app.lid_observer && app.set.lid && app.system.is_some() { next = .Some(app.w.now + 1) }
     if app.timer is .Some(old) {
         if next is .Some(at) { if at == old.1 && at > app.w.now { return } }
         mac.stop_timer(old.0)
@@ -775,11 +836,21 @@ priv fn perform(mut app: App, a: core.Action) -> bool needs { Mac } {
 pub fn problems(app: App) -> Vec<str> {
     let t3 = if app.w.t3 is .Unreadable { why } { "T3 Code's state can't be read: $why" } else { "" }
     let opencode = if app.w.opencode is .Unreadable { why } { "OpenCode's state can't be read: $why" } else { "" }
-    [p.clone() for p in [app.key_problem.clone(), app.file_problem.clone(), app.socket_problem.clone(), app.wake_problem.clone(), app.jobs_problem.clone(), t3, opencode, app.lid_problem.clone(), app.act_problem.clone(), app.wifi_problem.clone()] if !p.is_empty()]
+    [p.clone() for p in [app.key_problem.clone(), app.file_problem.clone(), app.socket_problem.clone(), app.wake_problem.clone(), app.jobs_problem.clone(), t3, opencode, app.lid_problem.clone(), app.power_problem.clone(), app.act_problem.clone(), app.wifi_problem.clone()] if !p.is_empty()]
 }
 
-priv fn fill(mut app: App) needs { mac.Rt, mac.Kit } {
-    let items = core.menu(app.st, app.set, app.w, core.Extras { login: mac.opens_at_login(), problems: problems(app) })
+/// A failed setup must never be shown as an active hard block.
+priv fn reported_state(app: App) -> core.State needs { std.sys.Fs } {
+    let actual = app.st.clone()
+    actual.lid = app.st.lid && app.lid.marked()
+    let want = core.wanted(app.st, app.set, app.w)
+    actual.system_missing = want.system && app.system.is_none()
+    actual.display_missing = want.display && app.display.is_none()
+    actual
+}
+
+priv fn fill(mut app: App) needs { mac.Rt, mac.Kit, std.sys.Fs } {
+    let items = core.menu(reported_state(app), app.set, app.w, core.Extras { login: mac.opens_at_login(), problems: problems(app) })
     let choices: Vec<core.Choice> = []
     mac.fill_menu(app.menu, items, app.target, mut choices)
     app.choices = choices

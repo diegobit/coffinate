@@ -53,6 +53,9 @@ pub fn parse_hook_event(raw_agent: str, payload: str) -> Option<HookEvent> {
     }
     let .Some(act) = action else { return .None }
     let raw_sid = p.session_id.trim()
-    let sid = if raw_sid.is_empty() { "default" } else if raw_sid.len() > 48 { raw_sid[0..48].clone() } else { raw_sid.clone() }
+    // Leave room for JSON escaping in the 64 KiB socket frame. Never split a
+    // UTF-8 character or merge two sessions with the same prefix.
+    if raw_sid.len() > 8192 { return .None }
+    let sid = if raw_sid.is_empty() { "default" } else { raw_sid.clone() }
     .Some(HookEvent { agent, label, session: sid, action: act })
 }

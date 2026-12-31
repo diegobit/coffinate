@@ -114,6 +114,21 @@ sha=$(shasum -a 256 "$archive_path" | awk '{print $1}')
 printf '%s  %s\n' "$sha" "$archive_name" > "$sha_path"
 echo "    sha256: $sha"
 
+# Check the actual download, including both helper executables.
+check_dir=$(mktemp -d build/package-check.XXXXXX)
+trap 'rm -rf "$check_dir"' EXIT
+ditto -x -k "$archive_path" "$check_dir"
+bundle="$check_dir/Coffinate.app"
+codesign --verify --deep --strict "$bundle"
+minimum=$(plutil -extract LSMinimumSystemVersion raw "$bundle/Contents/Info.plist")
+for exe in "$bundle"/Contents/MacOS/*; do
+  target=$(otool -l "$exe" | awk '/minos/ {print $2}')
+  if [ "$target" != "$minimum" ] || [ "$(lipo -archs "$exe")" != arm64 ]; then
+    echo "release.sh: $exe must target arm64 macOS $minimum (found $target)" >&2
+    exit 1
+  fi
+done
+
 if [ "$publish" -eq 0 ]; then
   echo "==> Done (--no-publish): $archive_path"
   exit 0
@@ -170,7 +185,8 @@ cask "coffinate" do
   ]
 
   caveats <<~EOS
-    Coffinate is ad-hoc signed (not notarized). If macOS Gatekeeper blocks it on first launch, run:
+    Coffinate requires macOS $minimum or later on Apple silicon.
+    The app is ad-hoc signed. If Gatekeeper blocks the first launch, run
       xattr -cr #{appdir}/Coffinate.app
   EOS
 end

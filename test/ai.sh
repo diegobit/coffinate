@@ -3,7 +3,7 @@
 cd "$(dirname "$0")"; d=./drive.sh; bad=0; dir=${COFFINATE_TEST_DIR:-/tmp/coffinate-test}
 oc=$dir/opencode; af=$dir/assertions.txt
 is() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: got «$2», wanted «$3»"; bad=1; fi; }
-says() { $d do menu | awk '/^-$/{exit} /^   Watching /{next} {sub(/  \(text\)$/,""); print}'; }
+says() { $d do menu | awk '/^-$/{exit} /^   (Watching|Soft|Hard) /{next} {sub(/  \(text\)$/,""); print}'; }
 sql() { sqlite3 "$oc/opencode.db" "$1"; }
 svc() { printf '{"pid":%s,"url":"http://127.0.0.1:49374","password":"secret"}\n' "$1" >"$oc/service.json"; }
 begin() { $d start COFFINATE_T3="$dir/no-t3" COFFINATE_OPENCODE="$oc" COFFINATE_ASSERTIONS="$af"; for _ in $(seq 40); do $d cli status >/dev/null && break; sleep 0.05; done; }
@@ -25,6 +25,8 @@ sql "PRAGMA journal_mode=WAL; CREATE TABLE session_v2(id TEXT, time_busy INTEGER
  INSERT INTO session_v2 VALUES('a',200,100,NULL,NULL),('b',200,NULL,NULL,NULL),('c',200,300,NULL,NULL),('d',200,100,250,NULL),('e',200,100,NULL,250);" >/dev/null
 sleep 60 & alive=$!; svc $alive
 exec 3< <(sqlite3 "$oc/opencode.db" "SELECT 1; SELECT 1 FROM (WITH RECURSIVE x(n) AS (SELECT 1) SELECT n FROM x);" ".shell sleep 25"); sleep 0.2
+$d do "note NSWorkspaceDidLaunchApplicationNotification" >/dev/null
+is "OpenCode created after launch" "$($d held)" "held: PreventUserIdleSystemSleep"
 begin; is "opencode two active (archived excluded)" "$(says)" "Awake: OpenCode, 2 sessions"; is "opencode held" "$($d held)" "held: PreventUserIdleSystemSleep"
 
 # Toggle off then on without restarting: must re-read immediately
@@ -40,7 +42,7 @@ begin; is "opencode DB 0 beats desktop assertion" "$(says)" "Sleeping normally";
 rm -f "$af"
 
 sleep 1; sql "UPDATE session_v2 SET time_busy=400 WHERE id='a'"; echo "     (waiting for the pause between OpenCode readings)"
-sleep 21.5; is "opencode noticed via WAL" "$($d held)" "held: PreventUserIdleSystemSleep"
+sleep 3.5; is "opencode noticed via WAL" "$($d held)" "held: PreventUserIdleSystemSleep"
 $d do "pick Turn Off" >/dev/null; is "opencode muted by hand" "$($d held)" "held: none"
 is "muted opencode is unchecked in menu" "$($d do menu | grep -c '^\[x\] Keep Awake While OpenCode Works')" 0
 is "muted opencode hides Watching line" "$($d do menu | grep -c 'Watching OpenCode')" 0
@@ -79,6 +81,15 @@ rm -f "$af"
 
 # 2. Official CLI agent hooks (`coffinate hook claude|codex`)
 begin
+prefix=$(printf '%047d' 0)
+for suffix in é1 é2; do
+  hook codex "{\"hook_event_name\":\"UserPromptSubmit\",\"session_id\":\"$prefix$suffix\"}"
+done
+is "distinct UTF-8 session IDs" "$(says)" "Awake: Codex, 2 sessions"
+for suffix in é1 é2; do
+  hook codex "{\"hook_event_name\":\"Stop\",\"session_id\":\"$prefix$suffix\"}"
+done
+is "both UTF-8 sessions released" "$($d held)" "held: none"
 out=$(hook claude '{"hook_event_name":"UserPromptSubmit","session_id":"s1"}')
 is "hook start silent" "$?$out" "0"
 hook claude '{"hook_event_name":"UserPromptSubmit","session_id":"s2"}'

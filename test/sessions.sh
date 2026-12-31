@@ -31,7 +31,7 @@ switch() { part=switch; begin '{"t3":false,"end_on_user_switch":true}'; d cli on
   d do "pick Settings…" "tab Sessions" "click end_forced_sleep" "close-settings" >/dev/null; d cli on 1h >/dev/null
   d do "note NSWorkspaceWillSleepNotification" >/dev/null; is "sleep does, when asked" "$(d held)" "$none"; d stop; }
 
-lid() { part=lid; mkdir -p $root/lid; local t=$root/lid/tool h=$root/lid/home; rm -f $h/lid-awake
+lid() { part=lid; mkdir -p $root/lid; local t=$root/lid/tool h=$root/lid/home; rm -f $h/lid-awake $h/test-lid-closed
   # Stands in for pmset, launchd and the lid.
   cat >$t <<X
 #!/bin/bash
@@ -42,7 +42,22 @@ X
   chmod +x $t; echo 0 >$root/lid/now; : >$root/lid/calls
   begin '{"t3":false,"lid":true}' COFFINATE_LID_TOOL=$t
   is "nothing at rest" "$(cat $root/lid/calls)" ""
-  d cli on 1h >/dev/null; is "off with a session" "$(cat $root/lid/now)" 1
+  d cli on 1h >/dev/null
+  is "lid open: soft only" "$(d cli status --json | jq -r .protection)" soft
+  is "no global switch while open" "$(cat $root/lid/calls)" ""
+  touch $h/test-lid-closed
+  is "registered for lid changes" "$(d do lid)" "lid announced"
+  is "closure enables hard protection" "$(cat $root/lid/now)" 1
+  is "reports hard" "$(d cli status --json | jq -r .protection)" hard
+  is "menu shows hard" "$(d do menu | grep -c 'Hard · System sleep')" 1
+  rm $h/test-lid-closed
+  d do lid >/dev/null
+  is "opening restores system sleep" "$(cat $root/lid/now)" 0
+  is "opening never orders sleep" "$(grep -c '^sleep$' $root/lid/calls)" 0
+  is "soft assertion remains" "$(d held)" "$both"
+  touch $h/test-lid-closed
+  d do "note NSWorkspaceScreensDidSleepNotification" >/dev/null
+  is "second closure" "$(cat $root/lid/now)" 1
   d cli off >/dev/null; is "back on after it" "$(cat $root/lid/now)" 0
   d cli on 1h >/dev/null; is "off again" "$(cat $root/lid/now)" 1; sleep 6
   is "the guard leaves it alone" "$(cat $root/lid/now)" 1
@@ -51,7 +66,7 @@ X
   # The guard gone too, as after a power cut.
   echo 1 >$root/lid/now; : >$h/lid-awake; begin '{"t3":false,"lid":true}' COFFINATE_LID_TOOL=$t
   is "the next start cleans up" "$(cat $root/lid/now)" 0; is "no trace left" "$(ls $h | grep -c awake)" 0
-  echo 1 >$root/lid/now; d cli on 1h >/dev/null; is "someone else's setting" "$(d cli status | tail -1)" "! Another app already keeps the Mac awake with the lid closed"
+  echo 1 >$root/lid/now; d cli on 1h >/dev/null; is "someone else's setting" "$(d cli status | grep "^!" | tail -1)" "! Another app already keeps the Mac awake with the lid closed"
   d cli off >/dev/null; is "stays theirs" "$(cat $root/lid/now)" 1; d stop; }
 
 setup() { part=setup; begin '{"t3":false,"lid":false}' HOME="$root/setup/home"

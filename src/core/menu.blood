@@ -70,26 +70,43 @@ priv fn pick(move title: str, move choice: Choice) -> Item { Item { title, choic
 priv fn toggle(move title: str, on: bool, move pref: Preference) -> Item { Item { title, choice: .Some(.Edit { pref }), on } }
 priv fn submenu(move title: str, move children: Vec<Item>) -> Item { Item { title, children } }
 
+/// A release time is meaningful only if no other work or hold remains.
+pub fn release_in(all: Vec<Reason>, now: i64) -> i64 {
+    let remaining: i64 = 0
+    for r in all {
+        if !r.grace { return 0 }
+        if r.until is .Some(at) { remaining = std.num.max(remaining, at - now) }
+    }
+    remaining
+}
+
 /// The first line: whether the Mac stays awake, and until when.
 pub fn headline(st: State, set: Settings, w: World) -> str {
+    if st.system_missing && !st.lid { return "Sleep protection unavailable" }
     let all = reasons(st, set, w)
     if all.is_empty() {
         if held_back(set, w) is .Some(why) { return "Sleeping normally: $why" }
         return "Sleeping normally"
     }
+    let left = release_in(all, w.now)
+    if left > 0 {
+        if left <= MINUTE { return "Releasing in ${left}s" }
+        return "Releasing in ${left / MINUTE}m ${two(left % MINUTE)}s"
+    }
     let has_timed = false
     for r in all { if r.kind is .Session | .Hold { has_timed = true } }
     if has_timed {
-        if latest_end(st, set, w, false) is .Some(at) { return "Awake for ${long_left(at - w.now)}, until ${clock(at, w.offset)}" }
+        if latest_end(st, set, w, false) is .Some(at) { return "Awake for ${long_left(at - w.now)}, until ${local_clock(at, w)}" }
     }
-    // One without an end (or background work in grace) decides.
+    // Prefer ongoing work to an earlier agent's delay.
     for r in all {
         if r.until.is_none() {
             if r.kind is .Session { return if r.name.is_empty() { "Awake until turned off" } else { "Awake ${r.name}" } }
             return "Awake: ${describe(r, w)}"
         }
     }
-    "Awake: ${describe(all[0], w)}"
+    for r in all { if !r.grace { return "Awake: ${describe(r, w)}" } }
+    "Sleeping normally"
 }
 
 /// `build, 12 min left` or `T3 Code, 2 threads`.
@@ -99,6 +116,7 @@ priv fn describe(r: Reason, w: World) -> str {
         .Night | .Hold | .T3 | .OpenCode | .Hook => r.name.clone()
         .Trigger => "trigger ${r.name}"
     }
+    if r.grace { if r.until is .Some(at) { return "$what, releasing in ${at - w.now}s" } }
     if r.kind is .Session | .Hold {
         if r.until is .Some(at) { return "$what, ${long_left(at - w.now)} left" }
     }
@@ -114,15 +132,20 @@ pub fn bar_title(st: State, set: Settings, w: World) -> str {
     ""
 }
 
+pub fn protection_label(hard: bool) -> str {
+    if hard { "Hard · System sleep disabled with lid closed" } else { "Soft · Preventing idle sleep" }
+}
+
 pub fn menu(st: State, set: Settings, w: World, extras: Extras) -> Vec<Item> {
     let out: Vec<Item> = [note(headline(st, set, w))]
     let all = reasons(st, set, w)
+    if !all.is_empty() && (!st.system_missing || st.lid) { out.push(note("   ${protection_label(st.lid)}")) }
     if all.is_empty() && held_back(set, w).is_none() {
         let watching = watching_note(st, set, w)
         if !watching.is_empty() { out.push(note("   $watching")) }
     }
     if w.scheduled_wake > w.now && set.night_shift {
-        out.push(note("   Next wake in ${long_left(w.scheduled_wake - w.now)} · ${clock(w.scheduled_wake, w.offset)}"))
+        out.push(note("   Next wake in ${long_left(w.scheduled_wake - w.now)} · ${local_clock(w.scheduled_wake, w)}"))
     }
     for p in extras.problems { out.push(note("⚠︎ $p")) }
     out.push(line())
@@ -166,7 +189,7 @@ priv fn agent_detail(all: Vec<Reason>, agent: str, w: World) -> str {
     let state = if is_t3 { w.t3 } else { w.opencode }
     match state {
         .Working { threads } => {
-            if threads == 0 { " (just finished)" }
+            if threads == 0 { "" }
             else if threads < 0 { " (working)" }
             else if threads == 1 { if is_t3 { " (1 thread)" } else { " (1 session)" } }
             else { if is_t3 { " ($threads threads)" } else { " ($threads sessions)" } }
@@ -217,9 +240,9 @@ priv fn active_extra_items(st: State, w: World, all: Vec<Reason>) -> Vec<Item> {
     for g in st.agent_grace {
         if !seen_hooks.contains(g.agent) {
             for r in all {
-                if r.kind is .Hook && r.name == "${g.label} just finished" {
+                if r.kind is .Hook && r.grace && r.name == g.label {
                     seen_hooks.push(g.agent.clone())
-                    out.push(Item { title: "Keep Awake While ${g.label} Works (just finished)", choice: .Some(.MuteHook { agent: g.agent.clone() }), on: true })
+                    out.push(Item { title: "Keep Awake While ${g.label} Works", choice: .Some(.MuteHook { agent: g.agent.clone() }), on: true })
                     break
                 }
             }
@@ -239,6 +262,10 @@ priv fn active_extra_items(st: State, w: World, all: Vec<Reason>) -> Vec<Item> {
     // Active CLI holds / commands
     for r in all {
         if r.kind is .Hold {
+            if r.process != 0 {
+                out.push(note("Command: ${r.name} (PID ${r.process})"))
+                continue
+            }
             let suffix = match r.until { .Some(at) => " (${long_left(at - w.now)} left)", .None => "" }
             out.push(Item { title: "Hold: ${r.name}$suffix", choice: .Some(.ReleaseHold { name: r.name.clone() }), on: true })
         }

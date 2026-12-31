@@ -54,6 +54,9 @@ pub extern service Kit {
     @objc_class("NSTimeZone") fn ns_time_zone() -> Obj
     @objc("localTimeZone") fn local_zone(c: Obj) -> Obj
     @objc("secondsFromGMT") fn offset(z: Obj) -> i64
+    @objc("nextDaylightSavingTimeTransition") fn next_change(z: Obj) -> Option<Obj>
+    @objc("secondsFromGMTForDate:") fn date_offset(z: Obj, date: Obj) -> i64
+    @objc("timeIntervalSince1970") fn unix_time(date: Obj) -> f64
     @objc_class("NSTimer") fn ns_timer() -> Obj
     @objc("timerWithTimeInterval:target:selector:userInfo:repeats:")
     fn timer(c: Obj, after: f64, target: Obj, sel: Sel, info: Option<Obj>, repeats: bool) -> Obj
@@ -63,6 +66,7 @@ pub extern service Kit {
     @objc("mainRunLoop") fn main_run_loop(c: Obj) -> Obj
     @objc("addTimer:forMode:") fn add_timer(l: Obj, t: Obj, mode: Obj)
     @objc_class("NSNotificationCenter") fn ns_notification_center() -> Obj
+    @objc_class("NSDistributedNotificationCenter") fn ns_distributed_center() -> Obj
     @objc("defaultCenter") fn default_center(c: Obj) -> Obj
     @objc("addObserver:selector:name:object:") fn observe(c: Obj, who: Obj, sel: Sel, name: Obj, of: Option<Obj>)
     @objc("removeObserver:name:object:") fn unobserve(c: Obj, who: Obj, name: Obj, of: Option<Obj>)
@@ -168,6 +172,7 @@ pub extern service Kit {
     @objc("setTemplate:") fn set_template(i: Obj, on: bool)
     @objc("imageWithSystemSymbolName:accessibilityDescription:") fn symbol(c: Obj, name: Obj, desc: Option<Obj>) -> Option<Obj>
     @objc_class("NSMenu") fn ns_menu() -> Obj
+    @objc("itemAtIndex:") fn menu_item(m: Obj, index: i64) -> Option<Obj>
     @objc("removeAllItems") fn remove_all_items(m: Obj)
     @objc("setAutoenablesItems:") fn set_autoenables(m: Obj, on: bool)
     @objc("addItem:") fn add_item(m: Obj, item: Obj)
@@ -300,6 +305,12 @@ pub fn copy_text(text: str) -> bool needs { Kit } {
 
 /// Seconds east of UTC, now.
 pub fn zone_offset() -> i64 needs { Kit } { Kit.offset(Kit.local_zone(Kit.ns_time_zone())) }
+
+pub fn zone_change() -> Option<(i64, i64)> needs { Kit } {
+    let zone = Kit.local_zone(Kit.ns_time_zone())
+    let .Some(date) = Kit.next_change(zone) else { return .None }
+    .Some((Kit.unix_time(date).to_i64(), Kit.date_offset(zone, date)))
+}
 
 /// Sends `tick:` to `target` once, after `seconds`. macOS may move it a little to save energy.
 pub fn start_timer(target: Obj, seconds: f64) -> Obj needs { Rt, Kit } {

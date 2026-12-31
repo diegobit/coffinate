@@ -384,7 +384,7 @@ pub fn create_settings_window(target: Obj) -> SettingsWindow needs { Rt, Kit } {
     let opencode_chk = add_checkbox(a_c1, top_rect(14.0, 46.0, 210.0, 22.0, 118.0), "OpenCode", target, TAG_OPENCODE, "opencode")
     let opencode_status = add_label(a_c1, top_rect(230.0, 48.0, 274.0, 18.0, 118.0), "", 12.0, true, 2, "opencode_status")
     add_divider(a_c1, 118.0, 76.0)
-    let _ = add_label(a_c1, top_rect(14.0, 89.0, 290.0, 18.0, 118.0), "Keep awake after work finishes:", 13.0, false, 0, "")
+    let _ = add_label(a_c1, top_rect(14.0, 89.0, 312.0, 18.0, 118.0), "Keep awake after work finishes when away", 13.0, false, 0, "")
     let grace_pop = add_popup(a_c1, top_rect(334.0, 84.0, 170.0, 26.0, 118.0), target, TAG_GRACE, "grace_minutes")
 
     add_section_header(a_root, WIN_H, 164.0, "Terminal Agent Hooks")

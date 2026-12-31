@@ -16,7 +16,7 @@ Written in 🩸 [BLOOD](https://github.com/anomalyco/blood).
 
 ## Install
 
-Requires macOS 14 (Sonoma) or newer on Apple Silicon (`arm64`).
+Requires macOS 14.4 (Sonoma) or newer on Apple Silicon (`arm64`).
 
 ### Homebrew
 
@@ -47,12 +47,14 @@ Open **Settings → AI Agents**.
 
 ### Sleep after work
 
-By default, Coffinate keeps your Mac awake for **5 minutes** after the last agent finishes, then lets macOS decide when to sleep. Change the delay under **Keep awake after work finishes**.
+When you're using your Mac, Coffinate releases the agent's hold as soon as it detects that work has ended. T3 Code and OpenCode are checked about every five seconds during work. Other agents, manual sessions and triggers keep their own holds.
+
+If your Mac is locked, all displays are asleep, or the lid is closed without an external display, Coffinate waits **1 minute** by default. The menu shows the time left when this delay is the only thing keeping the Mac awake. Returning to an unlocked Mac with a lit display cancels the delay and any pending sleep request. **Keep awake after work finishes when away** controls the delay for both scheduled and ordinary work. Updates preserve your saved delay.
 
 Under **Advanced 🦇**, check **Put Mac to sleep after agents finish if you’re away**. Then lock your Mac or let the displays go to sleep. If you use your Mac during the delay or another app needs it awake, Coffinate skips sleep for that run.
 
 <p align="center">
-  <img src="assets/smart-sleep.png" alt="AI Agents settings with a five-minute delay. The arrow points to the second checkbox under Advanced, Put Mac to sleep after agents finish if you’re away." width="680">
+  <img src="assets/smart-sleep.png" alt="AI Agents settings with a one-minute delay when away. Under Advanced, Put Mac to sleep after agents finish if you’re away is checked." width="680">
 </p>
 
 *The screenshot shows all three Advanced options enabled. They’re off by default and work independently.*
@@ -96,7 +98,7 @@ Wakes are best effort, especially with a closed lid. They do not boot a powered-
 
 Coffinate requests one wake for the earliest local task. Run `coffinate status --json` to see `next_wake` in Unix seconds, or zero when none is scheduled.
 
-Within three minutes of a start, Coffinate keeps the system awake with the display free to sleep. Each start stays protected until five minutes after its scheduled time. An unrelated session cannot end that window early. Normal agent tracking keeps longer work awake.
+Within three minutes of a start, Coffinate keeps the system awake with the display free to sleep. Once it recognizes the scheduled T3 run or a matching Codex automation hook, normal agent tracking takes over. If the task fails to start or the scheduler provides no confirmation, startup protection expires one minute after the scheduled time. Any active agent still keeps the Mac awake. The two delays never stack.
 
 Codex Desktop uses the local automation database. Webhooks without a next run and cloud-only tasks do not trigger wakes. The database formats are private and may change. Schedule changes take effect when Coffinate next reads them while awake. It cannot observe changes while asleep, so unplugging a sleeping Mac may still leave one wake pending.
 
@@ -107,7 +109,7 @@ The native wake helper lives in `/Library/PrivilegedHelperTools/com.diegobit.cof
 ## Everyday controls
 
 - **One-click daily sessions.** Right-click the coffin icon to toggle your default session (2 hours, display on, stops below 10% battery), or pick a duration, clock time, running app, or active download.
-- **Closed-lid mode.** Set it up separately in **Settings → Sessions**. A `launchd` guard turns sleep back on within a minute if the app quits or crashes, and Coffinate always yields below 20% battery or under serious heat.
+- **Closed-lid mode.** Set it up separately in **Settings → Sessions**. With the lid open, Coffinate prevents idle sleep and you can still choose Sleep from the Apple menu. Closing the lid without an active external display switches to system-wide protection while work or its countdown is active. Opening the lid restores manual sleep immediately. If the last hold ends with the lid still shut, Coffinate restores sleep and asks macOS to sleep. A `launchd` guard restores sleep if the app crashes. Serious heat or battery power below 20% disables closed-lid protection.
 - **Triggers & Drive Alive.** Automatic rules (apps, displays, USB, Bluetooth, Wi-Fi, audio, battery, power, volumes, CPU, idle time, schedule) with an inline editor, plus periodic writes to keep external drives from spinning down.
 - **Sound on your terms.** Manual changes play the selected sound. Enable *Play sounds for automatic changes* in Settings → General to hear agents, triggers and timers too. The open and closed icons use the same menu bar width.
 - **Native & unobtrusive.** Slim menu with *Quick Settings*, a native 5-tab Settings window (`⌘,`), global shortcut, themed open/close sounds, and AppleScript.
@@ -115,6 +117,8 @@ The native wake helper lives in `/Library/PrivilegedHelperTools/com.diegobit.cof
 *Turn Off* ends current holds and mutes active work. Future scheduled tasks are still eligible. Disable Night Shift to cancel future wakes. Settings live in `~/Library/Application Support/Coffinate/settings.json`.
 
 ## Terminal
+
+The menu and `coffinate status` show the active protection. In `coffinate status --json`, `protection` is `off`, `soft` (idle sleep blocked), or `hard` (system sleep disabled). The `lid` flag is true while Coffinate holds the hard block.
 
 ```bash
 coffinate on [2h | 45m | 18:30 | forever]
@@ -154,8 +158,8 @@ test/smart.sh                             # simulated AC and wake events, requir
 test/sessions.sh
 test/triggers.sh
 test/extras.sh
-./release.sh 0.4.0 --no-publish           # local ZIP and SHA-256
-./release.sh 0.4.0                        # tag, GitHub Release & Homebrew tap update
+./release.sh 0.5.0 --no-publish           # local ZIP and SHA-256
+./release.sh 0.5.0                        # tag, GitHub Release & Homebrew tap update
 ```
 
 Local builds use ad-hoc signing. For distribution, set `COFFINATE_SIGN_IDENTITY` to a Developer ID Application identity and `COFFINATE_NOTARY_PROFILE` to a stored notarytool keychain profile. The build signs both helpers and the app, submits the bundle and staples the ticket. Leave both unset for the test bundle so the UI test harness can load.

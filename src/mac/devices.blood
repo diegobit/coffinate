@@ -13,6 +13,8 @@ pub extern service Devices {
     fn next(iterator: u32) -> u32 = "IOIteratorNext"
     fn port(main: u32) -> u64 = "IONotificationPortCreate"
     fn port_queue(port: u64, queue: u64) = "IONotificationPortSetDispatchQueue"
+    fn destroy_port(port: u64) = "IONotificationPortDestroy"
+    fn interest(port: u64, service: u32, kind: std.ffi.CStr, f: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, u32, u32, u64) -> ()>, context: u64, mut notification: u32) -> i32 = "IOServiceAddInterestNotification"
     fn announce(port: u64, kind: std.ffi.CStr, matching: u64, f: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, u32) -> ()>, context: u64, mut iterator: u32) -> i32 = "IOServiceAddMatchingNotification"
 
     fn audio_size(object: u32, address: AudioAddress, qualifiers: u32, qualifier: u64, mut size: u32) -> i32 = "AudioObjectGetPropertyDataSize"
@@ -32,6 +34,25 @@ pub extern service Devices {
 }
 
 priv fn main_queue() -> u64 needs { Dispatch } { Dispatch.symbol(ANY_IMAGE, std.ffi.cstr_static("_dispatch_main_q")) }
+
+/// IOPM.h sends this before initiating clamshell sleep. Keep the port and
+/// registration for the lifetime of the app, like the USB observer below.
+pub const CLAMSHELL_CHANGED: u32 = 0xe003_4100
+
+pub fn watch_lid(f: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, u32, u32, u64) -> ()>, context: u64) -> bool needs { Dispatch, Sense, Devices } {
+    let root = Sense.service(0, Sense.matching(std.ffi.cstr_static("IOPMrootDomain")))
+    if root == 0 { return false }
+    let port = Devices.port(0)
+    let token: u32 = 0
+    let ok = false
+    if port != 0 {
+        Devices.port_queue(port, main_queue())
+        ok = Devices.interest(port, root, std.ffi.cstr_static("IOGeneralInterest"), f, context, mut token) == 0
+        if !ok { Devices.destroy_port(port) }
+    }
+    let _ = Sense.drop_entry(root)
+    ok
+}
 
 // USB
 

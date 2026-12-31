@@ -14,17 +14,19 @@ pub enum T3 {
 
 priv const T3_RECHECK: i64 = 60
 priv const T3_RETRY: i64 = 300
-/// While it is at work T3 Code writes many times a second.
-priv const T3_PAUSE: i64 = 20
+/// Coalesce bursts of writes while idle. During work the watcher is detached.
+priv const T3_PAUSE: i64 = 2
+priv const ACTIVE_RECHECK: i64 = 5
 
 /// When to read T3 Code's state again after finding `t3` at `read_at`, or `.None` to wait for its
 /// next write. `wrote`: it has written since. `watched`: its writes are noticed.
 pub fn t3_due(t3: T3, read_at: i64, wrote: bool, watched: bool) -> Option<i64> {
     if wrote { return .Some(read_at + T3_PAUSE) }
     match t3 {
-        .Working { threads } => if threads == 0 && watched { .None } else { .Some(read_at + T3_RECHECK) }
+        .Working { threads } => if threads != 0 { .Some(read_at + ACTIVE_RECHECK) }
+            else if watched { .None } else { .Some(read_at + T3_RECHECK) }
         .Stopped | .Unreadable { .. } => .Some(read_at + T3_RETRY)
-        .Absent => .None
+        .Absent => .Some(read_at + T3_RECHECK)
     }
 }
 
@@ -38,6 +40,8 @@ pub struct World {
     pub now: i64 = 0
     /// Local time's seconds east of UTC.
     pub offset: i64 = 0
+    /// Next local clock change, as (Unix seconds, new UTC offset).
+    pub zone_change: Option<(i64, i64)> = .None
     /// `.None` without a battery.
     pub battery: Option<i64> = .None
     pub plugged: bool = true
@@ -65,6 +69,8 @@ pub struct World {
     pub waiting_since: i64 = 0
     pub next_job: i64 = 0
     pub recent_job: i64 = 0
+    /// Scheduled time of a launch now covered by agent tracking.
+    pub launched_job: i64 = 0
     pub scheduled_wake: i64 = 0
     pub t3: T3 = .Absent
     /// When `t3` must be read again.
@@ -90,6 +96,7 @@ pub struct Watches {
     pub volumes: bool = false
     pub cpu: bool = false
     pub idle: bool = false
+    pub presence: bool = false
     pub t3: bool = false
     pub opencode: bool = false
     pub file: bool = false

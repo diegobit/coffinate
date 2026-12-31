@@ -30,4 +30,19 @@ $d cli -- /etc/hosts 2>/dev/null; is "not a program" $? 126
 is "its output and input" "$(echo in | $d cli -- cat)" "in"
 is "json" "$($d cli status --json | python3 -c 'import json,sys; s=json.load(sys.stdin); print(s["running"], s["awake"], s["reasons"])')" "True False []"
 is "nothing logged" "$($d log)" ""
+$d stop
+flag=${COFFINATE_TEST_DIR:-/tmp/coffinate-test}/refuse-power
+touch "$flag"
+$d start COFFINATE_TEST_REFUSE_POWER="$flag"
+$d do rightclick >/dev/null
+is "refused power has no assertion" "$($d held)" "$none"
+is "refused power shown in menu" "$($d do menu | head -1)" "Sleep protection unavailable  (text)"
+is "refused power shown in JSON" "$($d cli status --json | jq -r '[.awake,.display_awake,.protection,(.problems|length>0)]|@csv')" 'false,false,"off",true'
+rm "$flag"
+$d cli status >/dev/null
+is "retry restores assertions" "$($d held)" "$both"
+touch "$flag"
+$d cli on 3h >/dev/null
+is "refused renewal preserves existing assertions" "$($d held)" "$both"
+rm "$flag"
 $d stop; exit $bad

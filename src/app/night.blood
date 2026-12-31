@@ -29,8 +29,7 @@ priv fn read_jobs(mut app: App, now: i64, force: bool) needs { Mac } {
         if mac.t3_jobs(app.t3_home, now) is .Some(pair) { app.t3_schedule = pair }
         else { app.jobs_problem = "T3 Code schedules unavailable" }
     }
-    let base = if app.dry { app.home.clone() } else { std.sys.Env.var("CODEX_HOME") ?? std.path.join(std.sys.home_dir() ?? "/", ".codex") }
-    let db = std.path.join(base, "sqlite/codex.db")
+    let db = codex_db(app)
     if mac.app_assertions(["com.openai.codex"], app.assertions_fake).0.len() == 0 {
         app.codex_schedule = (0, 0)
     } else if mac.codex_jobs(db, now) is .Some(pair) { app.codex_schedule = pair }
@@ -68,3 +67,24 @@ priv fn reconcile_wake(mut app: App, at: i64) needs { Mac } {
 }
 
 priv fn no_jobs() -> (i64, i64) { (0, 0) }
+
+/// Only look for a handoff during the minute after a known start. A job
+/// still pending in either database keeps its own launch protection.
+priv fn launched_job(app: App, now: i64) -> i64 needs { Mac } {
+    let at = app.st.starting_job
+    if !app.set.night_shift || at == 0 || at == app.st.skipped_job || at > now || at + core.START_TIMEOUT <= now
+        || app.recent_job > 0 || !app.jobs_problem.is_empty() { return 0 }
+    if app.set.t3 && !app.st.t3_muted && app.w.t3 is .Working { threads } {
+        if threads > 0 && mac.t3_launched(app.t3_home, at, now) { return at }
+    }
+    for turn in app.st.agents {
+        if turn.agent == "codex" && !turn.muted && !turn.paused && turn.until > now
+            && mac.codex_launched(codex_db(app), turn.session, at, now) { return at }
+    }
+    0
+}
+
+priv fn codex_db(app: App) -> str needs { std.sys.Env } {
+    let base = if app.dry { app.home.clone() } else { std.sys.Env.var("CODEX_HOME") ?? std.path.join(std.sys.home_dir() ?? "/", ".codex") }
+    std.path.join(base, "sqlite/codex.db")
+}

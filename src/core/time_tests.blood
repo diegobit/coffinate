@@ -51,3 +51,16 @@ test "the shown time changes once a minute" {
     assert short_left(7200 - 60) == "1:59"
     assert short_left(7200 - 59) == "2:00"
 }
+
+test "local deadlines follow both Rome clock changes in 2027" {
+    let spring = World { now: 1806188400, offset: HOUR, zone_change: .Some((1806195600, 2 * HOUR)) }
+    assert next_local_clock(480, spring) == 1806213600
+    assert local_clock(1806213600, spring) == "8:00"
+    assert next_local_clock(150, spring) == 1806195600
+    let fall = World { now: 1824933600, offset: 2 * HOUR, zone_change: .Some((1824944400, HOUR)) }
+    assert next_local_clock(480, fall) == 1824966000
+    assert local_clock(1824966000, fall) == "8:00"
+    assert next_local_clock(150, fall) == 1824942600
+    fall.now = 1824943200
+    assert next_local_clock(150, fall) == 1824946200
+}

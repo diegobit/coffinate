@@ -65,7 +65,8 @@ priv fn send(request: core.Request, json: bool) -> u8 needs { Terminal } {
         say(if json { std.json.encode(core.Status {}) } else { "Coffinate isn't running" })
         return if request is .Off { 0 } else { FAILED }
     }
-    if json { say(std.json.encode(reply.status)) } else if reply.ok { say(reply.text) } else { return complain(reply.text, FAILED) }
+    if !reply.ok { return complain(if reply.text.is_empty() { "Invalid reply from Coffinate" } else { reply.text }, FAILED) }
+    if json { say(std.json.encode(reply.status)) } else { say(reply.text) }
     0
 }
 

@@ -5,6 +5,7 @@
 #import <Carbon/Carbon.h>
 #import <CoreAudio/CoreAudio.h>
 #import <IOKit/pwr_mgt/IOPMLib.h>
+#import <IOKit/pwr_mgt/IOPM.h>
 #import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
 
@@ -18,6 +19,20 @@ static IMP realNextEvent;
 static IMP realCurrentEvent;
 static IMP realSetDelegate;
 
+// Exercise the installed listener with the SDK's real message number.
+static IOServiceInterestCallback lidListener;
+static void *lidContext;
+static kern_return_t keepInterest(IONotificationPortRef port, io_service_t service,
+                                 const io_name_t type, IOServiceInterestCallback callback,
+                                 void *context, io_object_t *token) {
+  kern_return_t result = IOServiceAddInterestNotification(port, service, type, callback, context, token);
+  if (result == KERN_SUCCESS && !strcmp(type, kIOGeneralInterest) && IOObjectConformsTo(service, "IOPMrootDomain")) {
+    lidListener = callback;
+    lidContext = context;
+  }
+  return result;
+}
+
 // The app's own listener for the sound output, to call without changing the output.
 static AudioObjectPropertyListenerBlock audioListener;
 static OSStatus keepListener(AudioObjectID o, const AudioObjectPropertyAddress *a, dispatch_queue_t q, AudioObjectPropertyListenerBlock b) {
@@ -25,9 +40,13 @@ static OSStatus keepListener(AudioObjectID o, const AudioObjectPropertyAddress *
   return AudioObjectAddPropertyListenerBlock(o, a, q, b);
 }
 // Exercise the real session and power dictionary readers without locking or sleeping the Mac.
+static BOOL atDesk;
 static CFDictionaryRef testSession(void) {
   if (!getenv("COFFINATE_TEST_AWAY")) return CGSessionCopyCurrentDictionary();
-  return CFBridgingRetain(@{@"kCGSSessionOnConsoleKey": @YES, @"CGSSessionScreenIsLocked": @YES});
+  return CFBridgingRetain(@{@"kCGSSessionOnConsoleKey": @YES, @"CGSSessionScreenIsLocked": @(!atDesk)});
+}
+static boolean_t testDisplayAsleep(CGDirectDisplayID display) {
+  return getenv("COFFINATE_TEST_AWAY") ? false : CGDisplayIsAsleep(display);
 }
 static CFTimeInterval testIdle(CGEventSourceStateID state, CGEventType type) {
   return getenv("COFFINATE_TEST_AWAY") ? 900 : CGEventSourceSecondsSinceLastEventType(state, type);
@@ -44,9 +63,18 @@ static IOReturn testAssertions(CFDictionaryRef *out) {
   *out = CFBridgingRetain(@{@(getpid()): @[own], @1: @[other], @2: @[display, disk]});
   return kIOReturnSuccess;
 }
+static IOReturn testCreate(CFStringRef type, CFStringRef name, CFStringRef details, CFStringRef reason,
+                           CFStringRef bundle, CFTimeInterval timeout, CFStringRef action, IOPMAssertionID *out) {
+  const char *path = getenv("COFFINATE_TEST_REFUSE_POWER");
+  if (path && access(path, F_OK) == 0) return kIOReturnError;
+  return IOPMAssertionCreateWithDescription(type, name, details, reason, bundle, timeout, action, out);
+}
 __attribute__((used, section("__DATA,__interpose"))) static struct { const void *to, *from; } swaps[] = {
+  {testCreate, IOPMAssertionCreateWithDescription},
+  {keepInterest, IOServiceAddInterestNotification},
   {keepListener, AudioObjectAddPropertyListenerBlock},
   {testSession, CGSessionCopyCurrentDictionary},
+  {testDisplayAsleep, CGDisplayIsAsleep},
   {testIdle, CGEventSourceSecondsSinceLastEventType},
   {testAssertions, IOPMCopyAssertionsByProcess}
 };
@@ -179,6 +207,13 @@ static void perform(NSString *line) {
     [(id<NSMenuDelegate>)menu.delegate menuNeedsUpdate:menu];
     describe(menu, @"");
     [said appendFormat:@"BAR <%@>\n", statusItem().button.title];
+  } else if ([cmd isEqual:@"tracking"]) {
+    [NSNotificationCenter.defaultCenter postNotificationName:arg.boolValue ? NSMenuDidBeginTrackingNotification : NSMenuDidEndTrackingNotification object:menu];
+  } else if ([cmd isEqual:@"headline"]) {
+    [said appendFormat:@"%@\n", [menu itemAtIndex:0].title];
+  } else if ([cmd isEqual:@"desk"]) {
+    atDesk = arg.boolValue;
+    [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceScreensDidWakeNotification object:NSWorkspace.sharedWorkspace];
   } else if ([cmd isEqual:@"icon-size"]) {
     NSStatusBarButton *button = statusItem().button;
     NSSize size = button.image.size;
@@ -214,6 +249,11 @@ static void perform(NSString *line) {
     if (error) [said appendFormat:@"not sent: %@\n", error];
     else if (bad.int32Value) [said appendFormat:@"error %d: %@\n", bad.int32Value, why.stringValue];
     else [said appendFormat:@"%@\n", [r paramDescriptorForKeyword:keyDirectObject].stringValue ?: @"nothing"];
+  } else if ([cmd isEqual:@"lid"]) {
+    if (lidListener) {
+      lidListener(lidContext, IO_OBJECT_NULL, kIOPMMessageClamshellStateChange, NULL);
+      [said appendString:@"lid announced\n"];
+    }
   } else if ([cmd isEqual:@"audio"]) {
     if (audioListener) { AudioObjectPropertyAddress a = {kAudioHardwarePropertyDefaultOutputDevice, kAudioObjectPropertyScopeGlobal, 0}; audioListener(1, &a); [said appendString:@"audio announced\n"]; }
     else [said appendString:@"nobody listens\n"];

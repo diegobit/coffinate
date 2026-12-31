@@ -53,6 +53,9 @@ pub struct AgentGrace { pub agent: str, pub label: str, pub at: i64 }
 
 @derive(Eq, Show)
 pub struct State {
+    /// Filled on the snapshot reported to the menu and CLI after talking to IOKit.
+    pub system_missing: bool = false
+    pub display_missing: bool = false
     pub sleep_plan: SleepPlan = SleepPlan {}
     pub dismissed_wait: i64 = 0
     pub recent_job: i64 = 0
@@ -111,6 +114,8 @@ pub struct Reason {
     pub kind: Kind
     pub name: str
     pub until: Option<i64>
+    pub grace: bool = false
+    pub process: u64 = 0
     /// Keeps the display on too.
     pub display: bool
 }
@@ -166,12 +171,12 @@ pub fn reasons(st: State, set: Settings, w: World) -> Vec<Reason> {
     if held { return out }
     smart_reasons(mut out, st, set, w)
     for h in st.holds {
-        out.push(Reason { kind: .Hold, name: h.name.clone(), until: h.until, display: false })
+        out.push(Reason { kind: .Hold, name: h.name.clone(), until: h.until, display: false, process: h.conn })
     }
     if !waiting_only(w) && db_work_active(set.t3, st.t3_muted, st.t3_busy_at, w.t3, set.t3_grace_minutes, w.now) {
         let (name, until) = match w.t3 {
             .Working { threads } => if threads == 0 {
-                ("T3 Code just finished", match st.t3_busy_at { .Some(at) => Option<i64>.Some(at + set.t3_grace_minutes * MINUTE), .None => Option<i64>.None })
+                ("T3 Code", match st.t3_busy_at { .Some(at) => Option<i64>.Some(at + set.t3_grace_minutes * MINUTE), .None => Option<i64>.None })
             } else if threads == 1 {
                 ("T3 Code, 1 thread", Option<i64>.None)
             } else {
@@ -179,12 +184,12 @@ pub fn reasons(st: State, set: Settings, w: World) -> Vec<Reason> {
             }
             .Absent | .Stopped | .Unreadable { .. } => ("T3 Code", Option<i64>.None)
         }
-        out.push(Reason { kind: .T3, name, until, display: false })
+        out.push(Reason { kind: .T3, name, grace: until.is_some(), until, display: false })
     }
     if db_work_active(set.opencode, st.opencode_muted, st.opencode_busy_at, w.opencode, set.t3_grace_minutes, w.now) {
         let (name, until) = match w.opencode {
             .Working { threads } => if threads == 0 {
-                ("OpenCode just finished", match st.opencode_busy_at { .Some(at) => Option<i64>.Some(at + set.t3_grace_minutes * MINUTE), .None => Option<i64>.None })
+                ("OpenCode", match st.opencode_busy_at { .Some(at) => Option<i64>.Some(at + set.t3_grace_minutes * MINUTE), .None => Option<i64>.None })
             } else if threads < 0 {
                 ("OpenCode", Option<i64>.None)
             } else if threads == 1 {
@@ -194,7 +199,7 @@ pub fn reasons(st: State, set: Settings, w: World) -> Vec<Reason> {
             }
             .Absent | .Stopped | .Unreadable { .. } => ("OpenCode", Option<i64>.None)
         }
-        out.push(Reason { kind: .OpenCode, name, until, display: false })
+        out.push(Reason { kind: .OpenCode, name, grace: until.is_some(), until, display: false })
     }
     // Group active hook turns by agent, then show grace for recently finished agents.
     let seen_agents: Vec<str> = []
@@ -214,7 +219,7 @@ pub fn reasons(st: State, set: Settings, w: World) -> Vec<Reason> {
     for g in st.agent_grace {
         let end = g.at + set.t3_grace_minutes * MINUTE
         if !seen_agents.contains(g.agent) && end > w.now {
-            out.push(Reason { kind: .Hook, name: "${g.label} just finished", until: .Some(end), display: false })
+            out.push(Reason { kind: .Hook, name: g.label.clone(), grace: true, until: .Some(end), display: false })
         }
     }
     for t in set.triggers {
@@ -532,7 +537,7 @@ priv fn criterion_met(c: Criterion, st: State, w: World, was: bool) -> bool {
         .Wifi { name } => !name.is_empty() && w.wifi == name
         .Audio { id, .. } => !id.is_empty() && w.audio == id
         .Volume { name } => w.volumes.contains(name)
-        .Cpu { percent } => w.cpu >= (if was { percent - CPU_SLACK } else { percent })
+        .Cpu { percent } => w.cpu >= (if was { std.num.max(1, percent - CPU_SLACK) } else { percent })
         .Idle { is, minutes } => compare(is, w.now - st.input_at, minutes * MINUTE)
         .Schedule { days, from, to } => in_schedule(days, from, to, w)
     }
@@ -579,7 +584,9 @@ pub fn lid_safe(st: State, w: World) -> bool {
 
 priv fn step_lid(mut st: State, set: Settings, w: World) -> Vec<Action> {
     if w.hot { st.lid_hot = true } else if !w.lid_shut { st.lid_hot = false }
-    let on = set.lid && wanted(st, set, w).system && lid_safe(st, w)
+    // The idle assertion stays in place across both edges. Only a shut lid
+    // without an external display needs the system-wide sleep switch.
+    let on = set.lid && w.lid_shut && wanted(st, set, w).system && lid_safe(st, w)
     if on == st.lid { return [] }
     st.lid = on
     // Allowed to sleep again behind a closed lid, macOS doesn't do it by itself.
@@ -609,7 +616,10 @@ priv fn step_drives(mut st: State, set: Settings, w: World) -> Vec<Action> {
 // What to read, and when to look again
 
 pub fn watches(st: State, set: Settings) -> Watches {
-    let out = Watches { t3: set.t3, opencode: set.opencode, apps: set.opencode || set.night_shift, lid: set.lid || set.night_shift || set.remote_wait }
+    let out = Watches { t3: set.t3, opencode: set.opencode, apps: set.t3 || set.opencode || set.night_shift, lid: set.lid || set.night_shift || set.remote_wait }
+    // Sample on the completion edge (including a hook Stop) and until release.
+    out.presence = st.sleep_plan.t3_busy || st.sleep_plan.opencode_busy || st.sleep_plan.hook_finished
+        || st.t3_busy_at.is_some() || st.opencode_busy_at.is_some() || !st.agent_grace.is_empty() || st.sleep_plan.due > 0
     if st.session is .Some(s) {
         if s.until is .App { .. } { out.apps = true }
         if s.until is .File { .. } { out.file = true }
@@ -702,9 +712,10 @@ pub fn next_check(st: State, set: Settings, w: World) -> Option<i64> {
                         .Cpu { .. } => { times.push(w.now + POLL) }
                         .Idle { minutes, .. } => { times.push(soon(st, w, minutes)) }
                         .Schedule { from, to, .. } => {
-                            times.push(next_clock(from, w.now, w.offset))
-                            times.push(next_clock(to, w.now, w.offset))
-                            times.push(next_clock(0, w.now, w.offset))
+                            if w.zone_change is .Some(change) { if change.0 > w.now { times.push(change.0) } }
+                            times.push(next_local_clock(from, w))
+                            times.push(next_local_clock(to, w))
+                            times.push(next_local_clock(0, w))
                         }
                         _ => {}
                     }

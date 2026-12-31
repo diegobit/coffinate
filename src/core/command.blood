@@ -104,8 +104,9 @@ pub struct Status {
     pub display_awake: bool = false
     pub until: Option<i64> = .None
     pub reasons: Vec<StatusReason> = []
-    /// It would stay awake with its lid closed too.
+    /// Coffinate currently holds the system-wide closed-lid block.
     pub lid: bool = false
+    pub protection: str = "off"
     /// Why nothing may keep the Mac awake now.
     pub held_back: Option<str> = .None
     pub problems: Vec<str> = []
@@ -116,14 +117,16 @@ pub struct StatusReason { pub kind: str = "", pub name: str = "", pub until: Opt
 
 pub fn status(st: State, set: Settings, w: World, problems: Vec<str>) -> Status {
     let want = wanted(st, set, w)
+    let awake = st.lid || (want.system && !st.system_missing)
     Status {
         running: true
         next_wake: w.scheduled_wake
-        awake: want.system
-        display_awake: want.display
-        until: if want.system { latest_end(st, set, w, false) } else { Option<i64>.None }
+        awake
+        display_awake: want.display && !st.display_missing
+        until: if awake { latest_end(st, set, w, false) } else { Option<i64>.None }
         reasons: [StatusReason { kind: kind_name(r.kind), name: r.name.clone(), until: r.until, display: r.display } for r in reasons(st, set, w)]
         lid: st.lid
+        protection: if st.lid { "hard" } else if awake { "soft" } else { "off" }
         held_back: held_back(set, w)
         problems: problems.clone()
     }
@@ -142,7 +145,7 @@ pub fn obey(mut st: State, set: Settings, w: World, move r: Request, problems: V
             .Default => start_default(mut st, set, w)
             .Forever => start(mut st, set, w, .Forever)
             .For { seconds } => start(mut st, set, w, .At { time: w.now + std.num.clamp(seconds, 1, LONGEST) })
-            .At { minute } => start(mut st, set, w, .At { time: next_clock(minute, w.now, w.offset) })
+            .At { minute } => start(mut st, set, w, .At { time: next_local_clock(minute, w) })
         }
         .Off => turn_off(mut st, w)
         .Status => {}
@@ -164,7 +167,7 @@ pub fn obey(mut st: State, set: Settings, w: World, move r: Request, problems: V
 }
 
 /// The headline and, when there are several, each reason on its line.
-priv fn summary(st: State, set: Settings, w: World, problems: Vec<str>) -> str {
+pub fn summary(st: State, set: Settings, w: World, problems: Vec<str>) -> str {
     let lines: Vec<str> = [headline(st, set, w)]
     let all = reasons(st, set, w)
     if all.len() > 1 { for r in all { lines.push("  ${describe(r, w)}") } }
