@@ -39,6 +39,7 @@ pub enum Choice {
     PreviewSound { start: bool }
     /// Connects or disconnects lifecycle hooks.
     ToggleHook { agent: str }
+    NightUntilPluggedIn
     ShowLidSetup
     ToggleLogin
     Quit
@@ -169,7 +170,7 @@ pub fn menu(st: State, set: Settings, w: World, extras: Extras) -> Vec<Item> {
     if ends { out.push(submenu("Extend by", [pick(long_left(m * MINUTE), .Extend { minutes: m }) for m in LENGTHS])) }
     if all.len() > 0 { out.push(pick("Turn Off", .TurnOff)) }
     out.push(line())
-    out.push(submenu("Quick Settings", quick_items(set)))
+    out.push(submenu("Quick Settings", quick_items(st, set)))
     out.push(Item { title: "Settings…", choice: .Some(.OpenSettings { tab: .None }), key: "," })
     out.push(line())
     out.push(pick("Quit Coffinate", .Quit))
@@ -300,13 +301,25 @@ priv fn watching_note(st: State, set: Settings, w: World) -> str {
     if parts.is_empty() { "" } else { "Watching ${std.text.join(parts, ", ")}" }
 }
 
-priv fn quick_items(set: Settings) -> Vec<Item> {
+priv fn quick_items(st: State, set: Settings) -> Vec<Item> {
     let out: Vec<Item> = [
         toggle("Allow Display Sleep", set.display_sleep, .DisplaySleep { on: !set.display_sleep }),
         toggle("Show Time Left", set.show_time, .ShowTime { on: !set.show_time }),
         toggle("Stay Awake with Lid Closed", set.lid, .Lid { on: !set.lid }),
-        line(),
     ]
+    if !set.night_shift {
+        out.push(pick("Set Up Night Shift…", .OpenSettings { tab: .Some(.Agents) }))
+    } else if set.end_when_unplugged {
+        out.push(pick("Night Shift on Battery (Blocked in Sessions)…", .OpenSettings { tab: .Some(.Sessions) }))
+    } else {
+        let temporary = st.night_battery != .Off
+        out.push(submenu("Night Shift on Battery", [
+            toggle("Off", !temporary && !set.night_shift_on_battery, .NightShiftOnBattery { on: false }),
+            Item { title: "Until I Plug Back In", on: temporary, choice: .Some(.NightUntilPluggedIn) },
+            toggle("Always", set.night_shift_on_battery, .NightShiftOnBattery { on: true }),
+        ]))
+    }
+    out.push(line())
     if set.triggers.len() > 0 {
         out.push(toggle("Use Triggers", set.triggers_on, .TriggersOn { on: !set.triggers_on }))
     } else {

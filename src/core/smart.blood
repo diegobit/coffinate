@@ -11,18 +11,29 @@ pub fn waiting_only(st: State, w: World) -> bool {
     since > 0 && active == .Working { threads: 0 }
 }
 
-pub fn night_allowed(set: Settings, w: World) -> bool {
-    set.night_shift && w.plugged && !w.hot && held_back(set, w).is_none()
+/// A one-time allowance can be armed before the adapter is disconnected.
+@derive(Copy, Eq, Show)
+pub enum NightBattery { Off, Armed, Active }
+
+pub fn night_allowed(st: State, set: Settings, w: World) -> bool {
+    set.night_shift && (w.plugged || set.night_shift_on_battery || st.night_battery != .Off) && !w.hot && held_back(set, w).is_none()
 }
 
-pub fn wake_target(set: Settings, w: World) -> i64 {
-    if night_allowed(set, w) && w.next_job > w.now + WAKE_LEAD { w.next_job - WAKE_LEAD } else { 0 }
+pub fn wake_target(st: State, set: Settings, w: World) -> i64 {
+    if night_allowed(st, set, w) && w.next_job > w.now + WAKE_LEAD { w.next_job - WAKE_LEAD } else { 0 }
 }
 
 pub fn step_smart(mut st: State, set: Settings, w: World) {
     if waiting_only(st, w) { st.t3_busy_at = .None }
     if w.waiting_since == 0 { st.dismissed_wait = 0 }
-    if !night_allowed(set, w) { st.starting_job = 0; st.recent_job = 0; return }
+    if !set.night_shift || set.end_when_unplugged || set.night_shift_on_battery {
+        st.night_battery = .Off
+    } else if st.night_battery == .Armed && !w.plugged {
+        st.night_battery = .Active
+    } else if st.night_battery == .Active && w.plugged {
+        st.night_battery = .Off
+    }
+    if !night_allowed(st, set, w) { st.starting_job = 0; st.recent_job = 0; return }
     // Keep an absolute launch deadline. A different agent can start or
     // finish in the meantime, and must never extend or cancel this deadline.
     if st.starting_job <= w.now { st.recent_job = std.num.max(st.recent_job, st.starting_job) }
@@ -39,7 +50,7 @@ pub fn step_smart(mut st: State, set: Settings, w: World) {
 }
 
 pub fn smart_reasons(mut out: Vec<Reason>, st: State, set: Settings, w: World) {
-    if night_allowed(set, w) && st.starting_job > 0 && st.starting_job != st.skipped_job && w.now < st.starting_job + START_TIMEOUT {
+    if night_allowed(st, set, w) && st.starting_job > 0 && st.starting_job != st.skipped_job && w.now < st.starting_job + START_TIMEOUT {
         out.push(Reason { kind: .Night, name: "Scheduled run at ${local_clock(st.starting_job, w)}", until: .Some(st.starting_job + START_TIMEOUT), display: false })
     }
     if !set.remote_wait || w.hot { return }
@@ -57,7 +68,7 @@ pub fn smart_reasons(mut out: Vec<Reason>, st: State, set: Settings, w: World) {
 }
 
 pub fn smart_times(mut times: Vec<i64>, st: State, set: Settings, w: World) {
-    if night_allowed(set, w) {
+    if night_allowed(st, set, w) {
         // Reconcile non-WAL schedules, clock jumps and a missed database notification.
         times.push(w.now + (if st.starting_job > 0 { 5 } else { 60 }))
         if w.next_job > w.now + BRIDGE { times.push(w.next_job - BRIDGE) }

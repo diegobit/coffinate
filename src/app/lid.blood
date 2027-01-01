@@ -80,7 +80,7 @@ priv fn reconcile_lid(mut app: App) needs { Mac } {
     }
     if app.lid_released {
         app.lid_released = false
-        if !on && app.w.lid_shut && (!core.wanted(app.st, app.set, app.w).system || !core.lid_safe(app.st, app.w)) {
+        if !on && app.w.lid_shut && (!core.wanted(app.st, app.set, app.w).system || !core.lid_safe(app.st, app.set, app.w)) {
             app.lid.sleep_if_shut()
         }
     }

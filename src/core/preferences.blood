@@ -36,6 +36,7 @@ pub enum Preference {
     Sound { name: str }
     AutomaticSounds { on: bool }
     NightShift { on: bool }
+    NightShiftOnBattery { on: bool }
     SleepAfterWork { on: bool }
     RemoteWait { on: bool }
     T3 { on: bool }
@@ -75,6 +76,7 @@ pub fn apply_preference(set: Settings, pref: Preference) -> Settings {
         .AutomaticSounds { on } => to.automatic_sounds = on
         .Sound { name } => { to.sound = name.clone() }
         .NightShift { on } => to.night_shift = on
+        .NightShiftOnBattery { on } => to.night_shift_on_battery = on
         .SleepAfterWork { on } => to.sleep_after_work = on
         .RemoteWait { on } => to.remote_wait = on
         .T3 { on } => { to.t3 = on; to.quick_agent = "t3" }
@@ -139,6 +141,12 @@ pub fn battery_label(mode: i64) -> str {
     if mode < 0 { "Never on battery" }
     else if mode == 0 { "Stay awake at any level" }
     else { "Stay awake down to $mode%" }
+}
+
+pub fn lid_note(mode: i64) -> str {
+    if mode < 0 { "Sleeps on battery or when the Mac gets hot." }
+    else if mode == 0 { "Sleeps when the Mac gets hot. No battery limit is set." }
+    else { "Sleeps below $mode% on battery or when the Mac gets hot." }
 }
 
 pub fn drive_every_label(seconds: i64) -> str {

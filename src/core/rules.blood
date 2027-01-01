@@ -4,8 +4,6 @@ namespace core
 
 /// How long a watched file must stop growing before its download counts as done.
 pub const FILE_QUIET: i64 = 120
-/// Below this battery level a closed lid lets the Mac sleep, whatever the other settings say.
-pub const LID_BATTERY_FLOOR: i64 = 20
 /// Once the pointer is being moved, how often.
 pub const POINTER_EVERY: i64 = 60
 /// How often a condition that macOS doesn't announce is read again.
@@ -62,6 +60,7 @@ pub struct State {
     pub dismissed_wait: i64 = 0
     pub recent_job: i64 = 0
     pub starting_job: i64 = 0
+    pub night_battery: NightBattery = .Off
     pub skipped_job: i64 = 0
     pub session: Option<Session> = .None
     pub holds: Vec<Hold> = []
@@ -584,18 +583,16 @@ priv fn step_idle(mut st: State, set: Settings, w: World) -> Vec<Action> {
     out
 }
 
-/// Whether the Mac may stay awake with its lid closed.
-pub fn lid_safe(st: State, w: World) -> bool {
-    if w.hot || st.lid_hot { return false }
-    if w.plugged { return true }
-    match w.battery { .Some(level) => level >= LID_BATTERY_FLOOR, .None => true }
+/// A manual session can override the battery rule only with the lid open.
+pub fn lid_safe(st: State, set: Settings, w: World) -> bool {
+    !w.hot && !st.lid_hot && held_back(set, w).is_none()
 }
 
 priv fn step_lid(mut st: State, set: Settings, w: World) -> Vec<Action> {
     if w.hot { st.lid_hot = true } else if !w.lid_shut { st.lid_hot = false }
     // The idle assertion stays in place across both edges. Only a shut lid
     // without an external display needs the system-wide sleep switch.
-    let on = set.lid && w.lid_shut && wanted(st, set, w).system && lid_safe(st, w)
+    let on = set.lid && w.lid_shut && wanted(st, set, w).system && lid_safe(st, set, w)
     if on == st.lid { return [] }
     st.lid = on
     // Allowed to sleep again behind a closed lid, macOS doesn't do it by itself.

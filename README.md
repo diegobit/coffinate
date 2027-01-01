@@ -8,7 +8,7 @@
 
 Think `caffeinate` or Amphetamine for coding agents. Coffinate keeps your Mac awake while **T3 Code**, **OpenCode**, **Claude Code**, or **Codex** is working. The little coffin in your menu bar closes when your Mac can sleep again.
 
-Plug in your Mac and enable [Night Shift](#night-shift-experimental) to wake it two minutes before a scheduled local **T3 Code** or **Codex Desktop** task.
+Enable [Night Shift](#night-shift-experimental) to wake your Mac two minutes before a scheduled local **T3 Code** or **Codex Desktop** task. Wakes use AC power by default. You can also allow them on battery.
 
 All detection runs locally. No network requests, no telemetry.
 
@@ -44,24 +44,24 @@ Download `Coffinate-vX.Y.Z-arm64.zip` from [Releases](https://github.com/diegobi
 
 ## Smart Sleep
 
-Open **Settings → AI Agents**.
+Open **Settings → AI Agents → Agent Connections**.
 
-- Coffinate detects **T3 Code** and **OpenCode** automatically by default.
-- For **Claude Code** or **Codex**, move Coffinate to `/Applications` and click **Connect** next to your agent. Restart the agent and review any trust prompt.
+- **Automatic Detection** watches **T3 Code** and **OpenCode** by default.
+- For **Claude Code** or **Codex**, move Coffinate to `/Applications` and click **Connect** next to your agent under **Terminal Agent Hooks**. Restart the agent and review any trust prompt.
 
 ### Sleep after work
 
 When you're using your Mac, Coffinate releases the agent's hold as soon as it detects that work has ended. T3 Code and OpenCode are checked about every five seconds during work. Other agents, manual sessions and triggers keep their own holds.
 
-If your Mac is locked, all displays are asleep, or the lid is closed without an external display, Coffinate waits **1 minute** by default. The menu shows the time left when this delay is the only thing keeping the Mac awake. Returning to an unlocked Mac with a lit display cancels the delay and any pending sleep request. **Keep awake after work finishes when away** controls the delay for both scheduled and ordinary work. Updates preserve your saved delay.
+If your Mac is locked, all displays are asleep, or the lid is closed without an external display, Coffinate waits **1 minute** by default. The menu shows the time left when this delay is the only thing keeping the Mac awake. Returning to an unlocked Mac with a lit display cancels the delay and any pending sleep request. **Keep awake after any agent finishes while you’re away** controls the delay for both scheduled and ordinary work. Updates preserve your saved delay.
 
-Under **Advanced 🦇**, check **Put Mac to sleep after agents finish if you’re away**. Then lock your Mac or let the displays go to sleep. If you use your Mac during the delay or another app needs it awake, Coffinate skips sleep for that run.
+Under **Night Shift 🦇**, check **Put Mac to sleep after agents finish if you’re away**. Then lock your Mac or let the displays go to sleep. If you use your Mac during the delay or another app needs it awake, Coffinate skips sleep for that run.
 
 <p align="center">
-  <img src="assets/advanced.png" alt="All three Advanced options are checked for scheduled wakes on AC power, sleep after work while away, and up to 30 minutes for remote approvals." width="560">
+  <img src="assets/advanced.png" alt="Night Shift with scheduled wakes, sleep after work and remote approvals enabled. Also wake on battery is unchecked." width="560">
 </p>
 
-*Each option works independently and is off by default.* [View all AI Agents settings](assets/smart-sleep.png)
+*Sleep after work and remote approvals work even when scheduled wakes are off.* [View all AI Agents settings](assets/smart-sleep.png)
 
 **Turn Off** pauses each T3 run currently working, including later approvals and resumptions of that run. If a run is already waiting, Turn Off dismisses just that approval. A new run can keep the Mac awake immediately, even in the same thread. Select the paused T3 menu item to resume tracking. These choices last for the current Coffinate process. Older T3 databases without run IDs use a single pause until all work stops.
 
@@ -93,11 +93,19 @@ For remote approvals, repeated observations of the same wait do not restart the 
 
 Schedule a local T3 Code or Codex Desktop task for **2:00 AM** and Coffinate asks macOS to wake at **1:58 AM**. Pair this with [Sleep after work](#sleep-after-work) so your Mac can go back to sleep when the agent finishes.
 
-1. In **Settings → AI Agents → Advanced 🦇**, enable **Wake for scheduled T3 Code and Codex tasks on AC power** and approve the one-time setup.
-2. Keep your Mac plugged in and leave both Coffinate and the scheduling app running. Keep T3 Code detection on for T3 tasks. For Codex, click **Connect** so longer tasks stay protected.
+1. In **Settings → AI Agents → Night Shift 🦇**, enable **Wake for scheduled T3 Code and Codex tasks** and approve the one-time setup.
+2. Leave both Coffinate and the scheduling app running. Keep T3 Code detection on for T3 tasks. For Codex, click **Connect** so longer tasks stay protected.
 3. Check the next wake time in the Coffinate menu before you leave.
 
-Wakes are best effort, especially with a closed lid. They do not boot a powered-off Mac, unlock a session or start an agent.
+Keep your Mac plugged in by default. To allow scheduled wakes without the adapter, open **Quick Settings → Night Shift on Battery**.
+
+- **Off** keeps scheduled wakes on AC power only. This is the default, including after an upgrade.
+- **Until I Plug Back In** covers one stretch on battery. Choose it before or after unplugging. It returns to **Off** when Coffinate sees the adapter reconnect or when you quit the app.
+- **Always** saves the same preference as checking **Also wake on battery** in AI Agents.
+
+Overnight tasks can drain the battery. Coffinate respects **Settings → Sessions → On battery**, including **Never on battery** and the charge limit you choose. It also skips scheduling when the Mac gets hot.
+
+Wakes are best effort, especially on battery or with a closed lid. They do not boot a powered-off Mac, unlock a session or start an agent.
 
 <details>
 <summary>How scheduling and the wake helper work</summary>
@@ -106,7 +114,7 @@ Coffinate requests one wake for the earliest local task. Run `coffinate status -
 
 Within three minutes of a start, Coffinate keeps the system awake with the display free to sleep. Once it recognizes the scheduled T3 run or a matching Codex automation hook, normal agent tracking takes over. If the task fails to start or the scheduler provides no confirmation, startup protection expires one minute after the scheduled time. Any active agent still keeps the Mac awake. The two delays never stack.
 
-Codex Desktop uses the local automation database. Webhooks without a next run and cloud-only tasks do not trigger wakes. The database formats are private and may change. Schedule changes take effect when Coffinate next reads them while awake. It cannot observe changes while asleep, so unplugging a sleeping Mac may still leave one wake pending.
+Codex Desktop uses the local automation database. Webhooks without a next run and cloud-only tasks do not trigger wakes. The database formats are private and may change. Coffinate checks schedules and power while awake. A wake can remain pending if you unplug a sleeping Mac, and Coffinate can miss a reconnect if you unplug again before it wakes.
 
 The native wake helper lives in `/Library/PrivilegedHelperTools/com.diegobit.coffinate.wake`. A dedicated sudoers rule lets your account call it with a Unix timestamp or zero to cancel. It only manages Coffinate’s own one-shot wake. Disabling Night Shift or quitting normally cancels the request. A crash can leave one pending wake.
 
@@ -115,7 +123,7 @@ The native wake helper lives in `/Library/PrivilegedHelperTools/com.diegobit.cof
 ## Everyday controls
 
 - **One-click daily sessions.** Right-click the coffin icon to toggle your default session (2 hours, display on, stops below 10% battery), or pick a duration, clock time, running app, or active download.
-- **Closed-lid mode.** Set it up separately in **Settings → Sessions**. With the lid open, Coffinate prevents idle sleep and you can still choose Sleep from the Apple menu. Closing the lid without an active external display switches to system-wide protection while work or its countdown is active. Opening the lid restores manual sleep immediately. If the last hold ends with the lid still shut, Coffinate restores sleep and asks macOS to sleep. A `launchd` guard restores sleep if the app crashes. Serious heat or battery power below 20% disables closed-lid protection.
+- **Closed-lid mode.** Set it up separately in **Settings → Sessions**. With the lid open, Coffinate prevents idle sleep and you can still choose Sleep from the Apple menu. Closing the lid without an active external display switches to system-wide protection while work or its countdown is active. Opening the lid restores manual sleep immediately. If the last hold ends with the lid still shut, Coffinate restores sleep and asks macOS to sleep. A `launchd` guard restores sleep if the app crashes. Closed-lid mode follows **On battery** (down to 10% by default). Serious heat always disables closed-lid protection.
 - **Triggers & Drive Alive.** Automatic rules (apps, displays, USB, Bluetooth, Wi-Fi, audio, battery, power, volumes, CPU, idle time, schedule) with an inline editor, plus periodic writes to keep external drives from spinning down.
 - **Sound on your terms.** Manual changes play the selected sound. Enable *Play sounds for automatic changes* in Settings → General to hear agents, triggers and timers too. The open and closed icons use the same menu bar width.
 - **Native & unobtrusive.** Slim menu with *Quick Settings*, a native 5-tab Settings window (`⌘,`), global shortcut, themed open/close sounds, and AppleScript.
@@ -168,18 +176,18 @@ test/settings.sh
 test/terminal.sh
 test/t3.sh
 test/ai.sh
-test/smart.sh                             # simulated AC and wake events, requires jq
+test/smart.sh                             # simulated AC, battery and wake events, requires jq
 test/sessions.sh
 test/helpers.sh                           # mocked helper setup and removal
 test/socket.sh                            # delayed clients and interrupted reads
 test/triggers.sh
 test/extras.sh
-./release.sh 0.5.1 --no-publish           # updates source versions, builds ZIP, SHA-256 and local cask
+./release.sh 0.5.2 --no-publish           # updates source versions, builds ZIP, SHA-256 and local cask
 ```
 
 Local builds use ad-hoc signing. For distribution, set `COFFINATE_SIGN_IDENTITY` to a Developer ID Application identity and `COFFINATE_NOTARY_PROFILE` to a stored notarytool keychain profile. The build signs both helpers and the app, submits the bundle and staples the ticket. Leave both unset for the test bundle so the UI test harness can load.
 
-Before relying on unattended wakes, validate on the intended Mac. Schedule a harmless local task ten minutes ahead, confirm the matching owner in `pmset -g sched`, reschedule and cancel it, and verify other apps’ events remain intact. Repeat with the Mac asleep on AC and confirm the task actually ran in the agent. Test the open and closed lid separately on a ventilated desk.
+Before relying on unattended wakes, validate on the intended Mac. Schedule a harmless local task ten minutes ahead, confirm the matching owner in `pmset -g sched`, reschedule and cancel it, and verify other apps’ events remain intact. Repeat with the Mac asleep on AC and, if enabled, on battery. Confirm the task actually ran in the agent. Test the open and closed lid separately on a ventilated desk.
 
 `src/core` holds pure rules, `src/mac` talks to macOS via direct FFI, and `src/app` connects them. Deliberately left out: Cisco VPN/DNS/IP triggers, custom icons, statistics.
 

@@ -59,11 +59,16 @@ $d do "pick Quick Settings/Allow Display Sleep" >/dev/null
 has "Quick Settings syncs into window" "$($d do 'control display_sleep')" "state=1"
 $d do "event DsOf" >/dev/null
 has "AppleScript syncs into window" "$($d do 'control display_sleep')" "state=0"
+has "lid note follows the default floor" "$($d do 'control lid_note')" "Sleeps below 10% on battery or when the Mac gets hot."
+$d do "select battery_mode Stay awake at any level" >/dev/null
+has "lid note explains no floor" "$($d do 'control lid_note')" "Sleeps when the Mac gets hot. No battery limit is set."
 $d do "select battery_mode Never on battery" >/dev/null
+has "lid note follows AC only" "$($d do 'control lid_note')" "Sleeps on battery or when the Mac gets hot."
 is "unified battery writes end_when_unplugged" "$(grep -c '"end_when_unplugged": true' "$dir/home/settings.json")" 1
 $d do "select battery_mode Stay awake down to 20%" >/dev/null
 is "unified battery clears end_when_unplugged" "$(grep -c '"end_when_unplugged": false' "$dir/home/settings.json")" 1
 is "unified battery sets floor 20" "$(grep -c '"battery_floor": 20' "$dir/home/settings.json")" 1
+has "lid note updates immediately" "$($d do 'control lid_note')" "Sleeps below 20% on battery or when the Mac gets hot."
 
 has "screen saver enabled initially" "$($d do 'control saver_minutes')" "enabled=1"
 $d do "select pointer_minutes After 5 min" >/dev/null
@@ -72,13 +77,38 @@ $d do "select pointer_minutes Never" >/dev/null
 has "disabling Move Pointer re-enables Screen Saver" "$($d do 'control saver_minutes')" "enabled=1"
 
 # 5. AI Agents tab: live status + inline hook setup feedback
-$d do "tab AI Agents" >/dev/null
-has "Advanced scheduled wake option" "$($d do 'control night_shift')" "Wake for scheduled T3 Code and Codex tasks on AC power"
+$d do "pick Quick Settings/Set Up Night Shift…" >/dev/null
+has "Night Shift setup opens AI Agents" "$($d do tabs)" "selected: AI Agents"
+has "automatic connections heading" "$($d do 'control automatic_detection')" "text=Automatic Detection"
+has "hook connections heading" "$($d do 'control terminal_agent_hooks')" "text=Terminal Agent Hooks"
+has "shared delay label" "$($d do 'control grace_label')" "Keep awake after any agent finishes while you’re away"
+$d do "select grace_minutes 5 min" >/dev/null
+is "shared delay saved" "$(jq -r .t3_grace_minutes "$dir/home/settings.json")" 5
+$d do "select grace_minutes 1 min" >/dev/null
+has "Night Shift scheduled wake option" "$($d do 'control night_shift')" "Wake for scheduled T3 Code and Codex tasks state=0"
+has "battery wakes disabled before setup" "$($d do 'control night_shift_on_battery')" "state=0 enabled=0"
+$d do "click night_shift" >/dev/null
+has "battery wakes are opt-in" "$($d do 'control night_shift_on_battery')" "state=0 enabled=1"
+quick="pick Quick Settings/Night Shift on Battery"
+$d do "$quick/Until I Plug Back In" >/dev/null
+has "temporary allowance visible in Settings" "$($d do 'control night_shift_on_battery')" "until I plug back in) state=1 enabled=1"
+is "temporary allowance stays out of saved settings" "$(jq -r .night_shift_on_battery "$dir/home/settings.json")" false
+$d do "click night_shift_on_battery" >/dev/null
+has "Settings can clear temporary allowance" "$($d do menu)" "[x] Off"
+$d do "click night_shift_on_battery" >/dev/null
+has "Settings enables persistent battery wakes" "$($d do menu)" "[x] Always"
+is "battery preference saved" "$(jq -r .night_shift_on_battery "$dir/home/settings.json")" true
+$d do "tab Sessions" "select battery_mode Never on battery" "tab AI Agents" >/dev/null
+has "Sessions overrides battery wakes" "$($d do 'control night_shift_on_battery')" "blocked by “Never on battery” in Sessions) state=1 enabled=0"
+$d do "pick Quick Settings/Night Shift on Battery (Blocked in Sessions)…" >/dev/null
+has "blocked shortcut opens Sessions" "$($d do tabs)" "selected: Sessions"
+$d do "select battery_mode Stay awake down to 20%" "tab AI Agents" "$quick/Off" >/dev/null
+has "Quick Settings disables battery wakes" "$($d do 'control night_shift_on_battery')" "state=0 enabled=1"
 has "Smart Sleep is opt-in" "$($d do 'control sleep_after_work')" "state=0 enabled=1"
 $d do "click sleep_after_work" >/dev/null
 is "Smart Sleep preference saved" "$(jq -r .sleep_after_work "$dir/home/settings.json")" true
 $d do "click remote_wait" >/dev/null
-is "Advanced remote approval option saved" "$(jq -r .remote_wait "$dir/home/settings.json")" true
+is "remote approval option saved" "$(jq -r .remote_wait "$dir/home/settings.json")" true
 $d do "click remote_wait" >/dev/null
 has "T3 status Off" "$($d do 'control t3_status')" "text=Off"
 $d do "click t3" >/dev/null
@@ -86,7 +116,7 @@ has "T3 status Not found when on" "$($d do 'control t3_status')" "text=Not found
 $d do "click connect_codex" >/dev/null
 has "Codex hooks installed inline" "$($d do 'control hook_feedback_label')" "Hooks installed"
 $d do "close-settings" "pick Settings…" "tab AI Agents" >/dev/null
-has "reopening restores hook instructions" "$($d do 'control hook_feedback_label')" "Connect installs lifecycle hooks"
+has "reopening restores hook instructions" "$($d do 'control hook_feedback_label')" "Connect adds hooks to your agent’s settings and keeps existing hooks."
 has "Smart Sleep remains checked" "$($d do 'control sleep_after_work')" "state=1 enabled=1"
 $d do "click sleep_after_work" >/dev/null
 is "Smart Sleep can be disabled" "$(jq -r .sleep_after_work "$dir/home/settings.json")" false

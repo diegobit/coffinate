@@ -489,20 +489,50 @@ test "the closed lid follows the session and puts the Mac to sleep at its end" {
     assert step(mut st, set, w).is_empty()
 }
 
-test "heat or a battery under 20% ends the closed lid, not the session" {
+test "a closed lid follows the selected battery floor, including the default and custom values" {
+    for floor in [10i64, 5, 37] {
+        let st = State {}
+        let set = Settings {}
+        if floor != 10 { set = apply_preference(set, .BatteryMode { mode: floor }) }
+        let w = on_battery(floor)
+        w.lid_shut = true
+        hold(mut st, Hold { name: "work" })
+        assert step(mut st, set, w) == [Action.KeepLidAwake { on: true }]
+        w.battery = .Some(floor - 1)
+        assert step(mut st, set, w) == [Action.KeepLidAwake { on: false }, Action.SleepNow]
+        assert !awake(st, set, w)
+        w.plugged = true
+        assert step(mut st, set, w) == [Action.KeepLidAwake { on: true }]
+    }
+}
+
+test "a manual session below the limit cannot bypass the closed-lid battery rule" {
     let st = State {}
-    let set = Settings { t3: false, lid: true }
-    let w = on_battery(20)
+    let set = Settings {}
+    let w = on_battery(9)
+    start(mut st, set, w, .Forever)
+    w.lid_shut = true
+    assert step(mut st, set, w).is_empty() && awake(st, set, w) && !st.lid
+    set = apply_preference(set, .BatteryMode { mode: 0 })
+    assert step(mut st, set, w) == [Action.KeepLidAwake { on: true }]
+    set = apply_preference(set, .BatteryMode { mode: -1 })
+    w.battery = .Some(90)
+    let _ = step(mut st, set, w)
+    assert !st.lid && !lid_safe(st, set, w)
+    w.plugged = true
+    assert lid_safe(st, set, w)
+}
+
+test "heat ends closed-lid protection even without a battery limit" {
+    let st = State {}
+    let set = Settings { t3: false, lid: true, battery_floor: 0 }
+    let w = on_battery(5)
     start(mut st, set, w, .Forever)
     w.lid_shut = true
     assert step(mut st, set, w) == [Action.KeepLidAwake { on: true }]
-    w.battery = .Some(19)
-    assert step(mut st, set, w) == [Action.KeepLidAwake { on: false }, Action.SleepNow]
-    assert awake(st, set, w)
-    w.plugged = true
-    assert step(mut st, set, w) == [Action.KeepLidAwake { on: true }]
     w.hot = true
     assert step(mut st, set, w) == [Action.KeepLidAwake { on: false }, Action.SleepNow]
+    assert awake(st, set, w)
     // Cooling down in the bag isn't enough: the lid has to open.
     w.hot = false
     assert step(mut st, set, w).is_empty()

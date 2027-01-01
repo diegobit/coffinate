@@ -6,6 +6,7 @@
 #import <CoreAudio/CoreAudio.h>
 #import <IOKit/pwr_mgt/IOPMLib.h>
 #import <IOKit/pwr_mgt/IOPM.h>
+#import <IOKit/ps/IOPowerSources.h>
 #import <UserNotifications/UserNotifications.h>
 #import <objc/runtime.h>
 
@@ -41,6 +42,10 @@ static OSStatus keepListener(AudioObjectID o, const AudioObjectPropertyAddress *
 }
 // Exercise the real session and power dictionary readers without locking or sleeping the Mac.
 static BOOL atDesk;
+static CFStringRef powerSource;
+static CFStringRef testPowerSource(CFTypeRef info) {
+  return powerSource ?: IOPSGetProvidingPowerSourceType(info);
+}
 static CFDictionaryRef testSession(void) {
   if (!getenv("COFFINATE_TEST_AWAY")) return CGSessionCopyCurrentDictionary();
   return CFBridgingRetain(@{@"kCGSSessionOnConsoleKey": @YES, @"CGSSessionScreenIsLocked": @(!atDesk)});
@@ -71,6 +76,7 @@ static IOReturn testCreate(CFStringRef type, CFStringRef name, CFStringRef detai
 }
 __attribute__((used, section("__DATA,__interpose"))) static struct { const void *to, *from; } swaps[] = {
   {testCreate, IOPMAssertionCreateWithDescription},
+  {testPowerSource, IOPSGetProvidingPowerSourceType},
   {keepInterest, IOServiceAddInterestNotification},
   {keepListener, AudioObjectAddPropertyListenerBlock},
   {testSession, CGSessionCopyCurrentDictionary},
@@ -211,6 +217,8 @@ static void perform(NSString *line) {
     [NSNotificationCenter.defaultCenter postNotificationName:arg.boolValue ? NSMenuDidBeginTrackingNotification : NSMenuDidEndTrackingNotification object:menu];
   } else if ([cmd isEqual:@"headline"]) {
     [said appendFormat:@"%@\n", [menu itemAtIndex:0].title];
+  } else if ([cmd isEqual:@"power"]) {
+    powerSource = [arg isEqual:@"battery"] ? CFSTR("Battery Power") : CFSTR("AC Power");
   } else if ([cmd isEqual:@"desk"]) {
     atDesk = arg.boolValue;
     [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:NSWorkspaceScreensDidWakeNotification object:NSWorkspace.sharedWorkspace];

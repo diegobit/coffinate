@@ -28,7 +28,7 @@ test "$(config codex status)" = connected
 config codex disconnect
 echo "ok   hook install, idempotency, symlinks, preservation and removal"
 
-echo '{"night_shift":true,"remote_wait":true,"lid":false,"t3_grace_minutes":0}' >"$dir/home/settings.json"
+echo '{"night_shift":true,"remote_wait":true,"lid":false,"t3_grace_minutes":0,"battery_floor":0}' >"$dir/home/settings.json"
 now=$(date +%s)
 sql() { sqlite3 "$dir/t3/statev2.sqlite" "$1"; }
 sql "CREATE TABLE scheduled_tasks(enabled INTEGER,next_run_at TEXT,last_run_at TEXT);
@@ -42,11 +42,29 @@ db="$dir/home/sqlite/codex.db"
 sqlite3 "$db" "CREATE TABLE automations(status TEXT,next_run_at INTEGER,last_run_at INTEGER,execution_environment TEXT);
 INSERT INTO automations VALUES('ACTIVE',($now+1800)*1000,NULL,'local'),('ACTIVE',($now+900)*1000,NULL,'cloud');"
 echo "com.openai.codex 0" >"$dir/apps"
-./drive.sh start COFFINATE_ASSERTIONS="$dir/apps" COFFINATE_TEST_AC=1 COFFINATE_T3="$dir/t3"
+./drive.sh start COFFINATE_ASSERTIONS="$dir/apps" COFFINATE_T3="$dir/t3"
+./drive.sh do "power ac" >/dev/null
 menu() { ./drive.sh do menu; }
 menu | grep -F 'T3 Code waiting until'
 check_wake() { ./drive.sh cli status --json | jq -e --argjson target "$1" '.next_wake == $target'; }
 check_wake "$((now+1680))"
+quick="pick Quick Settings/Night Shift on Battery"
+./drive.sh do "$quick/Until I Plug Back In" "power battery" >/dev/null
+check_wake "$((now+1680))"
+menu | grep -F '[x] Until I Plug Back In'
+./drive.sh do "power ac" menu | grep -F '[x] Off'
+check_wake "$((now+1680))"
+./drive.sh do "power battery" >/dev/null
+check_wake 0
+./drive.sh do "$quick/Until I Plug Back In" >/dev/null
+check_wake "$((now+1680))"
+./drive.sh do "$quick/Off" >/dev/null
+check_wake 0
+./drive.sh do "$quick/Always" >/dev/null
+check_wake "$((now+1680))"
+./drive.sh do "$quick/Off" "power ac" >/dev/null
+check_wake "$((now+1680))"
+echo "ok   one battery interval, early cancellation and persistent battery wakes"
 sqlite3 "$db" "ALTER TABLE automations RENAME TO unavailable"
 menu | grep 'Codex schedules unavailable'
 check_wake "$((now+1680))"

@@ -48,7 +48,7 @@ priv fn answer(h: u64, a: Ask) needs { Mac } {
             let night = a is .NightSetup
             let mode = if night { "wake" } else { "lid" }
             let title = if night { "Wake for scheduled tasks?" } else { "Set up closed-lid mode?" }
-            let detail = if night { "Install a helper that lets your account schedule or cancel Coffinate’s next wake. Runs on power adapter only. Closed-lid support is separate." } else { "Allow your account to switch system sleep off and on and install a login guard. Keep your Mac ventilated and never carry it awake in a bag." }
+            let detail = if night { "Install a helper that lets your account schedule or cancel Coffinate’s next wake. Wakes require a power adapter unless you allow them on battery. Closed-lid support is separate." } else { "Allow your account to switch system sleep off and on and install a login guard. Keep your Mac ventilated and never carry it awake in a bag." }
             if mac.confirm_setup(title, detail) {
                 let installed = authorize(mode)
                 deliver(h, .SetupDone { night, installed })

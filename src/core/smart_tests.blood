@@ -4,25 +4,74 @@ test "Night Shift schedules one wake, bridges a short gap and times out a missed
     let st = State {}
     let set = Settings { night_shift: true }
     let w = World { now: 10000, next_job: 14000 }
-    assert wake_target(set, w) == 13880
-    assert wake_target(Settings {}, w) == 0
+    assert wake_target(st, set, w) == 13880
+    assert wake_target(st, Settings {}, w) == 0
     let _ = step(mut st, set, w)
     assert !wanted(st, set, w).system
     w.now = 13820
     let _ = step(mut st, set, w)
-    assert wake_target(set, w) == 13880
+    assert wake_target(st, set, w) == 13880
     assert wanted(st, set, w).system && !wanted(st, set, w).display
     assert next_check(st, set, w) == .Some(13825)
     w.now = 14001
     w.next_job = 17000
     let _ = step(mut st, set, w)
-    assert wanted(st, set, w).system && wake_target(set, w) == 16880
+    assert wanted(st, set, w).system && wake_target(st, set, w) == 16880
     w.now = 14059
     let _ = step(mut st, set, w)
     assert wanted(st, set, w).system
     w.now = 14060
     let _ = step(mut st, set, w)
     assert !wanted(st, set, w).system
+}
+
+test "Night Shift on battery requires opt-in and honours the battery rule and heat" {
+    let st = State {}
+    let set = Settings { night_shift: true, battery_floor: 30 }
+    let w = World { now: 10000, next_job: 10150, plugged: false, battery: .Some(30) }
+    let _ = step(mut st, set, w)
+    assert wake_target(st, set, w) == 0 && !wanted(st, set, w).system
+    set = apply_preference(set, .NightShiftOnBattery { on: true })
+    let _ = step(mut st, set, w)
+    assert wake_target(st, set, w) == 10030 && wanted(st, set, w).system
+    w.battery = .Some(29)
+    let _ = step(mut st, set, w)
+    assert wake_target(st, set, w) == 0 && st.starting_job == 0 && !wanted(st, set, w).system
+    w.battery = .Some(80)
+    w.hot = true
+    assert wake_target(st, set, w) == 0
+    w.hot = false
+    set.end_when_unplugged = true
+    assert wake_target(st, set, w) == 0
+    w.plugged = true
+    assert wake_target(st, set, w) == 10030
+    set.night_shift = false
+    assert wake_target(st, set, w) == 0
+}
+
+test "a temporary Night Shift allowance spans one unplugged interval" {
+    let st = State { night_battery: .Armed }
+    let set = Settings { night_shift: true }
+    let w = World { now: 10000, next_job: 10150, battery: .Some(50) }
+    let _ = step(mut st, set, w)
+    assert st.night_battery == .Armed
+    w.plugged = false
+    let _ = step(mut st, set, w)
+    assert st.night_battery == .Active && wake_target(st, set, w) == 10030 && wanted(st, set, w).system
+    w.battery = .Some(9)
+    let _ = step(mut st, set, w)
+    assert wake_target(st, set, w) == 0 && !wanted(st, set, w).system
+    w.plugged = true
+    let _ = step(mut st, set, w)
+    assert st.night_battery == .Off && wake_target(st, set, w) == 10030
+    w.battery = .Some(50)
+    w.plugged = false
+    let _ = step(mut st, set, w)
+    assert wake_target(st, set, w) == 0 && !wanted(st, set, w).system
+    st.night_battery = .Active
+    set.night_shift = false
+    let _ = step(mut st, set, w)
+    assert st.night_battery == .Off
 }
 
 test "Night Shift honours cancellation, battery, heat, handoff and a manual stop" {
@@ -33,12 +82,12 @@ test "Night Shift honours cancellation, battery, heat, handoff and a manual stop
     assert wanted(st, set, w).system
     w.next_job = 11000
     let _ = step(mut st, set, w)
-    assert !wanted(st, set, w).system && wake_target(set, w) == 10880
+    assert !wanted(st, set, w).system && wake_target(st, set, w) == 10880
     w.plugged = false
-    assert wake_target(set, w) == 0
+    assert wake_target(st, set, w) == 0
     w.plugged = true
     w.hot = true
-    assert wake_target(set, w) == 0
+    assert wake_target(st, set, w) == 0
     w.hot = false
     w.now = 10900
     let _ = step(mut st, set, w)

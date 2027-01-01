@@ -271,7 +271,14 @@ priv fn choose(mut app: App, move c: core.Choice) -> Option<Ask> needs { Mac } {
         .MuteHook { agent } => core.mute_hook(mut app.st, agent)
         .ReleaseHold { name } => { let _ = core.release(mut app.st, name) }
         .TurnOff => { fresh_for_off(mut app); core.turn_off(mut app.st, app.w) }
+        .NightUntilPluggedIn => {
+            if app.set.night_shift_on_battery {
+                change(mut app, core.apply_preference(app.set, .NightShiftOnBattery { on: false }))
+            }
+            app.st.night_battery = if app.w.plugged { .Armed } else { .Active }
+        }
         .Edit { pref } => {
+            if pref is .NightShiftOnBattery { .. } { app.st.night_battery = .Off }
             let to = core.apply_preference(app.set, pref.clone())
             if to.night_shift && !app.set.night_shift && !app.dry && !night_ready() { return .Some(.NightSetup) }
             if to.lid && !app.set.lid && !app.lid.ready() { return .Some(.LidSetup) }
@@ -443,6 +450,7 @@ priv fn change(mut app: App, move to: core.Settings) needs { Mac } {
     for d in app.set.drives { if ![e.path.clone() for e in to.drives].contains(d.path) { mac.forget_drive(d.path) } }
     let rebind = to.hot_key != app.set.hot_key
     let jobs_changed = to.night_shift != app.set.night_shift || to.t3 != app.set.t3
+        || to.night_shift_on_battery != app.set.night_shift_on_battery
     if to.sleep_after_work != app.set.sleep_after_work || to.t3_grace_minutes != app.set.t3_grace_minutes
         || to.t3 != app.set.t3 || to.opencode != app.set.opencode {
         app.st.sleep_plan = core.SleepPlan {}
@@ -670,7 +678,7 @@ priv fn refresh(mut app: App, already_played: bool, manual: bool) needs { Mac } 
     let actions = core.step(mut app.st, app.set, app.w)
     let old_lid_problem = app.lid_problem.clone()
     let old_hard = app.lid_hard
-    reconcile_wake(mut app, core.wake_target(app.set, app.w))
+    reconcile_wake(mut app, core.wake_target(app.st, app.set, app.w))
     let want = core.wanted(app.st, app.set, app.w)
     app.system = keep(app.system, want.system, false, app)
     app.display = keep(app.display, want.display, true, app)
