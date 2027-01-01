@@ -136,6 +136,8 @@ The native wake helper lives in `/Library/PrivilegedHelperTools/com.diegobit.cof
 
 The menu and `coffinate status` show the active protection. In `coffinate status --json`, `protection` is `off`, `soft` (idle sleep blocked), or `hard` (system sleep disabled). The `lid` flag is true while Coffinate can verify its hard block. A failed restore can therefore leave `awake` and `lid` true after Turn Off. Check `problems` even if `protection` is `off`, especially if macOS cannot report the sleep setting.
 
+After a wake, Coffinate allows up to five seconds for the closed-lid guard to start. It waits in the background and only disables sleep after verifying the guard. Retries reuse a guard that is still starting. For troubleshooting, `~/Library/Application Support/Coffinate/lid-guard.log` records each start attempt's Unix timestamp, outcome and duration in milliseconds. The log starts over at about 8 KiB.
+
 `coffinate off` exits with code 1 if recovery fails or is still pending after the short wait. Check `coffinate status --json` for updates. Coffinate retries in the background and checks again on launch. Use **Settings → Sessions → Set Up** to repair authorization. Leave the app, guard and `lid-awake` file in place until recovery completes. The sleep switch is system-wide. Coffinate leaves a pre-existing block alone, but macOS cannot identify a second owner that sets the switch during a Coffinate hold.
 
 ```bash
@@ -184,7 +186,7 @@ test/helpers.sh                           # mocked helper setup and removal
 test/socket.sh                            # delayed clients and interrupted reads
 test/triggers.sh
 test/extras.sh
-./release.sh 0.5.2 --no-publish           # updates source versions, builds ZIP, SHA-256 and local cask
+./release.sh 0.5.3 --no-publish           # updates source versions, builds ZIP, SHA-256 and local cask
 ```
 
 Local builds use ad-hoc signing. For distribution, set `COFFINATE_SIGN_IDENTITY` to a Developer ID Application identity and `COFFINATE_NOTARY_PROFILE` to a stored notarytool keychain profile. The build signs both helpers and the app, submits the bundle and staples the ticket. Leave both unset for the test bundle so the UI test harness can load.

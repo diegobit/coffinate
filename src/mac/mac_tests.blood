@@ -56,3 +56,25 @@ test "IOPMCopyAssertionsByProcess sees our own sleep assertion" {
         assert !pid_asserting(me)
     }
 }
+
+test "the lid guard survives slow wake exec and shares a five second deadline with launchctl" {
+    for ready in [521u64, 694, 883, 3000, 6000] {
+        let elapsed: u64 = 20
+        let delay: u64 = 10
+        loop {
+            let name = if elapsed >= ready { "coffinate" } else { "xpcproxy" }
+            let (state, wait) = guard_probe(.Some((1, name)), elapsed, delay)
+            if wait == 0 {
+                if ready > 5000 { assert state == "timeout" && elapsed == 5000 }
+                else { assert state == "ready" && elapsed >= ready && elapsed <= ready + 320 }
+                break
+            }
+            elapsed = elapsed + wait
+            delay = std.num.min(320, delay * 2)
+        }
+    }
+    assert guard_probe(.None, 20, 10).0 == "exited"
+    assert guard_probe(.Some((1, "other")), 20, 10).0 == "unexpected process"
+    assert guard_probe(.Some((2, "coffinate")), 20, 10).0 == "unexpected parent"
+    assert guard_probe(.Some((1, "xpcproxy")), 4999, 320).1 == 1
+}

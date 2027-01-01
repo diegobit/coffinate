@@ -59,7 +59,9 @@ case $1 in
   1) if [ -e late ]; then mv late delayed; exit 1; fi
      if [ -e timeout ]; then mv timeout delayed; exec sleep 8; fi
      echo 1 >now ;;
-  guard) [ ! -e no-guard ] ;;
+  guard)
+    if [ -e throttle ]; then echo timeout; exit 0; fi
+    [ ! -e no-guard ] ;;
   sleep) touch slept ;;
 esac
 TOOL
@@ -78,6 +80,20 @@ TOOL
   is "recovered with lid open" "$(cat "$w/now") $(grep -c ^sleep "$w/calls")" "0 0"
   touch "$h/test-lid-closed"; d do lid >/dev/null; d cli on 1h >/dev/null
   await_lid '.lid'
+  # A throttled launch must keep the guard alive without claiming pmset.
+  d cli off >/dev/null; await_lid '.lid==false'
+  : >"$w/calls"; touch "$w/throttle"; d cli on 1h >/dev/null
+  await_lid '.lid==false and (.problems|any(contains("guard")))'
+  is "pending across throttle" "$(cut -d- -f1 "$h/lid-awake") $(grep -c ^1 "$w/calls")" "pending 0"
+  echo 1 >"$w/now"; d cli off >/dev/null
+  await_lid '.lid==false and .problems==[]'
+  is "pending never resets external protection" "$(cat "$w/now") $(grep -c ^0 "$w/calls")" "1 0"
+  echo 0 >"$w/now"; d cli on 1h >/dev/null
+  await_lid '.problems|any(contains("guard"))'
+  rm "$w/throttle"; await_lid '.lid and .problems==[]'
+  is "guard timings recorded" "$(awk '/ timeout [0-9]+ms$/{failed=1} / ready [0-9]+ms$/ && failed {print "ok"; exit}' "$h/lid-guard.log")" ok
+  is "retry enables only after guard is ready" "$(cut -d- -f1 "$h/lid-awake") $(grep -c ^1 "$w/calls")" "hold 1"
+  : >"$w/calls"
   touch "$w/deny"; d cli off >/dev/null 2>&1
   await_lid '.lid and (.problems|length)>0'
   rm "$w/deny"; await_lid '.problems==[] and .lid==false'
