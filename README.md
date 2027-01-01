@@ -8,17 +8,26 @@
 
 **Your Mac sleeps when your agents do and wakes up for scheduled tasks.**
 
-Think `caffeinate` or Amphetamine for coding agents. Coffinate keeps your Mac awake while **T3 Code**, **OpenCode**, **Claude Code**, or **Codex** is working. The little coffin in your menu bar closes when your Mac can sleep again.
+Think `caffeinate` or Amphetamine for coding agents. Coffinate keeps your Mac awake while **T3 Code**, **OpenCode**, **Claude Code**, or **Codex** is working.
 
-Enable [Night Shift](#night-shift-experimental) to wake your Mac two minutes before a scheduled local **T3 Code** or **Codex Desktop** task. Wakes use AC power by default. You can also allow them on battery.
-
-All detection runs locally. No network requests, no telemetry.
+Enable [Night Shift](#night-shift-experimental) to wake your Mac two minutes before a scheduled local agent task. Optionally also with lid closed and on battery!
 
 Written in 🩸 [BLOOD](https://github.com/anomalyco/blood).
 
+## Quickstart
+
+Install from [Releases](https://github.com/diegobit/coffinate/releases) or with [Homebrew](https://github.com/diegobit/coffinate#homebrew) (app not notarized, so you'll have to go to privacy settings or lift quarantine manually). 
+
+Make sure to go to settings and enable the [advanced features](https://github.com/diegobit/coffinate#sleep-after-work); by default they are off to avoid being "invasive".
+
+<p align="center">A screenshot of the app watching T3 Code:</p>
 <p align="center">
   <img src="assets/menu-bar.png" alt="Coffinate is watching T3 Code. The Mac can sleep normally until the next wake at 08:58." width="392">
 </p>
+
+# "The Slop Line"
+
+Everything below this was written by my LLMs, not me.
 
 ## Install
 
