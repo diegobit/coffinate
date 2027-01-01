@@ -1,0 +1,220 @@
+/// Coffinate promo film v7 (Gothic Rock / Blood Velvet Edition) — 32.0s, 1920x1080 @ 60fps, 100% Blood.
+/// Features custom Metal HDR shaders (blood velvet silk, gothic cathedral + 3D blood-ripple floor,
+/// diagonal crimson laser slash), true 3D MacroLens tilted floating macOS windows with optical bokeh,
+/// and a heavy driving gothic-rock / industrial metal score.
+namespace bloodshot.coffinate_promo
+
+impl bloodshot.Painter for PromoRig {
+    fn draw(r: PromoRig, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let t_ns = sample.t_ns
+        let t_s = bloodshot.secs(t_ns)
+
+        if t_ns < b_ns(CUT_FUSION) {
+            draw_act1(r, t_s, mut stage, mut v)
+        } else if t_ns < b_ns(CUT_COFFIN) {
+            draw_act2a(r, t_s, mut stage, mut v)
+        } else if t_ns < b_ns(CUT_AGENTS) {
+            draw_act2b(r, t_s, mut stage, mut v)
+        } else if t_ns < b_ns(CUT_SPEC_1) {
+            draw_act3(r, t_s, mut stage, mut v)
+        } else if t_ns < b_ns(CUT_FINALE) {
+            draw_act4b(r, t_s, mut stage, mut v)
+        } else {
+            draw_act5(r, t_s, mut stage, mut v)
+        }
+    }
+}
+
+priv fn build_rig(
+    sh_velvet: bloodshot.gpu.ShaderId,
+    sh_cathedral: bloodshot.gpu.ShaderId,
+    sh_slash: bloodshot.gpu.ShaderId,
+) -> PromoRig needs { bloodshot.TextHost } fails { bloodshot.Error } {
+    if !bloodshot.register_font_file(FONT_SERIF_PATH, FACE_SERIF) {
+        fail bloodshot.err(bloodshot.ErrorKind.Host, "failed to register Georgia Bold serif font")
+    }
+    if !bloodshot.register_font_file(FONT_IMPACT_PATH, FACE_IMPACT) {
+        fail bloodshot.err(bloodshot.ErrorKind.Host, "failed to register Anton display font")
+    }
+    if !bloodshot.register_font_file(FONT_MONO_PATH, FACE_MONO) {
+        fail bloodshot.err(bloodshot.ErrorKind.Host, "failed to register IBM Plex Mono font")
+    }
+
+    let serif_dramatic = bloodshot.DisplayFace { slot: FACE_SERIF, size_pt: 92.0, squeeze: 0.78, tracking_em: -0.02 }
+    let serif_finale = bloodshot.DisplayFace { slot: FACE_SERIF, size_pt: 112.0, squeeze: 0.74, tracking_em: -0.015 }
+    let impact_word = bloodshot.DisplayFace { slot: FACE_IMPACT, size_pt: 78.0, squeeze: 0.96, tracking_em: 0.01 }
+    let impact_big = bloodshot.DisplayFace { slot: FACE_IMPACT, size_pt: 66.0, squeeze: 0.96, tracking_em: 0.01 }
+    let impact_hero = bloodshot.DisplayFace { slot: FACE_IMPACT, size_pt: 128.0, squeeze: 0.94, tracking_em: 0.01 }
+    let impact_stat = bloodshot.DisplayFace { slot: FACE_IMPACT, size_pt: 156.0, squeeze: 0.92, tracking_em: -0.01, hang_leading: true }
+
+    PromoRig {
+        sh_velvet
+        sh_cathedral
+        sh_slash
+
+        coffin_box_open: bloodshot.parse_svg(SVG_COFFIN_BOX_OPEN)?
+        coffin_box_dark: bloodshot.parse_svg(SVG_COFFIN_BOX_DARK)?
+        coffin_lid: bloodshot.parse_svg(SVG_COFFIN_LID)?
+        eye_l: bloodshot.parse_svg(SVG_VAMPIRE_EYE_L)?
+        eye_r: bloodshot.parse_svg(SVG_VAMPIRE_EYE_R)?
+        bar_open: bloodshot.parse_svg(SVG_BAR_OPEN)?
+        bar_closed: bloodshot.parse_svg(SVG_BAR_CLOSED)?
+        blood_drop: bloodshot.parse_svg(SVG_BLOOD_DROP)?
+        drip_tendril: bloodshot.parse_svg(SVG_DRIP_TENDRIL)?
+        moon: bloodshot.parse_svg(SVG_MOON)?
+
+        dl_214am: bloodshot.DisplayLine.shape("2:14 AM.", bloodshot.DisplayFace { slot: FACE_IMPACT, size_pt: 48.0, squeeze: 0.98, tracking_em: 0.02 })?
+        dl_mac_slept: bloodshot.DisplayLine.shape("MAC SLEPT.", serif_dramatic)?
+        dl_agents_died: bloodshot.DisplayLine.shape("AGENTS DIED.", bloodshot.DisplayFace { size_pt: 112.0, ..serif_dramatic })?
+        dl_coffin: bloodshot.DisplayLine.shape("COFFIN", impact_word)?
+        dl_caffeinate: bloodshot.DisplayLine.shape("CAFFEINATE", impact_word)?
+        dl_coffinate_hero: bloodshot.DisplayLine.shape("COFFINATE", impact_hero)?
+        dl_rest_peace: bloodshot.DisplayLine.shape("REST IN PEACE.", bloodshot.DisplayFace { slot: FACE_SERIF, size_pt: 74.0, squeeze: 0.80, tracking_em: -0.015 })?
+        dl_refuses_die: bloodshot.DisplayLine.shape("REFUSES TO DIE.", bloodshot.DisplayFace { slot: FACE_SERIF, size_pt: 78.0, squeeze: 0.78, tracking_em: -0.015 })?
+        dl_agents_awake: bloodshot.DisplayLine.shape("AGENTS WORK. MAC STAYS AWAKE.", bloodshot.DisplayFace { size_pt: 50.0, ..impact_big })?
+        dl_waiting_you: bloodshot.DisplayLine.shape("03:00 SCHEDULED TASK.", bloodshot.DisplayFace { size_pt: 54.0, ..impact_big })?
+        dl_then_sleeps: bloodshot.DisplayLine.shape("ALL DONE? THEN IT SLEEPS.", bloodshot.DisplayFace { size_pt: 56.0, ..impact_big })?
+        dl_term_title: bloodshot.DisplayLine.shape("NIGHT SHIFT.", bloodshot.DisplayFace { size_pt: 56.0, ..impact_big })?
+        dl_night_wake: bloodshot.DisplayLine.shape("WAKES FOR NIGHT SHIFT.", bloodshot.DisplayFace { size_pt: 54.0, ..impact_big })?
+        dl_native_bin: bloodshot.DisplayLine.shape("SINGLE NATIVE BINARY.", bloodshot.DisplayFace { size_pt: 44.0, ..impact_big })?
+        dl_zero_tel: bloodshot.DisplayLine.shape("ZERO NETWORK. ZERO TELEMETRY.", bloodshot.DisplayFace { size_pt: 46.0, ..impact_big })?
+        dl_agents_title: bloodshot.DisplayLine.shape("BUILT FOR YOUR AGENTS.", bloodshot.DisplayFace { size_pt: 58.0, ..impact_big })?
+        dl_coffinate_finale: bloodshot.DisplayLine.shape("COFFINATE", serif_finale)?
+        dl_stat_1mb: bloodshot.DisplayLine.shape("~1 MB", impact_stat)?
+        dl_stat_0: bloodshot.DisplayLine.shape("0 KB", impact_stat)?
+
+        eq_w: bloodshot.exact_advance("COFFIN  +  CAFFEINATE", 22.0, FACE_MONO)
+        trig_w: bloodshot.exact_advance("ONE-CLICK CONNECT · SMART SLEEP.", 20.0, FACE_MONO)
+        tag_w: bloodshot.exact_advance("You sleep. They ship.", 28.0, ui.FACE_BOLD)
+        wib_w: bloodshot.exact_advance("Written in Blood", 18.0, FACE_MONO)
+        url_w: bloodshot.exact_advance("github.com/diegobit/coffinate", 19.5, FACE_MONO)
+        plus_w: bloodshot.exact_advance("+", 68.0, FACE_IMPACT)
+    }
+}
+
+priv fn build_scene(wav_path: Option<str>) -> bloodshot.Scene<PromoRig> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    let shaders = bloodshot.gpu.ShaderTable {}
+    let sh_velvet = shaders.add(velvet_shader_spec())?
+    let sh_cathedral = shaders.add(cathedral_shader_spec())?
+    let sh_slash = shaders.add(slash_shader_spec())?
+
+    let rig = build_rig(sh_velvet, sh_cathedral, sh_slash)?
+
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("ColdOpen99")
+    seq.seek(b_ns(8))
+    let _ = seq.beat("MacSlept")
+    seq.seek(b_ns(CUT_FUSION))
+    let _ = seq.beat("NameFusion")
+    seq.seek(b_ns(13))
+    let _ = seq.beat("CoffinateSlam")
+    seq.seek(b_ns(CUT_COFFIN))
+    let _ = seq.beat("CathedralClosed")
+    seq.seek(b_ns(20))
+    let _ = seq.beat("CathedralSlashOpen")
+    seq.seek(b_ns(CUT_AGENTS))
+    let _ = seq.beat("SmartSleepWork")
+    seq.seek(b_ns(30))
+    let _ = seq.beat("AllDoneSleep")
+    seq.seek(b_ns(36))
+    let _ = seq.beat("NightTimeLapse")
+    seq.seek(b_ns(41))
+    let _ = seq.beat("NightShiftWake")
+    seq.seek(b_ns(CUT_SPEC_1))
+    let _ = seq.beat("SpecBinary")
+    seq.seek(b_ns(CUT_SPEC_2))
+    let _ = seq.beat("SpecZeroTelemetry")
+    seq.seek(b_ns(CUT_SPEC_3))
+    let _ = seq.beat("SupportedAgents3D")
+    seq.seek(b_ns(CUT_FINALE))
+    let _ = seq.beat("CathedralFinale")
+    seq.seek(b_ns(TOTAL_BEATS))
+
+    let clips: Vec<bloodshot.AudioClip> = match wav_path {
+        .Some(wav) => {
+            let bounce = build_soundtrack()
+            bloodshot.write_wav_i16(wav, bounce.buffer)?
+            [bloodshot.AudioClip.single(wav)]
+        }
+        .None => []
+    }
+
+    let fonts: Vec<bloodshot.FontSpec> = [
+        bloodshot.FontSpec { slot: FACE_SERIF, spec: FONT_SERIF_PATH },
+        bloodshot.FontSpec { slot: FACE_IMPACT, spec: FONT_IMPACT_PATH },
+        bloodshot.FontSpec { slot: FACE_MONO, spec: FONT_MONO_PATH },
+    ]
+
+    let cuts: Vec<u64> = [
+        bloodshot.ms(3000),
+        bloodshot.ms(3250),
+        bloodshot.ms(3550),
+        b_ns(8),
+        b_ns(CUT_FUSION),
+        b_ns(13),
+        b_ns(CUT_COFFIN),
+        b_ns(20),
+        b_ns(CUT_AGENTS),
+        bloodshot.ms(12550),
+        bloodshot.ms(12900),
+        bloodshot.ms(13250),
+        bloodshot.ms(13950),
+        bloodshot.ms(14500), // 14.50s: bots finish ✓
+        bloodshot.ms(15160), // 15.16s: exact lid slam -> ALL DONE? THEN IT SLEEPS.
+        bloodshot.ms(18000), // 18.00s: seamless night time-lapse begins -> 03:00 SCHEDULED TASK.
+        bloodshot.ms(20500), // 20.50s: exact 03:00 AM auto-wake! -> WAKES FOR NIGHT SHIFT.
+        b_ns(CUT_SPEC_1),
+        b_ns(CUT_SPEC_2),
+        b_ns(CUT_SPEC_3),
+        b_ns(CUT_FINALE),
+    ]
+
+    let holds: Vec<bloodshot.Span> = [
+        bloodshot.Span { start_ns: b_ns(62), end_ns: b_ns(TOTAL_BEATS) },
+    ]
+
+    bloodshot.Scene<PromoRig> {
+        title: "Coffinate — Keep your agents alive"
+        duration_ns: b_ns(TOTAL_BEATS)
+        tl: seq.compile_timeline()?
+        spec: bloodshot.CanvasSpec {
+            deep: true
+            shutter_samples: bloodshot.SubSamples(8u8)
+            ..bloodshot.CanvasSpec.hd1080p60()
+        }
+        rig
+        shaders
+        auto_glide: true
+        fonts
+        audio: clips
+        cuts
+        holds
+    }
+}
+
+pub fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} {
+    let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
+    try {
+        params.apply_cli_overrides()?
+        let .Some(opts) = params.finish()? else { return 0u8 }
+        if !opts.uses_audio() {
+            return bloodshot.run_scene_cli(build_scene(.None)?, opts)
+        }
+        let tmp_dir = std.sys.temp_dir()
+        let (pid, nonce) = std.sys.Fs.temp_seed("coffinate-promo")
+        let wav = std.path.join_in(std.path.host_flavor(), tmp_dir, "bloodshot-coffinate-${pid}-${nonce}.wav")
+        defer { std.sys.Fs.remove(wav) ?? () }
+        bloodshot.run_scene_cli(build_scene(.Some(wav.clone()))?, opts)
+    } catch {
+        e => { std.sys.Stdio.eprintln("Coffinate Promo: ${e.detail}"); 1u8 }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        run(std.os.args())
+    }
+}

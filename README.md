@@ -1,5 +1,7 @@
 <p align="center">
   <img src="assets/banner.jpg" alt="Coffinate — You sleep. They ship. Written in Blood." width="760">
+  <br>
+  <a href="https://www.youtube.com/watch?v=ssH0FxYSnMk">Promo video</a> · <a href="promo/">Source code in promo/</a>
 </p>
 
 # Coffinate ⚰️

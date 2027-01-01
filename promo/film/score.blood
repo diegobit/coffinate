@@ -1,0 +1,752 @@
+/// Original 32.0-second 120 BPM EVIL GOTHIC-ROCK / INDUSTRIAL METAL soundtrack + foley (v7).
+/// Combines custom pure-Blood DSP double-tracked overdriven electric rock power-chord guitars,
+/// palm-muted 16th-note chugs, gated rock snares, metallic crashes & laser blade slashes with
+/// Bloodshot's D-Harmonic-Minor gothic harpsichord, cathedral choir, Reese bass, and Braam hits.
+namespace bloodshot.coffinate_promo
+
+priv const SR: u32 = 48000u32
+priv const TAU: f64 = 6.283185307179586
+
+priv fn midi_hz(m: f64) -> f64 {
+    440.0 * std.f64.pow(2.0, (m - 69.0) / 12.0)
+}
+
+priv fn soft_sat(x: f64) -> f64 {
+    // Smooth asymmetric tube-amp saturation (tanh approximation with 2nd-harmonic warmth)
+    let y = x + 0.12 * x * x * (if x > 0.0 { 1.0 } else { -1.0 })
+    let e2 = std.f64.exp(2.0 * std.num.max<f64>(std.num.min<f64>(y, 8.0), -8.0))
+    (e2 - 1.0) / (e2 + 1.0)
+}
+
+priv fn band_saw(ph: f64) -> f64 {
+    // Warm harmonic-rich sawtooth (1..7 harmonics -> zero harsh aliasing at guitar frequencies!)
+    std.f64.sin(TAU * ph)
+        + 0.50 * std.f64.sin(TAU * ph * 2.0)
+        + 0.33 * std.f64.sin(TAU * ph * 3.0)
+        + 0.24 * std.f64.sin(TAU * ph * 4.0)
+        + 0.18 * std.f64.sin(TAU * ph * 5.0)
+        + 0.13 * std.f64.sin(TAU * ph * 6.0)
+        + 0.09 * std.f64.sin(TAU * ph * 7.0)
+}
+
+/// Double-tracked stereo overdriven Electric Rock Power-Chord Guitar (Root + 5th + Octave)
+/// through asymmetric tube overdrive & 2-pole 4x12 guitar cabinet lowpass filter!
+priv fn add_power_chord(mut tr: audio.sfx.Track, at_s: f64, dur_s: f64, root_midi: f64, drive: f64, gain: f64, palm_mute: bool) {
+    let sr_f = SR.to_f64()
+    let i0 = (at_s * sr_f).to_u64()
+    let tail_s = if palm_mute { 0.06 } else { 0.22 }
+    let n = ((dur_s + tail_s) * sr_f).to_u64()
+    let total = tr.samples.len() / 2
+
+    let f_r = midi_hz(root_midi)
+    let f_5 = midi_hz(root_midi + 7.0)
+    let f_8 = midi_hz(root_midi + 12.0)
+    // Slight stereo double-track detuning (left amp vs right amp!)
+    let det_r = 1.0038
+    let det_l = 0.9964
+
+    let lp_a = if palm_mute { 0.16 } else { 0.30 } // cabinet speaker rolloff
+    let l_lp1 = 0.0f64
+    let l_lp2 = 0.0f64
+    let r_lp1 = 0.0f64
+    let r_lp2 = 0.0f64
+    let hp_l = 0.0f64
+    let hp_r = 0.0f64
+
+    let ph_lr = 0.0f64
+    let ph_l5 = 0.13f64
+    let ph_l8 = 0.37f64
+    let ph_rr = 0.21f64
+    let ph_r5 = 0.59f64
+    let ph_r8 = 0.73f64
+
+    for j in 0..n {
+        let f = i0 + j
+        if f >= total { break }
+        let t = j.to_f64() / sr_f
+        let atk = std.num.min<f64>(t / 0.004, 1.0)
+        let env = if palm_mute {
+            atk * std.f64.exp(-t * 14.5)
+        } else if t < dur_s {
+            atk * (0.72 + 0.28 * std.f64.exp(-t * 4.2))
+        } else {
+            let rt = (t - dur_s) / tail_s
+            0.72 * std.num.max<f64>(1.0 - rt, 0.0) * std.num.max<f64>(1.0 - rt, 0.0)
+        }
+
+        // Pick attack metallic bite in first 12ms
+        let pick = std.f64.exp(-t * 180.0) * std.f64.sin(TAU * 1850.0 * t) * 0.45
+
+        ph_lr += (f_r * det_l) / sr_f
+        ph_l5 += (f_5 * det_l) / sr_f
+        ph_l8 += (f_8 * det_l) / sr_f
+        ph_rr += (f_r * det_r) / sr_f
+        ph_r5 += (f_5 * det_r) / sr_f
+        ph_r8 += (f_8 * det_r) / sr_f
+
+        let raw_l = (band_saw(ph_lr) * 0.58 + band_saw(ph_l5) * 0.44 + band_saw(ph_l8) * 0.30 + pick) * env
+        let raw_r = (band_saw(ph_rr) * 0.58 + band_saw(ph_r5) * 0.44 + band_saw(ph_r8) * 0.30 - pick) * env
+
+        let sat_l = soft_sat(raw_l * drive)
+        let sat_r = soft_sat(raw_r * drive)
+
+        // 2-pole cabinet lowpass + 100 Hz highpass (keeps sub-bass crystal clear!)
+        l_lp1 += lp_a * (sat_l - l_lp1)
+        l_lp2 += lp_a * (l_lp1 - l_lp2)
+        r_lp1 += lp_a * (sat_r - r_lp1)
+        r_lp2 += lp_a * (r_lp1 - r_lp2)
+
+        hp_l += 0.014 * (l_lp2 - hp_l)
+        hp_r += 0.014 * (r_lp2 - hp_r)
+        let out_l = (l_lp2 - hp_l) * gain
+        let out_r = (r_lp2 - hp_r) * gain
+
+        tr.samples[f * 2] = tr.samples[f * 2] + out_l.to_f32()
+        tr.samples[f * 2 + 1] = tr.samples[f * 2 + 1] + out_r.to_f32()
+    }
+}
+
+/// Evil distorted synth-rock lead note (Switchblade / Castlevania gothic saw-square shriek!).
+priv fn add_evil_lead(mut tr: audio.sfx.Track, at_s: f64, dur_s: f64, midi: f64, pan: f64, gain: f64) {
+    let sr_f = SR.to_f64()
+    let i0 = (at_s * sr_f).to_u64()
+    let tail_s = 0.14
+    let n = ((dur_s + tail_s) * sr_f).to_u64()
+    let total = tr.samples.len() / 2
+    let hz = midi_hz(midi)
+    let ph1 = 0.0f64
+    let ph2 = 0.25f64
+    let lp = 0.0f64
+    let gl = (0.5 * (1.0 - pan)).to_f32()
+    let gr = (0.5 * (1.0 + pan)).to_f32()
+
+    for j in 0..n {
+        let f = i0 + j
+        if f >= total { break }
+        let t = j.to_f64() / sr_f
+        let vib = 1.0 + 0.006 * std.f64.sin(TAU * 6.2 * t) * std.num.min<f64>(t / 0.12, 1.0)
+        ph1 += (hz * vib) / sr_f
+        ph2 += (hz * 1.005 * vib) / sr_f
+
+        let atk = std.num.min<f64>(t / 0.006, 1.0)
+        let rel = if t < dur_s { 1.0 } else { std.num.max<f64>(1.0 - (t - dur_s) / tail_s, 0.0) }
+        let env = atk * rel * (0.65 + 0.35 * std.f64.exp(-t * 5.0))
+        let w = (band_saw(ph1) * 0.65 + band_saw(ph2) * 0.50) * env
+        let s = soft_sat(w * 2.6)
+        lp += 0.36 * (s - lp)
+        let v = (lp * gain).to_f32()
+        tr.samples[f * 2] = tr.samples[f * 2] + v * gl
+        tr.samples[f * 2 + 1] = tr.samples[f * 2 + 1] + v * gr
+    }
+}
+
+priv fn xorshift64(x0: u64) -> u64 {
+    let x = if x0 == 0u64 { 0x9E3779B97F4A7C15u64 } else { x0 }
+    x = x ^ (x << 13u64)
+    x = x ^ (x >> 7u64)
+    x = x ^ (x << 17u64)
+    x
+}
+
+priv fn u64_noise(x: u64) -> f64 {
+    ((x >> 33u64).to_f64() / 1073741824.0) - 1.0
+}
+
+/// Heavy gated industrial rock snare (195 Hz shell punch + noisy snare wires + snappy gate!).
+priv fn add_rock_snare(mut tr: audio.sfx.Track, at_s: f64, gain: f64) {
+    let sr_f = SR.to_f64()
+    let i0 = (at_s * sr_f).to_u64()
+    let n = (0.24 * sr_f).to_u64()
+    let total = tr.samples.len() / 2
+    let seed = (i0 ^ 0x9E3779B9u64) | 1u64
+    let lp_n = 0.0f64
+    for j in 0..n {
+        let f = i0 + j
+        if f >= total { break }
+        let t = j.to_f64() / sr_f
+        seed = xorshift64(seed)
+        let noise = u64_noise(seed)
+        lp_n += 0.42 * (noise - lp_n)
+        let wires = noise - lp_n * 0.55
+
+        let p_hz = 195.0 * (1.0 + 0.65 * std.f64.exp(-t * 48.0))
+        let body = std.f64.sin(TAU * p_hz * t) * std.f64.exp(-t * 22.0)
+        let wire_env = std.num.min<f64>(t / 0.002, 1.0) * std.f64.exp(-t * 14.5)
+        let s = soft_sat((body * 0.85 + wires * wire_env * 0.95) * 1.65) * gain
+        let v = s.to_f32()
+        tr.samples[f * 2] = tr.samples[f * 2] + v
+        tr.samples[f * 2 + 1] = tr.samples[f * 2 + 1] + v
+    }
+}
+
+/// Dark rock crash cymbal (bright metallic inharmonic shimmer + filtered air burst).
+priv fn add_crash(mut tr: audio.sfx.Track, at_s: f64, gain: f64) {
+    let sr_f = SR.to_f64()
+    let i0 = (at_s * sr_f).to_u64()
+    let n = (1.10 * sr_f).to_u64()
+    let total = tr.samples.len() / 2
+    let seed = (i0 ^ 0x517CC1B7u64) | 1u64
+    let hp1 = 0.0f64
+    let hp2 = 0.0f64
+    for j in 0..n {
+        let f = i0 + j
+        if f >= total { break }
+        let t = j.to_f64() / sr_f
+        seed = xorshift64(seed)
+        let n1 = u64_noise(seed)
+        seed = xorshift64(seed)
+        let n2 = u64_noise(seed)
+        hp1 += 0.35 * (n1 - hp1)
+        hp2 += 0.35 * (n2 - hp2)
+        let metal = std.f64.sin(TAU * 3140.0 * t) * 0.25 + std.f64.sin(TAU * 4890.0 * t) * 0.22 + std.f64.sin(TAU * 6730.0 * t) * 0.18
+        let env = std.num.min<f64>(t / 0.008, 1.0) * std.f64.exp(-t * 3.4)
+        let vl = (((n1 - hp1) * 0.72 + metal * 0.28) * env * gain).to_f32()
+        let vr = (((n2 - hp2) * 0.72 - metal * 0.28) * env * gain).to_f32()
+        tr.samples[f * 2] = tr.samples[f * 2] + vl
+        tr.samples[f * 2 + 1] = tr.samples[f * 2 + 1] + vr
+    }
+}
+
+/// Razor-sharp metallic diagonal crimson blade slash zing (Switchblade-style!).
+priv fn add_blade_slash(mut tr: audio.sfx.Track, at_s: f64, gain: f64) {
+    let sr_f = SR.to_f64()
+    let i0 = (at_s * sr_f).to_u64()
+    let n = (0.42 * sr_f).to_u64()
+    let total = tr.samples.len() / 2
+    let ph1 = 0.0f64
+    let ph2 = 0.0f64
+    let seed = (i0 ^ 0xA5A5A5A5u64) | 1u64
+    let hp = 0.0f64
+    for j in 0..n {
+        let f = i0 + j
+        if f >= total { break }
+        let t = j.to_f64() / sr_f
+        let u = t / 0.42
+        let hz1 = 4200.0 * std.f64.exp(-u * 2.4) + 580.0
+        let hz2 = hz1 * 1.414
+        ph1 += hz1 / sr_f
+        ph2 += hz2 / sr_f
+        seed = xorshift64(seed)
+        let nz = u64_noise(seed)
+        hp += 0.28 * (nz - hp)
+        let env = std.num.min<f64>(t / 0.010, 1.0) * std.f64.exp(-t * 9.5)
+        let ring = (std.f64.sin(TAU * ph1) * 0.55 + std.f64.sin(TAU * ph2) * 0.35 + (nz - hp) * 0.50) * env * gain
+        let pan = -0.65 + 1.30 * u // sweeps cleanly bottom-left -> top-right!
+        let gl = (0.5 * (1.0 - pan)).to_f32()
+        let gr = (0.5 * (1.0 + pan)).to_f32()
+        tr.samples[f * 2] = tr.samples[f * 2] + ring.to_f32() * gl
+        tr.samples[f * 2 + 1] = tr.samples[f * 2 + 1] + ring.to_f32() * gr
+    }
+}
+
+/// Short clinical hospital EKG pulse beep synchronized to each living heartbeat!
+priv fn add_ekg_beep(mut tr: audio.sfx.Track, at_s: f64, freq_hz: f64, gain: f64) {
+    let sr_f = SR.to_f64()
+    let i0 = (at_s * sr_f).to_u64()
+    let n = (0.085 * sr_f).to_u64()
+    let total = tr.samples.len() / 2
+    let fade_in = (0.008 * sr_f).to_u64()
+    let fade_out = (0.022 * sr_f).to_u64()
+    for j in 0..n {
+        let f = i0 + j
+        if f >= total { break }
+        let t = j.to_f64() / sr_f
+        let env_in = if j < fade_in { j.to_f64() / fade_in.to_f64() } else { 1.0 }
+        let rem = n - j
+        let env_out = if rem < fade_out { rem.to_f64() / fade_out.to_f64() } else { 1.0 }
+        let s = (std.f64.sin(TAU * freq_hz * t) + 0.12 * std.f64.sin(TAU * freq_hz * 2.0 * t)) * gain * env_in * env_out
+        let v = s.to_f32()
+        tr.samples[f * 2] = tr.samples[f * 2] + v
+        tr.samples[f * 2 + 1] = tr.samples[f * 2 + 1] + v
+    }
+}
+
+priv fn add_ekg_flatline(mut tr: audio.sfx.Track, start_s: f64, dur_s: f64, freq_hz: f64, gain: f64) {
+    let sr_f = SR.to_f64()
+    let i0 = (start_s * sr_f).to_u64()
+    let n = (dur_s * sr_f).to_u64()
+    let total = tr.samples.len() / 2
+    let fade_in = (0.035 * sr_f).to_u64()
+    let fade_out = (0.08 * sr_f).to_u64()
+    for j in 0..n {
+        let f = i0 + j
+        if f >= total { break }
+        let t = j.to_f64() / sr_f
+        let env_in = if j < fade_in { j.to_f64() / fade_in.to_f64() } else { 1.0 }
+        let rem = n - j
+        let env_out = if rem < fade_out { rem.to_f64() / fade_out.to_f64() } else { 1.0 }
+        let s = (std.f64.sin(TAU * freq_hz * t) + 0.16 * std.f64.sin(TAU * freq_hz * 2.0 * t) + 0.04 * std.f64.sin(TAU * freq_hz * 3.0 * t)) * gain * env_in * env_out
+        let v = s.to_f32()
+        tr.samples[f * 2] = tr.samples[f * 2] + v
+        tr.samples[f * 2 + 1] = tr.samples[f * 2 + 1] + v
+    }
+}
+
+priv fn add_heartbeat(mut tr: audio.sfx.Track, at_s: f64, gain: f64) {
+    let sr_f = SR.to_f64()
+    let total = tr.samples.len() / 2
+    let offsets: [f64; 2] = [0.0, 0.18]
+    let freqs: [f64; 2] = [58.0, 48.0]
+    let amps: [f64; 2] = [1.0, 0.72]
+    for k in 0..2 {
+        let i0 = ((at_s + offsets[k]) * sr_f).to_u64()
+        let n = (0.18 * sr_f).to_u64()
+        for j in 0..n {
+            let f = i0 + j
+            if f >= total { break }
+            let t = j.to_f64() / sr_f
+            let env = std.f64.sin(std.num.min<f64>(t / 0.012, 1.0) * 1.570796) * std.f64.exp(-t * 21.0)
+            let p = freqs[k] * (1.0 + 0.45 * std.f64.exp(-t * 36.0))
+            let wave = std.f64.sin(TAU * p * t) + 0.32 * std.f64.sin(TAU * p * 2.0 * t) + 0.14 * std.f64.sin(TAU * p * 3.0 * t)
+            let v = (wave * env * gain * amps[k]).to_f32()
+            tr.samples[f * 2] = tr.samples[f * 2] + v
+            tr.samples[f * 2 + 1] = tr.samples[f * 2 + 1] + v
+        }
+    }
+}
+
+priv fn add_chirp(mut tr: audio.sfx.Track, at_s: f64, dur_s: f64, f0: f64, f1: f64, pan: f32, gain: f64) {
+    let sr_f = SR.to_f64()
+    let total = tr.samples.len() / 2
+    let i0 = (at_s * sr_f).to_u64()
+    let n = (dur_s * sr_f).to_u64()
+    let phase = 0.0f64
+    let gl = ((1.0 - pan.to_f64()) * 0.5).to_f32()
+    let gr = ((1.0 + pan.to_f64()) * 0.5).to_f32()
+    for j in 0..n {
+        let f = i0 + j
+        if f >= total { break }
+        let t = j.to_f64() / sr_f
+        let u = t / dur_s
+        let hz = f0 * std.f64.pow(f1 / f0, u)
+        phase += hz / sr_f
+        let env = std.num.min<f64>(t / 0.008, 1.0) * std.f64.exp(-u * 3.2)
+        let s = (std.f64.sin(TAU * phase) + 0.25 * std.f64.sin(TAU * phase * 2.0)) * env * gain
+        let v = s.to_f32()
+        tr.samples[f * 2] = tr.samples[f * 2] + v * gl
+        tr.samples[f * 2 + 1] = tr.samples[f * 2 + 1] + v * gr
+    }
+}
+
+priv fn add_coffin_creak(mut tr: audio.sfx.Track, at_s: f64, dur_s: f64, gain: f64) {
+    let sr_f = SR.to_f64()
+    let total = tr.samples.len() / 2
+    let i0 = (at_s * sr_f).to_u64()
+    let n = (dur_s * sr_f).to_u64()
+    let phase = 0.0f64
+    let sub_phase = 0.0f64
+    for j in 0..n {
+        let f = i0 + j
+        if f >= total { break }
+        let t = j.to_f64() / sr_f
+        let u = t / dur_s
+        let slip = 0.5 + 0.5 * std.f64.sin(TAU * (18.0 + 14.0 * u) * t)
+        let hz = 210.0 + 175.0 * u * u + 28.0 * std.f64.sin(TAU * 6.5 * t)
+        phase += hz / sr_f
+        sub_phase += (hz * 2.71) / sr_f
+        let env = std.f64.sin(3.14159265 * u) * (0.45 + 0.55 * slip)
+        let s = (std.f64.sin(TAU * phase) * 0.65 + std.f64.sin(TAU * sub_phase) * 0.35) * env * gain
+        let v = s.to_f32()
+        tr.samples[f * 2] = tr.samples[f * 2] + v * 0.85
+        tr.samples[f * 2 + 1] = tr.samples[f * 2 + 1] + v * 1.15
+    }
+}
+
+priv fn add_wood_slam(mut tr: audio.sfx.Track, at_s: f64, gain: f64) {
+    let sr_f = SR.to_f64()
+    let total = tr.samples.len() / 2
+    let i0 = (at_s * sr_f).to_u64()
+    let n = (0.38 * sr_f).to_u64()
+    for j in 0..n {
+        let f = i0 + j
+        if f >= total { break }
+        let t = j.to_f64() / sr_f
+        let env_body = std.num.min<f64>(t / 0.004, 1.0) * std.f64.exp(-t * 13.0)
+        let env_crack = std.num.min<f64>(t / 0.001, 1.0) * std.f64.exp(-t * 62.0)
+        let env_snap = std.num.min<f64>(t / 0.0005, 1.0) * std.f64.exp(-t * 120.0)
+        let body = std.f64.sin(TAU * (86.0 * (1.0 + 0.35 * std.f64.exp(-t * 32.0))) * t)
+            + 0.48 * std.f64.sin(TAU * 168.0 * t)
+            + 0.25 * std.f64.sin(TAU * 310.0 * t)
+        let crack = std.f64.sin(TAU * 780.0 * t) * 0.45 + std.f64.sin(TAU * 1190.0 * t) * 0.40 + std.f64.sin(TAU * 1540.0 * t) * 0.30
+        let snap = std.f64.sin(TAU * 2380.0 * t) * 0.35
+        let v = ((body * env_body * 0.72 + crack * env_crack * 0.52 + snap * env_snap * 0.28) * gain).to_f32()
+        tr.samples[f * 2] = tr.samples[f * 2] + v
+        tr.samples[f * 2 + 1] = tr.samples[f * 2 + 1] + v
+    }
+}
+
+priv fn add_blood_plink(mut tr: audio.sfx.Track, at_s: f64, base_hz: f64, gain: f64) {
+    let sr_f = SR.to_f64()
+    let total = tr.samples.len() / 2
+    let i0 = (at_s * sr_f).to_u64()
+    let n = (0.28 * sr_f).to_u64()
+    let phase = 0.0f64
+    for j in 0..n {
+        let f = i0 + j
+        if f >= total { break }
+        let t = j.to_f64() / sr_f
+        let hz = base_hz * (0.68 + 0.92 * (1.0 - std.f64.exp(-t * 52.0)))
+        phase += hz / sr_f
+        let env = std.num.min<f64>(t / 0.004, 1.0) * std.f64.exp(-t * 16.0)
+        let v = (std.f64.sin(TAU * phase) * env * gain).to_f32()
+        tr.samples[f * 2] = tr.samples[f * 2] + v
+        tr.samples[f * 2 + 1] = tr.samples[f * 2 + 1] + v
+    }
+}
+
+priv fn duck_window(mut buf: audio.Buffer, start_s: f64, end_s: f64, ramp_s: f64, duck_gain: f64) {
+    let sr_f = buf.sample_rate.to_f64()
+    let total = buf.samples.len() / 2
+    let i0 = (start_s * sr_f).to_u64()
+    let i1 = std.num.min<u64>((end_s * sr_f).to_u64(), total)
+    let r_n = std.num.max<u64>((ramp_s * sr_f).to_u64(), 1u64)
+    for i in i0..i1 {
+        let from_l = i - i0
+        let from_r = i1 - i
+        let u: f64 = if from_l < r_n {
+            0.5 - 0.5 * std.f64.cos(3.14159265 * from_l.to_f64() / r_n.to_f64())
+        } else if from_r < r_n {
+            0.5 - 0.5 * std.f64.cos(3.14159265 * from_r.to_f64() / r_n.to_f64())
+        } else {
+            1.0
+        }
+        let g = (1.0 - (1.0 - duck_gain) * u).to_f32()
+        buf.samples[i * 2] = buf.samples[i * 2] * g
+        buf.samples[i * 2 + 1] = buf.samples[i * 2 + 1] * g
+    }
+}
+
+/// Builds the full 32.0-second EVIL GOTHIC-ROCK / INDUSTRIAL METAL foundation score!
+priv fn build_music_score() -> audio.Buffer {
+    let dur = b_ns(TOTAL_BEATS)
+    // Straight aggressive industrial-rock timing (50.0% swing = machine-tight rock groove!)
+    let groove = audio.Groove.mpc(BPM, 50.0).with_humanize_ms(1.5).with_seed(666u64)
+    let sc = audio.Score.new(groove, audio.Key.harmonic_minor(2u8), dur)
+    sc.space(2.8, 22.0, 0.44, 1.12)
+    sc.mono_below(120.0)
+    sc.sidechain_pump_db(3.8)
+    // Subtle grit tape saturation + stereo chorus glue on the score bus!
+    sc.grit_fx(audio.GritSpec {
+        bits: 15.0, downsample: 1.0, drive: 0.34, chorus_mix: 0.16, chorus_rate_hz: 0.55, chorus_depth_ms: 1.8
+    })
+
+    let kit = audio.Rack.braun_kit().tight(0.76).punch(0.96).grit(0.58).room(0.26)
+    let sub = audio.Rack.warm_analog_sub().warm(0.80).grit(0.72).punch(0.92).tight(0.76)
+    let pluck_eerie = audio.Rack.glass_fm_pluck().bright(0.45).warm(0.62).room(0.58).tight(0.45)
+    let riser = audio.Rack.tension_riser().room(0.48).bright(0.68).grit(0.45)
+
+    // ── Act 1 (0.0..5.5s): Ominous dark gothic harpsichord + low sub drone (clean 120ms silent head -> zero SOF chop!)
+    sc.string_plucks(1u32, 1u32, "..1...5...6...7.", "..6...5...6...7.", 4, 0.18, 0.14, 0.88)
+    sc.reese_note(audio.ReeseSpec {
+        rack: sub.room(0.35).tight(0.45), at_ns: bloodshot.ms(140), dur_ns: bloodshot.ms(2660), midi: 26.0, vel: 0.55
+    })
+    sc.swell(audio.SwellCue {
+        end_ns: b_ns(CUT_FUSION), len_ns: bloodshot.ms(850), midi: 50.0, gain_db: -5.0, bright: 0.58, breath: 0.52, t60_s: 3.0
+    })
+
+    // ── Act 2A + 2B + 3A (Beats 11..31, 5.5..15.5s): HEAVY INDUSTRIAL GOTHIC ROCK! ───────────
+    sc.boom(audio.BoomSpec { at_ns: b_ns(CUT_FUSION), midi: 38.0, vel: 0.98, decay_ms: 580.0, punch: 0.96, grit: 0.72, room: 0.48 })
+    sc.drum_hit(audio.DrumSpec { rack: kit, at_ns: b_ns(11), role: .Kick, vel: 1.0 })
+    sc.drum_hit(audio.DrumSpec { rack: kit, at_ns: b_ns(13), role: .Kick, vel: 1.0 })
+    sc.bass_note_ns(sub, b_ns(11), bloodshot.ms(450), 38.0, 0.95, 0.0)
+    sc.bass_note_ns(sub, b_ns(13), bloodshot.ms(450), 38.0, 1.0, 15.0)
+
+    // Driving double-time rock kick + aggressive 16th hats (Bars 4..8, hard-stops at Beat 31 = 15.5s!)
+    sc.drums(kit, .Kick, 4u32, 4u32, "....X.X.X..xX.X.", "....9.7.9..69.7.")
+    sc.drums(kit, .ClosedHat, 4u32, 4u32, "....x.x.x.x.x.x.", "....7.5.8.5.7.5.")
+    sc.drums(kit, .Kick, 5u32, 7u32, "X.X.X..xX.X.X.x.", "9.6.9..69.7.9.6.")
+    sc.drums(kit, .ClosedHat, 5u32, 7u32, "x.x.x.x.x.x.x.x.", "7.5.8.5.7.5.8.5.")
+    sc.drums(kit, .OpenHat, 5u32, 7u32, "..............o.", "..............7.")
+    // Bar 8 (14.0..16.0s): drives to 14.50s then CHOKES DEAD on a dime when all 3 bots finish ✓ -> SLAM at 15.16s!
+    sc.drums(kit, .Kick, 8u32, 8u32, "X.X.............", "9.7.............")
+    sc.drums(kit, .ClosedHat, 8u32, 8u32, "x.x.............", "7.5.............")
+
+    // Gritty driving Reese + sub bass locking with the distorted guitars!
+    sc.bass(sub, 4u32, 7u32, "1.1.1.1.6.6.5.5.", "9.7.8.7.9.7.9.8.", 2, 10.0)
+    sc.bass(sub, 8u32, 8u32, "1.1.............", "9.7.............", 2, 10.0)
+    // Evil Castlevania harpsichord 16th-note baroque shred arpeggios!
+    sc.string_plucks(5u32, 7u32, "1.5.6.5.7.5.8.7.", "7.6.7.6.8.6.9.7.", 5, 0.14, 0.13, 0.94)
+
+    // MASSIVE Gothic Cathedral Braam + Dark Choir chord on Beat 20 (10.0s) when slash opens coffin!
+    sc.braam(audio.BraamSpec {
+        at_ns: b_ns(20), dur_ns: bloodshot.ms(1100), midi: 38.0, vel: 0.92, swell_ms: 110.0, grit: 0.78, dissonant_st: 1.0, room: 0.65
+    })
+    let evil_choir = audio.Chord.open_studio(audio.Key.d_minor(), 1, 4)
+    sc.vocal_chord_ns(b_ns(20), bloodshot.ms(1400), evil_choir, audio.Vowel.O, audio.Vowel.A, 0.42, 22.0)
+
+    // ── Act 3B All Done ✓ (14.50s) -> Coffin Slam (15.16s) -> Quiet Sleep Hold (15.16..18.00s) ──
+    sc.glass(audio.GlassSpec { rack: pluck_eerie, at_ns: bloodshot.ms(14500), midi: 69.0, vel: 0.34, attack_ms: 60.0, decay_mul: 1.6 })
+    sc.boom(audio.BoomSpec { at_ns: bloodshot.ms(15160), midi: 36.0, vel: 0.96, decay_ms: 520.0, punch: 0.96, grit: 0.56, room: 0.46 })
+    sc.glass(audio.GlassSpec { rack: pluck_eerie, at_ns: bloodshot.ms(16000), midi: 62.0, vel: 0.28, attack_ms: 90.0, decay_mul: 2.0 })
+
+    // ── Act 3C/3D Seamless Night Time-Lapse (18.00..20.50s) -> 03:00 AM AUTO-WAKE (20.50s)! ──
+    sc.glass(audio.GlassSpec { rack: pluck_eerie, at_ns: bloodshot.ms(18000), midi: 62.0, vel: 0.26, attack_ms: 70.0, decay_mul: 1.8 })
+    sc.swell(audio.SwellCue {
+        end_ns: bloodshot.ms(20500), len_ns: bloodshot.ms(950), midi: 50.0, gain_db: -6.5, bright: 0.62, breath: 0.46, t60_s: 2.8
+    })
+    sc.boom(audio.BoomSpec { at_ns: bloodshot.ms(20500), midi: 38.0, vel: 0.96, decay_ms: 540.0, punch: 0.95, grit: 0.68, room: 0.48 })
+    sc.braam(audio.BraamSpec {
+        at_ns: bloodshot.ms(20500), dur_ns: bloodshot.ms(900), midi: 38.0, vel: 0.72, swell_ms: 90.0, grit: 0.62, dissonant_st: 0.0, room: 0.55
+    })
+    sc.drums(kit, .Kick, 11u32, 11u32, "....X.X.X..xX.X.", "....9.7.9..69.7.")
+    sc.drums(kit, .ClosedHat, 11u32, 11u32, "....x.x.x.x.x.x.", "....7.5.8.5.7.5.")
+    // Bar 11 (20.0..22.0s): 20.5..21.5s = D2, 21.5..22.0s = F2 (locked 100% with guitars & lead!)
+    sc.bass(sub, 11u32, 11u32, "....1.1.1.1.3.3.", "....9.7.8.7.9.8.", 2, 10.0)
+
+    // ── Act 4B Specs & 4-Hit Agents (Bars 12..14, 22.0..28.0s): HARMONICALLY LOCKED D-MINOR ANTHEM!
+    sc.drums(kit, .Kick, 12u32, 14u32, "X.X.X..xX.X.X.X.", "9.7.9..79.7.9.8.")
+    sc.drums(kit, .ClosedHat, 12u32, 14u32, "x.x.x.x.x.x.x.x.", "7.5.8.5.7.5.8.6.")
+    sc.drums(kit, .OpenHat, 12u32, 14u32, "..............o.", "..............7.")
+    // Bar 12 (22..24s): 22.0 Bb | 22.5 A | 23.0..24.0 pure D2 (~1 MB!)
+    sc.bass(sub, 12u32, 12u32, "6.6.5.5.1.1.1.1.", "9.7.9.8.9.7.8.7.", 2, 10.0)
+    sc.string_plucks(12u32, 12u32, "6.3.5.2.1.5.3.5.", "8.7.8.7.9.8.8.7.", 5, 0.14, 0.12, 0.96)
+    // Bar 13 (24..26s): 24.0 Bb | 24.5..25.5 pure D2 (0 KB!) | 25.5 A dominant turnaround
+    sc.bass(sub, 13u32, 13u32, "6.6.1.1.1.1.5.5.", "9.7.9.7.8.7.9.8.", 2, 10.0)
+    sc.string_plucks(13u32, 13u32, "6.3.1.5.3.5.5.7.", "8.7.9.8.8.7.9.8.", 5, 0.14, 0.12, 0.96)
+    // Bar 14 (26..28s): 26.0..27.0 pure D2 (4 Agents!) | 27.0 Bb | 27.5 A -> resolves to Finale D2!
+    sc.bass(sub, 14u32, 14u32, "1.1.1.1.6.6.5.5.", "9.8.9.7.9.7.9.8.", 2, 10.0)
+    sc.string_plucks(14u32, 14u32, "1.3.5.8.6.3.5.7.", "9.8.9.8.8.7.9.8.", 5, 0.14, 0.12, 0.96)
+
+    // Industrial riser cresting into the Gothic Cathedral Finale at Beat 56 (28.0s)!
+    sc.riser_ns(riser, b_ns(53), b_ns(CUT_FINALE), -7.5)
+    sc.swell(audio.SwellCue {
+        end_ns: b_ns(CUT_FINALE), len_ns: bloodshot.ms(750), midi: 50.0, gain_db: -5.5, bright: 0.62, breath: 0.42, t60_s: 3.0
+    })
+
+    // ── Act 5 (28.0..32.0s): EVIL GOTHIC CATHEDRAL ROCK FINALE (Boom + Reese + Choir + Bell!)
+    sc.boom(audio.BoomSpec { at_ns: b_ns(57), midi: 38.0, vel: 1.0, decay_ms: 960.0, punch: 0.94, grit: 0.65, room: 0.68 })
+    sc.braam(audio.BraamSpec {
+        at_ns: b_ns(57), dur_ns: bloodshot.ms(1900), midi: 38.0, vel: 0.72, swell_ms: 140.0, grit: 0.62, dissonant_st: 0.0, room: 0.66
+    })
+    sc.reese_note(audio.ReeseSpec {
+        rack: sub.room(0.50).tight(0.32), at_ns: b_ns(57), dur_ns: bloodshot.ms(2650), midi: 38.0, vel: 0.88
+    })
+    sc.vocal_chord_ns(b_ns(57), bloodshot.ms(2400), evil_choir, audio.Vowel.A, audio.Vowel.O, 0.46, 28.0)
+
+    sc.tail_fade(bloodshot.ms(30750))
+    let raw = sc.bounce_raw(audio.KitBank.empty())
+    raw
+}
+
+/// Synthesizes the heavy double-tracked Rock Guitar Power-Chords, Palm-Mute Chugs,
+/// Evil Shred Lead, Gated Rock Snares, and Metallic Crashes directly onto an `audio.sfx.Track`!
+priv fn add_rock_metal_layer(mut tr: audio.sfx.Track) {
+    // ── 5.5s..8.5s (Act 2A Fusion): Crushing entry power chords on D2 -> Eb2 -> D2! ─────────
+    add_crash(mut tr, 5.50, 0.22)
+    add_power_chord(mut tr, 5.50, 0.85, 38.0, 4.2, 0.28, false) // D2!
+    add_crash(mut tr, 6.50, 0.28)
+    add_power_chord(mut tr, 6.50, 0.90, 38.0, 4.6, 0.34, false) // COFFINATE SLAM D2!
+    add_rock_snare(mut tr, 6.50, 0.38)
+    add_rock_snare(mut tr, 7.50, 0.36)
+    // Palm-muted chug walk-up into the Cathedral!
+    add_power_chord(mut tr, 7.50, 0.22, 46.0, 4.4, 0.26, true)  // Bb2
+    add_power_chord(mut tr, 7.75, 0.22, 46.0, 4.4, 0.24, true)
+    add_power_chord(mut tr, 8.00, 0.22, 45.0, 4.4, 0.26, true)  // A2
+    add_power_chord(mut tr, 8.25, 0.22, 45.0, 4.6, 0.28, true)  // A2 tension!
+
+    // ── 8.5s..11.5s (Act 2B Gothic Cathedral): Chug -> SLASH POWER-CHORD DROP at 10.0s! ────
+    add_rock_snare(mut tr, 8.50, 0.36)
+    add_rock_snare(mut tr, 9.50, 0.38)
+    add_power_chord(mut tr, 8.50, 0.22, 38.0, 4.4, 0.25, true)
+    add_power_chord(mut tr, 8.75, 0.22, 38.0, 4.4, 0.23, true)
+    add_power_chord(mut tr, 9.00, 0.22, 41.0, 4.5, 0.26, true)  // F2 dark lift
+    add_power_chord(mut tr, 9.25, 0.22, 38.0, 4.5, 0.25, true)
+    add_power_chord(mut tr, 9.50, 0.22, 45.0, 4.6, 0.28, true)
+    add_power_chord(mut tr, 9.75, 0.22, 45.0, 4.8, 0.29, true)  // A2 dominant into Drop!
+
+    // BEAT 20 (10.00s): MASSIVE GOTHIC METAL DROP ("REFUSES TO DIE.")!
+    add_crash(mut tr, 10.00, 0.34)
+    add_power_chord(mut tr, 10.00, 0.95, 38.0, 5.2, 0.44, false) // Crushing D2 power chord!
+    add_rock_snare(mut tr, 10.50, 0.44)
+    add_power_chord(mut tr, 11.00, 0.45, 46.0, 5.0, 0.40, false) // Bb2!
+    add_rock_snare(mut tr, 11.50, 0.42)
+
+    // Evil shrieking shred lead phrase over 10.0..14.25s (chokes clean at 14.50s!)
+    let lead_t: [f64; 12] = [10.00, 10.25, 10.50, 10.75, 11.00, 11.25, 12.00, 12.25, 12.50, 13.00, 13.50, 14.00]
+    let lead_m: [f64; 12] = [62.0,  65.0,  69.0,  65.0,  70.0,  69.0,  62.0,  69.0,  70.0,  69.0,  70.0,  74.0]
+    for k in 0..12 {
+        add_evil_lead(mut tr, lead_t[k], 0.20, lead_m[k], if k % 2 == 0 { -0.32 } else { 0.32 }, 0.14)
+    }
+
+    // ── 11.5s..14.5s (Act 3A Floating 3D Agents Window): Driving Heavy Rock Groove! ────────
+    // Chokes DEAD at 14.50s when all 3 bots turn ✓ ✓ ✓ -> physical coffin slam at 15.16s!
+    let chug_t: [f64; 12] = [11.50, 11.75, 12.00, 12.25, 12.50, 12.75, 13.00, 13.25, 13.50, 13.75, 14.00, 14.25]
+    let chug_m: [f64; 12] = [38.0,  38.0,  38.0,  38.0,  38.0,  38.0,  46.0,  46.0,  45.0,  45.0,  38.0,  38.0]
+    for i in 0..12 {
+        let pm = (i != 0 && i != 6 && i != 10)
+        add_power_chord(mut tr, chug_t[i], if pm { 0.20 } else { 0.44 }, chug_m[i], 4.6, if pm { 0.24 } else { 0.30 }, pm)
+    }
+    add_rock_snare(mut tr, 12.50, 0.38)
+    add_rock_snare(mut tr, 13.50, 0.38)
+
+    // ── 20.50s..23.0s (Act 3D Night Shift Auto-Wake): MASSIVE 03:00 AM GUITAR DROP! ────────
+    add_crash(mut tr, 20.50, 0.34)
+    add_power_chord(mut tr, 20.50, 0.90, 38.0, 5.2, 0.42, false) // 03:00 AUTO-WAKE D2!
+    add_rock_snare(mut tr, 21.00, 0.40)
+    add_power_chord(mut tr, 21.50, 0.42, 41.0, 5.0, 0.36, false) // F2 (locks with bass F2!)
+    add_power_chord(mut tr, 22.00, 0.42, 46.0, 5.0, 0.38, false) // Bb2 (locks with bass Bb2!)
+    add_rock_snare(mut tr, 22.00, 0.40)
+    add_power_chord(mut tr, 22.50, 0.42, 45.0, 5.2, 0.38, false) // A2 dominant -> resolves cleanly to D2 at 23.00s!
+    add_rock_snare(mut tr, 22.50, 0.42)
+
+    // ── 23.0s..28.0s (Act 4B Specs & 4-Hit Agents): HARMONICALLY PURE METAL ANTHEM! ────────
+    add_crash(mut tr, 23.00, 0.30)
+    add_power_chord(mut tr, 23.00, 0.90, 38.0, 5.2, 0.40, false) // ~1 MB: pure D2!
+    add_rock_snare(mut tr, 23.50, 0.42)
+    add_power_chord(mut tr, 24.00, 0.42, 46.0, 5.0, 0.36, false) // Bb2!
+    add_rock_snare(mut tr, 24.50, 0.42)
+
+    add_crash(mut tr, 24.50, 0.28)
+    add_power_chord(mut tr, 24.50, 0.90, 38.0, 5.2, 0.40, false) // 0 KB: pure D2!
+    add_rock_snare(mut tr, 25.00, 0.42)
+    add_power_chord(mut tr, 25.50, 0.42, 45.0, 5.2, 0.38, false) // A2 dominant (no G# tritone!)
+    add_rock_snare(mut tr, 25.50, 0.44)
+
+    // 26.00s: 4 CRUSHING ASCENDING POWER-CHORD HITS — ONE PER SUPPORTED AGENT!!
+    add_crash(mut tr, 26.00, 0.32)
+    let ag_m: [f64; 4] = [38.0, 41.0, 45.0, 50.0] // D2 -> F2 -> A2 -> D3 (all strictly diatonic in D minor!)
+    for k in 0..4 {
+        let th = 26.00 + k.to_f64() * 0.14
+        add_power_chord(mut tr, th, 0.26, ag_m[k], 5.4, 0.38, false)
+    }
+    add_rock_snare(mut tr, 26.50, 0.44)
+    add_power_chord(mut tr, 27.00, 0.42, 46.0, 5.2, 0.38, false) // Bb2!
+    add_power_chord(mut tr, 27.50, 0.42, 45.0, 5.4, 0.40, false) // A2 -> resolves into Finale D2!
+    add_rock_snare(mut tr, 27.50, 0.46)
+
+    // High melodic gothic-rock lead locked 100% to the D-minor chord chart (zero C#/D clashes!):
+    // 22.0 Bb4, 22.5 A4 | 23.0 D5, 23.5 F5 (over Dm!) | 24.0 F5 (over Bb) | 24.5 D5, 25.0 A4 (over Dm) | 25.5 C#5 (over A!) | 26.5 D5, 27.0 F5, 27.5 E5
+    let c_t: [f64; 11] = [22.00, 22.50, 23.00, 23.50, 24.00, 24.50, 25.00, 25.50, 26.50, 27.00, 27.50]
+    let c_m: [f64; 11] = [70.0,  69.0,  74.0,  77.0,  77.0,  74.0,  69.0,  73.0,  74.0,  77.0,  76.0]
+    for k in 0..11 {
+        add_evil_lead(mut tr, c_t[k], 0.22, c_m[k], if k % 2 == 0 { 0.35 } else { -0.35 }, 0.14)
+    }
+
+    // ── 28.50s (Act 5 Finale): MONUMENTAL RINGING FINAL D2 POWER CHORD + CRASH! ────────────
+    add_crash(mut tr, 28.50, 0.36)
+    add_power_chord(mut tr, 28.50, 2.20, 38.0, 4.8, 0.36, false)
+}
+
+priv fn polish_edges(mut buf: audio.Buffer, head_ms: f64, tail_start_s: f64, tail_end_s: f64) {
+    let sr_f = buf.sample_rate.to_f64()
+    let total = buf.samples.len() / 2
+    let head_n = (head_ms * 0.001 * sr_f).to_u64()
+    for i in 0..std.num.min<u64>(head_n, total) {
+        let u = i.to_f64() / head_n.to_f64()
+        let g = (0.5 - 0.5 * std.f64.cos(3.141592653589793 * u)).to_f32()
+        buf.samples[i * 2] = buf.samples[i * 2] * g
+        buf.samples[i * 2 + 1] = buf.samples[i * 2 + 1] * g
+    }
+    let t0 = (tail_start_s * sr_f).to_u64()
+    let t1 = (tail_end_s * sr_f).to_u64()
+    for i in t0..total {
+        let g: f32 = if i >= t1 {
+            0.0
+        } else {
+            let u = (i - t0).to_f64() / (t1 - t0).to_f64()
+            (0.5 + 0.5 * std.f64.cos(3.141592653589793 * u)).to_f32()
+        }
+        buf.samples[i * 2] = buf.samples[i * 2] * g
+        buf.samples[i * 2 + 1] = buf.samples[i * 2 + 1] * g
+    }
+}
+
+pub fn build_soundtrack() -> bloodshot.MixBounce {
+    let dur = b_ns(TOTAL_BEATS)
+    let mix = bloodshot.MixGraph.new(dur, SR)
+    mix.target_lufs = -16.5
+    mix.max_dbtp = -1.6
+    mix.room_tone_dbfs = .None
+    mix.set_reverb_sends(0.0, 0.0, 0.18)
+
+    let music = build_music_score()
+    mix.add_music(music, 0, 0, dur, -3.2)
+
+    // Layer our double-tracked overdriven Electric Rock Guitars, Snares & Crashes!
+    add_rock_metal_layer(mut mix.foley)
+
+    // ── Act 1 (0.0..5.5s): Heartbeats + clinical beeps -> Bot deaths -> LONG, LOUD STOPPED-HEART FLATLINE!
+    add_heartbeat(mut mix.foley, 0.50, 0.32)
+    add_ekg_beep(mut mix.foley, 0.52, 1046.5, 0.12)
+    add_heartbeat(mut mix.foley, 1.50, 0.32)
+    add_ekg_beep(mut mix.foley, 1.52, 1046.5, 0.12)
+    add_heartbeat(mut mix.foley, 2.70, 0.26)
+    add_ekg_beep(mut mix.foley, 2.72, 1046.5, 0.11)
+    mix.foley.key_tick(bloodshot.ms(380), -0.20, 0.16)
+    mix.foley.key_tick(bloodshot.ms(820), 0.15, 0.16)
+    mix.foley.key_tick(bloodshot.ms(1360), -0.10, 0.16)
+    mix.foley.whoosh(bloodshot.ms(2200), 340.0, 480.0, 120.0, 0.0, 0.26, .Tactile)
+    add_chirp(mut mix.foley, 3.00, 0.22, 680.0, 180.0, -0.35, 0.24)
+    add_chirp(mut mix.foley, 3.25, 0.22, 620.0, 160.0, 0.0, 0.24)
+    add_chirp(mut mix.foley, 3.55, 0.28, 760.0, 140.0, 0.35, 0.28)
+    // UNMISTAKABLE, LOUD & LONG STOPPED-HEART EKG FLATLINE (3.55..5.42s = 1.87s straight through MAC SLEPT. & AGENTS DIED.!)
+    add_ekg_flatline(mut mix.foley, 3.55, 1.87, 1046.5, 0.23)
+    mix.foley.stamp_thunk(b_ns(8), 0.0, 0.72)
+    mix.foley.add_cinema_impact(4.00, 56.0, -11.0)
+    mix.foley.add_cinema_impact(4.75, 52.0, -8.5)
+    add_wood_slam(mut mix.foley, 4.78, 0.36)
+
+    // ── Act 2A (5.5..8.5s): Blood drop (6.0s) -> COFFIN + CAFFEINATE SLAM (6.5s)! ───────────
+    add_blood_plink(mut mix.foley, 6.00, 520.0, 0.46)
+    mix.foley.add_anticipation_riser(6.50, 0.28, -19.0)
+    mix.foley.stamp_thunk(b_ns(13), 0.0, 0.75)
+    mix.foley.add_cinema_impact(6.50, 62.0, -8.5)
+
+    // ── Act 2B (8.5..11.5s): Creak + METALLIC DIAGONAL BLADE SLASH at 9.94s -> OPEN! ───────
+    mix.foley.whoosh(b_ns(CUT_COFFIN), 180.0, 220.0, 680.0, -0.3, 0.3, .Tactile)
+    add_coffin_creak(mut mix.foley, 9.72, 0.34, 0.24)
+    add_blade_slash(mut mix.foley, 9.94, 0.38)
+    mix.foley.lock_hit(b_ns(20), 320.0, 0.12, .Hero)
+
+    // ── Act 3 (11.5..23.0s): ONE CONTINUOUS NIGHT — Work -> All Done ✓ -> Slam -> Time-Lapse -> 03:00 AUTO-WAKE!
+    add_heartbeat(mut mix.foley, 11.80, 0.26)
+    add_blood_plink(mut mix.foley, 12.05, 440.0, 0.28)
+    add_chirp(mut mix.foley, 12.55, 0.22, 260.0, 740.0, -0.35, 0.24)
+    add_chirp(mut mix.foley, 12.90, 0.22, 310.0, 860.0, 0.0, 0.24)
+    add_chirp(mut mix.foley, 13.25, 0.24, 370.0, 1020.0, 0.35, 0.26)
+    mix.foley.verify_chime(bloodshot.ms(13950), .Accent)   // Bot #3 99% -> 100%!
+    // 14.50s: All 3 bots finish ✓ -> clean chime -> massive physical coffin slam at 15.16s!
+    mix.foley.verify_chime(bloodshot.ms(14500), .Hero)
+    add_coffin_creak(mut mix.foley, 14.96, 0.18, 0.24)
+    add_wood_slam(mut mix.foley, 15.16, 0.72)
+    mix.foley.lock_hit(bloodshot.ms(15160), 190.0, 0.25, .Hero)
+    mix.foley.key_tick(bloodshot.ms(15290), 0.25, 0.28)
+
+    // 18.00..20.50s: Seamless Night Time-Lapse — accelerating soft clock ticks (11:18 PM -> 02:59 AM)!
+    let tl_ticks: [u64; 10] = [18000u64, 18420u64, 18800u64, 19140u64, 19440u64, 19700u64, 19920u64, 20100u64, 20250u64, 20380u64]
+    for k in 0..10 {
+        let vol = 0.16 + k.to_f64() * 0.016
+        mix.foley.key_tick(bloodshot.ms(tl_ticks[k]), if k % 2 == 0 { -0.08 } else { 0.08 }, vol)
+    }
+    // 20.50s: EXACT 03:00 AM AUTO-WAKE SLASH + COFFIN BURST + BOT WAKE!
+    add_coffin_creak(mut mix.foley, 20.36, 0.16, 0.22)
+    add_blade_slash(mut mix.foley, 20.48, 0.34)
+    mix.foley.lock_hit(bloodshot.ms(20500), 340.0, 0.30, .Hero)
+    add_chirp(mut mix.foley, 20.54, 0.20, 280.0, 780.0, -0.35, 0.24)
+    add_chirp(mut mix.foley, 20.66, 0.20, 340.0, 920.0, 0.0, 0.24)
+    add_chirp(mut mix.foley, 20.78, 0.22, 400.0, 1080.0, 0.35, 0.26)
+
+    // ── Act 4B (23.0..28.0s): ~1 MB -> 0 KB (cable snap!) -> 4-Hit Supported Agents! ───────
+    mix.foley.proof_stamp(b_ns(CUT_SPEC_1), .Hero)
+    mix.foley.whoosh(b_ns(CUT_SPEC_2) - bloodshot.ms(80), 140.0, 300.0, 880.0, -0.35, 0.35, .Accent)
+    mix.foley.proof_stamp(b_ns(CUT_SPEC_2), .Hero)
+    mix.foley.lock_hit(b_ns(CUT_SPEC_2) + bloodshot.ms(240), 520.0, 0.0, .Hero)
+    add_chirp(mut mix.foley, 24.76, 0.14, 920.0, 220.0, 0.0, 0.18)
+    mix.foley.whoosh(b_ns(CUT_SPEC_3) - bloodshot.ms(80), 140.0, 320.0, 960.0, 0.35, -0.35, .Accent)
+    let ag_hz: [f64; 4] = [380.0, 440.0, 520.0, 620.0]
+    for k in 0..4 {
+        let t_hit = b_ns(CUT_SPEC_3) + bloodshot.ms(k * 140)
+        mix.foley.lock_hit(t_hit, ag_hz[k], -0.30 + k.to_f32() * 0.20, .Hero)
+    }
+
+    // ── Act 5 (28.0..32.0s): Metallic Diagonal Slash (28.0s) -> Blood Drop (28.5s) -> Wink!
+    add_blade_slash(mut mix.foley, 28.00, 0.36)
+    add_blood_plink(mut mix.foley, 28.50, 440.0, 0.58)
+    mix.foley.add_harmonic_tick(28.50, 587.33, 0.0, -10.5)
+    add_blood_plink(mut mix.foley, 30.50, 660.0, 0.40)
+    mix.foley.add_harmonic_tick(30.50, 880.0, 0.18, -14.0)
+
+    let bounce = mix.bounce_report()
+    polish_edges(mut bounce.buffer, 95.0, 31.25, 31.88)
+    bounce
+}

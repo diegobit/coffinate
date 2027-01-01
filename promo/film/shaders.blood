@@ -1,0 +1,333 @@
+/// Custom native Metal GPU shaders for Coffinate v7 (Gothic Rock / Blood Velvet Edition):
+/// 1. `blood_velvet_silk` (`uchar4` BGRA backdrop): billowing dark crimson velvet/silk drapery with
+///    Fresnel sheen & deep obsidian troughs — lives inside the BGRA buffer so `MacroLens` 3D tilts
+///    and bokeh-blurs the crimson velvet behind every floating macOS window (just like Switchblade!).
+/// 2. `gothic_cathedral_blood` (HDR `half4` backdrop): looming pointed gothic cathedral arches in
+///    volumetric crimson fog above a pitch-black 3D perspectival neon-crimson blood-ripple floor.
+/// 3. `crimson_slash_beam` (`uchar4` additive overlay): razor-sharp diagonal glowing crimson laser
+///    slash slicing across the frame on major evil reveals.
+namespace bloodshot.coffinate_promo
+
+pub const BLOOD_VELVET_MSL: str = "
+inline float bv_hash21(float2 p) {
+    p = fract(p * float2(123.34f, 456.21f));
+    p += dot(p, p + 45.32f);
+    return fract(p.x * p.y);
+}
+inline float bv_noise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 u = f * f * (3.0f - 2.0f * f);
+    float a = bv_hash21(i);
+    float b = bv_hash21(i + float2(1.0f, 0.0f));
+    float c = bv_hash21(i + float2(0.0f, 1.0f));
+    float d = bv_hash21(i + float2(1.0f, 1.0f));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+inline float bv_fbm(float2 p) {
+    float v = 0.0f;
+    float a = 0.5f;
+    float2x2 rot = float2x2(0.80f, -0.60f, 0.60f, 0.80f);
+    for (int i = 0; i < 4; ++i) {
+        v += a * bv_noise(p);
+        p = rot * p * 2.03f + float2(17.1f, 9.4f);
+        a *= 0.5f;
+    }
+    return v;
+}
+inline float bv_cloth_h(float2 p, float t) {
+    float2 w1 = float2(bv_fbm(p * 0.90f + float2(t * 0.14f, -t * 0.09f)),
+                       bv_fbm(p * 0.90f + float2(-t * 0.11f + 4.2f, t * 0.13f + 2.7f)));
+    float2 q = p + (w1 - 0.5f) * 1.45f;
+    float fold1 = sin(q.x * 2.4f + q.y * 1.15f + t * 0.42f);
+    float fold2 = sin(q.x * 4.2f - q.y * 1.95f - t * 0.30f + w1.x * 2.6f) * 0.55f;
+    float fold3 = sin(q.x * 7.6f + q.y * 3.10f + t * 0.52f) * 0.18f;
+    return fold1 * 0.62f + fold2 * 0.48f + fold3 * 0.24f;
+}
+
+kernel void blood_velvet_pass(
+    device uchar4 *img [[buffer(0)]],
+    constant BmCustomUni &u [[buffer(1)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    if (gid.x >= u.rw || gid.y >= u.rh) return;
+    uint gx = u.x0 + gid.x;
+    uint gy = u.y0 + gid.y;
+    if (gx >= u.w || gy >= u.h) return;
+
+    float2 uv = float2((float(gx) + 0.5f) / float(max(u.w, 1u)),
+                       (float(gy) + 0.5f) / float(max(u.h, 1u)));
+    float aspect = float(max(u.w, 1u)) / float(max(u.h, 1u));
+    float2 p = (uv - 0.5f) * float2(aspect, 1.0f) * 2.55f;
+
+    float energy = max(u.params[0], 0.10f);
+    float speed = max(u.params[1], 0.10f);
+    float cool_tint = clamp(u.params[2], 0.0f, 1.0f);
+    float t = u.time_s * speed;
+
+    float eps = 0.036f;
+    float hc = bv_cloth_h(p, t);
+    float hx = bv_cloth_h(p + float2(eps, 0.0f), t);
+    float hy = bv_cloth_h(p + float2(0.0f, eps), t);
+    float3 n = normalize(float3(-(hx - hc) * 1.55f, -(hy - hc) * 1.55f, 1.0f));
+
+    // Dramatic dark studio side-key + opposite back-rim so lush crimson velvet folds catch the light!
+    float3 l1 = normalize(float3(-0.62f, -0.42f, 0.66f));
+    float3 l2 = normalize(float3(0.76f, 0.28f, 0.58f));
+    float3 view = float3(0.0f, 0.0f, 1.0f);
+
+    float ndl1 = max(dot(n, l1), 0.0f);
+    float ndl2 = max(dot(n, l2), 0.0f);
+    float fres = pow(clamp(1.0f - max(dot(n, view), 0.0f), 0.0f, 1.0f), 2.2f);
+    float spec1 = pow(max(dot(reflect(-l1, n), view), 0.0f), 16.0f);
+    float spec2 = pow(max(dot(reflect(-l2, n), view), 0.0f), 24.0f);
+
+    // Deep dark obsidian-oxblood velvet (high contrast behind BOTH obsidian floating windows & crimson text!)
+    float valley = smoothstep(-0.85f, 0.92f, hc);
+    float3 deep_col = float3(0.0028f, 0.0004f, 0.0008f);
+    float3 oxblood = mix(float3(0.115f, 0.0030f, 0.0055f), float3(0.022f, 0.028f, 0.088f), cool_tint);
+    float3 silk_hi = mix(float3(0.32f, 0.009f, 0.014f), float3(0.08f, 0.10f, 0.24f), cool_tint);
+
+    float3 col = deep_col;
+    col += oxblood * (0.08f + 0.92f * pow(ndl1, 1.95f)) * (0.22f + 0.78f * valley);
+    col += oxblood * 0.36f * pow(ndl2, 2.3f) * valley;
+    col += silk_hi * (fres * 0.42f * (0.30f + 0.70f * ndl1) + spec1 * 0.32f + spec2 * 0.16f);
+
+    // Edge-lifted studio pool so crimson velvet drapes glow softly around floating dark windows!
+    float dist = length((uv - 0.5f) * float2(1.08f, 1.0f));
+    float vig = smoothstep(1.22f, 0.10f, dist);
+    col *= (0.48f + 0.65f * vig) * energy * clamp(u.alpha, 0.0f, 1.0f);
+
+    float3 srgb = bm_to_srgb(clamp(col, 0.0f, 1.0f));
+    float d = (bm_ign(float2(float(gx), float(gy))) - 0.5f) * (1.0f / 255.0f);
+    srgb = clamp(srgb + d, 0.0f, 1.0f);
+    img[gy * u.stride + gx] = uchar4(uchar(srgb.z * 255.0f + 0.5f),
+                                     uchar(srgb.y * 255.0f + 0.5f),
+                                     uchar(srgb.x * 255.0f + 0.5f),
+                                     255u);
+}
+"
+
+pub const GOTHIC_CATHEDRAL_MSL: str = "
+inline float gc_hash(float2 p) {
+    p = fract(p * float2(234.34f, 435.345f));
+    p += dot(p, p + 34.23f);
+    return fract(p.x * p.y);
+}
+inline float gc_noise(float2 p) {
+    float2 i = floor(p);
+    float2 f = fract(p);
+    float2 u = f * f * (3.0f - 2.0f * f);
+    return mix(mix(gc_hash(i), gc_hash(i + float2(1.0f, 0.0f)), u.x),
+               mix(gc_hash(i + float2(0.0f, 1.0f)), gc_hash(i + float2(1.0f, 1.0f)), u.x), u.y);
+}
+inline float gc_fbm(float2 p) {
+    float s = 0.0f;
+    float a = 0.5f;
+    for (int i = 0; i < 4; ++i) {
+        s += a * gc_noise(p);
+        p = p * 2.04f + float2(13.7f, 7.3f);
+        a *= 0.5f;
+    }
+    return s;
+}
+inline float gc_arch_open(float2 p, float half_w, float spring_y, float peak_y) {
+    float ax = abs(p.x);
+    if (p.y > spring_y) {
+        return smoothstep(half_w + 0.010f, half_w - 0.010f, ax);
+    }
+    float h = max(spring_y - peak_y, 0.01f);
+    float u = clamp((spring_y - p.y) / h, 0.0f, 1.25f);
+    float arch_w = half_w * sqrt(max(1.0f - pow(u, 1.55f), 0.0f));
+    return smoothstep(arch_w + 0.012f, arch_w - 0.012f, ax) * smoothstep(peak_y - 0.012f, peak_y + 0.012f, p.y);
+}
+
+kernel void gothic_cathedral_pass(
+    device half4 *img [[buffer(0)]],
+    constant BmCustomUni &u [[buffer(1)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    if (gid.x >= u.rw || gid.y >= u.rh) return;
+    uint gx = u.x0 + gid.x;
+    uint gy = u.y0 + gid.y;
+    if (gx >= u.w || gy >= u.h) return;
+
+    float2 uv = float2((float(gx) + 0.5f) / float(max(u.w, 1u)),
+                       (float(gy) + 0.5f) / float(max(u.h, 1u)));
+    float aspect = float(max(u.w, 1u)) / float(max(u.h, 1u));
+    float t = u.time_s;
+
+    float intensity = max(u.params[0], 0.05f);
+    float horizon = (u.params[1] > 0.1f) ? u.params[1] : 0.62f;
+    float pulse_age = u.params[2];
+    float pulse_str = u.params[3];
+    float floor_boost = (u.params[4] > 0.01f) ? u.params[4] : 1.0f;
+
+    float3 col = float3(0.0015f, 0.0002f, 0.0005f);
+    float dx = (uv.x - 0.5f) * aspect;
+
+    // ── UPPER HALF: DARK LOOMING GOTHIC CATHEDRAL ARCHES IN CRIMSON MIST ───────────────────
+    float mist = gc_fbm(float2(dx * 1.9f, uv.y * 2.4f - t * 0.14f));
+    float mist2 = gc_fbm(float2(dx * 3.8f + t * 0.09f, uv.y * 4.2f - t * 0.22f));
+    float glow_center = exp(-(dx * dx * 1.85f + pow(uv.y - horizon + 0.12f, 2.0f) * 7.2f));
+    float3 fog_col = float3(0.18f, 0.0035f, 0.006f) * glow_center * (0.55f + 0.60f * mist);
+    fog_col += float3(0.075f, 0.0018f, 0.0035f) * mist2 * exp(-abs(uv.y - horizon) * 4.5f);
+
+    float open_far = gc_arch_open(float2(dx, uv.y), 0.15f, horizon, 0.14f);
+    float open_mid = gc_arch_open(float2(dx, uv.y), 0.35f, horizon, 0.04f);
+    float side_x = fmod(abs(dx) + 0.28f, 0.56f) - 0.28f;
+    float open_side = gc_arch_open(float2(side_x, uv.y), 0.13f, horizon, 0.18f);
+
+    float stone_mid = (1.0f - open_mid) * (1.0f - open_side * 0.55f);
+    float rib_edge = abs(open_mid - gc_arch_open(float2(dx, uv.y), 0.368f, horizon, 0.025f));
+    float rib_far = abs(open_far - gc_arch_open(float2(dx, uv.y), 0.165f, horizon, 0.125f));
+
+    float3 upper = fog_col * (0.24f + 0.76f * open_far) * (1.0f - stone_mid * 0.82f);
+    upper += float3(0.32f, 0.006f, 0.009f) * (rib_edge * 0.36f + rib_far * 0.44f) * (0.35f + 0.65f * glow_center);
+
+    float2 em_cell = floor(float2(uv.x * 46.0f, uv.y * 28.0f + t * 2.2f));
+    float2 em_f = fract(float2(uv.x * 46.0f, uv.y * 28.0f + t * 2.2f)) - 0.5f;
+    float em_r = gc_hash(em_cell);
+    if (em_r > 0.968f && uv.y < horizon) {
+        float spark = exp(-dot(em_f, em_f) * 42.0f) * (0.5f + 0.5f * sin(t * 7.0f + em_r * 80.0f));
+        upper += float3(0.95f, 0.05f, 0.025f) * spark * 0.42f * smoothstep(0.05f, horizon, uv.y);
+    }
+
+    if (uv.y < horizon) {
+        col += upper;
+    } else {
+        // ── LOWER HALF: PITCH-BLACK WATER + RAZOR-SHARP NEON-CRIMSON CONTOUR RIPPLES! ───────
+        // Calibrated for razor-sharp Switchblade aesthetic & high contrast under white/gold footer text!
+        float dy = max(uv.y - horizon, 0.0025f);
+        float z = 0.24f / dy;
+        float wx = dx * z * 1.45f;
+        float wz = z - 1.35f;
+
+        float r = length(float2(wx, wz));
+        float warp = (gc_fbm(float2(wx * 0.95f, wz * 0.95f) + float2(t * 0.16f, -t * 0.12f)) - 0.5f) * 0.62f;
+
+        // Sharp narrow crimson liquid contour lines over deep pitch-black obsidian troughs!
+        float phase = r * 9.2f - t * 3.0f + warp * 5.2f;
+        float crest1 = pow(clamp(sin(phase) * 0.5f + 0.5f, 0.0f, 1.0f), 11.0f);
+        float phase2 = r * 15.0f - t * 4.4f - warp * 6.5f + atan2(wz, wx) * 2.0f;
+        float crest2 = pow(clamp(sin(phase2) * 0.5f + 0.5f, 0.0f, 1.0f), 14.0f) * 0.55f;
+
+        float shock = 0.0f;
+        if (pulse_age >= 0.0f && pulse_age < 3.5f && pulse_str > 0.01f) {
+            float rad = pulse_age * 2.45f;
+            float ring_d = abs(r - rad);
+            shock = exp(-ring_d * ring_d * 10.0f) * exp(-pulse_age * 1.35f) * pulse_str;
+        }
+
+        float depth_fade = exp(-z * 0.17f) * smoothstep(0.0f, 0.025f, dy);
+        float center_pool = exp(-r * r * 0.24f);
+        float ridge = (crest1 + crest2) * (0.38f + 0.72f * center_pool) + shock * 0.95f;
+
+        // Discreet, moody obsidian mirror floor with soft subtle crimson ripples (never overpowering text!)
+        float3 floor_col = float3(0.0032f, 0.0002f, 0.0004f);
+        floor_col += float3(0.32f, 0.005f, 0.007f) * ridge * floor_boost;
+        floor_col += float3(0.55f, 0.018f, 0.014f) * pow(clamp(ridge, 0.0f, 1.0f), 3.0f) * 0.22f * floor_boost;
+
+        // Subtle crimson mist seam along the horizon
+        float seam = exp(-dy * 36.0f) * exp(-dx * dx * 2.2f);
+        floor_col = floor_col * depth_fade + float3(0.20f, 0.004f, 0.006f) * seam * 0.35f;
+        col += floor_col;
+    }
+
+    float vdist = length((uv - float2(0.5f, 0.48f)) * float2(1.06f, 1.0f));
+    col *= smoothstep(1.24f, 0.18f, vdist) * intensity * clamp(u.alpha, 0.0f, 1.0f);
+
+    float d = (bm_ign(float2(float(gx), float(gy))) - 0.5f) * 0.0008f;
+    col = max(col + d, float3(0.0f));
+    img[gy * u.stride + gx] = half4(half3(col), half(1.0h));
+}
+"
+
+pub const CRIMSON_SLASH_MSL: str = "
+kernel void crimson_slash_pass(
+    device uchar4 *img [[buffer(0)]],
+    constant BmCustomUni &u [[buffer(1)]],
+    uint2 gid [[thread_position_in_grid]]
+) {
+    if (gid.x >= u.rw || gid.y >= u.rh) return;
+    uint gx = u.x0 + gid.x;
+    uint gy = u.y0 + gid.y;
+    if (gx >= u.w || gy >= u.h) return;
+
+    float alpha = clamp(u.alpha, 0.0f, 1.0f);
+    if (alpha <= 0.004f) return;
+
+    float sc = max(u.scale, 0.001f);
+    float2 pt = float2((float(gx) + 0.5f) / sc, (float(gy) + 0.5f) / sc);
+
+    float2 p0 = float2(u.params[0], u.params[1]);
+    float2 p1 = float2(u.params[2], u.params[3]);
+    float head = clamp(u.params[4], 0.0f, 1.0f);
+    float core_w = max(u.params[5], 0.8f);
+    float energy = max(u.params[6], 0.1f);
+
+    float2 seg = p1 - p0;
+    float seg_len = max(length(seg), 1.0f);
+    float2 dir = seg / seg_len;
+    float2 rel = pt - p0;
+    float proj = dot(rel, dir);
+    float max_proj = seg_len * head;
+    float clamped_proj = clamp(proj, 0.0f, max_proj);
+    float2 closest = p0 + dir * clamped_proj;
+    float d = length(pt - closest);
+
+    float along = clamp(clamped_proj / max(seg_len, 1.0f), 0.0f, 1.0f);
+    float taper = smoothstep(0.0f, 0.06f, along) * smoothstep(head + 0.02f, max(head - 0.10f, 0.0f), along);
+    float tip_d = length(pt - (p0 + dir * max_proj));
+    float tip_flare = exp(-tip_d * tip_d / (core_w * core_w * 48.0f)) * smoothstep(0.0f, 0.12f, head) * smoothstep(1.0f, 0.72f, head);
+
+    float core = exp(-d * d / (core_w * core_w * 0.95f)) * (0.45f + 0.55f * taper);
+    float sheath = exp(-d / (core_w * 4.2f)) * (0.35f + 0.65f * taper);
+    float halo = exp(-d / (core_w * 19.0f)) * 0.52f;
+
+    float3 beam = float3(1.0f, 0.88f, 0.86f) * (core * 1.45f + tip_flare * 1.8f)
+                + float3(1.0f, 0.04f, 0.05f) * (sheath * 1.25f + tip_flare * 1.2f)
+                + float3(0.75f, 0.01f, 0.02f) * halo;
+    beam *= energy * alpha;
+
+    if (beam.x + beam.y + beam.z <= 0.0015f) return;
+
+    uint idx = gy * u.stride + gx;
+    uchar4 dst = img[idx];
+    float3 dst_srgb = float3(float(dst.z), float(dst.y), float(dst.x)) * (1.0f / 255.0f);
+    float3 lin = bm_to_lin(dst_srgb) + beam;
+    lin = lin / (1.0f + lin * 0.35f);
+    float3 out_srgb = bm_to_srgb(clamp(lin, 0.0f, 1.0f));
+    img[idx] = uchar4(uchar(out_srgb.z * 255.0f + 0.5f),
+                      uchar(out_srgb.y * 255.0f + 0.5f),
+                      uchar(out_srgb.x * 255.0f + 0.5f),
+                      dst.w);
+}
+"
+
+pub fn velvet_shader_spec() -> bloodshot.gpu.CustomShaderSpec {
+    bloodshot.gpu.CustomShaderSpec {
+        id: 0u32
+        name: "blood_velvet_silk"
+        entry: "blood_velvet_pass"
+        msl: BLOOD_VELVET_MSL
+    }
+}
+
+pub fn cathedral_shader_spec() -> bloodshot.gpu.CustomShaderSpec {
+    bloodshot.gpu.CustomShaderSpec {
+        id: 0u32
+        name: "gothic_cathedral_blood"
+        entry: "gothic_cathedral_pass"
+        msl: GOTHIC_CATHEDRAL_MSL
+    }
+}
+
+pub fn slash_shader_spec() -> bloodshot.gpu.CustomShaderSpec {
+    bloodshot.gpu.CustomShaderSpec {
+        id: 0u32
+        name: "crimson_slash_beam"
+        entry: "crimson_slash_pass"
+        msl: CRIMSON_SLASH_MSL
+    }
+}

@@ -1,0 +1,1078 @@
+/// Shared palette, 120 BPM clock, SVG artwork, Switchblade-grade sculpted macOS windows,
+/// glowing keycaps, animated popovers, inhabited vampire coffin, arterial blood vein,
+/// organic drips, and custom Metal shader helpers for Coffinate v7 (Gothic Rock Edition).
+namespace bloodshot.coffinate_promo
+
+pub const BPM: f64 = 120.0
+pub const TOTAL_BEATS: u64 = 64u64 // 32.0 seconds (16 bars at 120 BPM)
+
+pub const FACE_SERIF: u8 = 16u8
+pub const FACE_IMPACT: u8 = 17u8
+pub const FACE_MONO: u8 = 18u8
+
+pub const FONT_SERIF_PATH: str = "/System/Library/Fonts/Supplemental/Georgia Bold.ttf"
+pub const FONT_IMPACT_PATH: str = "assets/fonts/anton.ttf"
+pub const FONT_MONO_PATH: str = "assets/fonts/ibm-plex-mono-400.ttf"
+
+// ── Palette (Cohesive Evil Gothic Rock: Pitch Obsidian + Blood Velvet + Incandescent Crimson) ─
+pub const OBSIDIAN: ui.Color = ui.Color.srgb(9u8, 8u8, 12u8, 1.0)
+pub const NIGHT_DEEP: ui.Color = ui.Color.srgb(5u8, 4u8, 8u8, 1.0)
+pub const STUDIO_DARK: ui.Color = ui.Color.srgb(12u8, 10u8, 16u8, 1.0)
+pub const WIN_SURFACE: ui.Color = ui.Color.srgb(19u8, 19u8, 23u8, 1.0)
+pub const WIN_ROW_HI: ui.Color = ui.Color.srgb(38u8, 36u8, 44u8, 1.0)
+pub const WIN_BORDER: ui.Color = ui.Color.srgb(62u8, 58u8, 72u8, 1.0)
+pub const KEYCAP_BG: ui.Color = ui.Color.srgb(34u8, 33u8, 40u8, 1.0)
+pub const KEYCAP_BORDER: ui.Color = ui.Color.srgb(76u8, 72u8, 88u8, 1.0)
+
+pub const BONE: ui.Color = ui.Color.srgb(244u8, 239u8, 230u8, 1.0)
+pub const CHARCOAL: ui.Color = ui.Color.srgb(22u8, 19u8, 26u8, 1.0)
+pub const MUTED_DARK: ui.Color = ui.Color.srgb(112u8, 108u8, 124u8, 1.0)
+pub const MUTED_LIGHT: ui.Color = ui.Color.srgb(168u8, 164u8, 182u8, 1.0)
+
+pub const BLOOD: ui.Color = ui.Color.srgb(212u8, 18u8, 34u8, 1.0)
+pub const BLOOD_BRIGHT: ui.Color = ui.Color.srgb(252u8, 34u8, 50u8, 1.0)
+pub const BLOOD_CORAL: ui.Color = ui.Color.srgb(255u8, 122u8, 134u8, 1.0)
+pub const BLOOD_DARK: ui.Color = ui.Color.srgb(96u8, 8u8, 18u8, 1.0)
+pub const CAVITY_DARK: ui.Color = ui.Color.srgb(24u8, 4u8, 10u8, 1.0)
+pub const BLOOD_MIST: ui.Color = ui.Color.srgb(255u8, 214u8, 216u8, 1.0)
+
+pub const GOLD: ui.Color = ui.Color.srgb(248u8, 190u8, 74u8, 1.0)
+pub const GOLD_SOFT: ui.Color = ui.Color.srgb(255u8, 232u8, 166u8, 1.0)
+pub const MINT: ui.Color = ui.Color.srgb(74u8, 222u8, 128u8, 1.0)
+pub const AMBER: ui.Color = ui.Color.srgb(251u8, 191u8, 36u8, 1.0)
+pub const MOON_BLUE: ui.Color = ui.Color.srgb(154u8, 168u8, 232u8, 1.0)
+pub const CURSOR_BLUE: ui.Color = ui.Color.srgb(72u8, 148u8, 255u8, 1.0)
+pub const WHITE: ui.Color = ui.Color.srgb(248u8, 246u8, 244u8, 1.0)
+
+// ── Clock & Cut Beats (120 BPM: 1 beat = 0.500s = 30 frames @ 60fps) ────────────────────────
+pub fn clock() -> bloodshot.BeatGrid { bloodshot.BeatGrid.new(BPM) }
+
+pub fn b_ns(beat: u64) -> u64 { clock().beat_ns(beat) }
+pub fn b_s(beat: u64) -> f64 { clock().beat_s(beat) }
+pub fn b_f32(beat: u64) -> f32 { clock().beat_s(beat).to_f32() }
+
+pub const CUT_FUSION: u64 = 11u64     // 5.5s: Name fusion on dark gothic crimson velvet (3.0s)
+pub const CUT_COFFIN: u64 = 17u64     // 8.5s: Gothic Cathedral Coffin Awakening + Diagonal Slash (3.0s)
+pub const CUT_AGENTS: u64 = 23u64     // 11.5s: Smart Sleep — Work -> Holds for Approval -> All Done -> Sleeps (8.0s)
+pub const CUT_TERM: u64 = 39u64       // 19.5s: Night Shift — Sleeping at 02:57 -> Auto-Wakes at 02:58/03:00! (3.5s)
+pub const CUT_SPEC_1: u64 = 46u64     // 23.0s: ~1 MB single native binary (1.5s)
+pub const CUT_SPEC_2: u64 = 49u64     // 24.5s: 0 KB zero telemetry + electric cable snap (1.5s)
+pub const CUT_SPEC_3: u64 = 52u64     // 26.0s: 3D Tilted 4-Hit Supported Agents Grid (2.0s)
+pub const CUT_FINALE: u64 = 56u64     // 28.0s: Minimal InkWater Blood Finale + "You sleep. They ship." (4.0s -> 32.0s)
+
+// ── Exact SVG Art (Derived from Coffinate's real icon.svg & icons.blood) ────────────────────
+pub const SVG_COFFIN_BOX_OPEN: str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 320'><path d='M72 28h96l54 84-40 184H58L18 112z' fill='#d93226' stroke='#8f502a' stroke-width='18' stroke-linejoin='round'/><path d='M82 48h76l42 66-31 154H71L40 114z' fill='#180308' stroke='#f8be4a' stroke-width='6' stroke-linejoin='round'/></svg>"
+
+pub const SVG_COFFIN_BOX_DARK: str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 320'><path d='M72 28h96l54 84-40 184H58L18 112z' fill='#15111e' stroke='#4c3e5e' stroke-width='16' stroke-linejoin='round'/></svg>"
+
+pub const SVG_COFFIN_LID: str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 320'><path d='M78 34h96l54 84-40 184H64L24 118z' fill='#2a120a'/><path d='M72 28h96l54 84-40 184H58L18 112z' fill='#7c3f22' stroke='#421d0e' stroke-width='12' stroke-linejoin='round'/><path d='M120 92v124M80 134h80' fill='none' stroke='#f5d599' stroke-width='18' stroke-linecap='round'/></svg>"
+
+pub const SVG_BAR_OPEN: str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 22 18'><path d='M3.28 1.40L0.61 6.18L0.61 6.42L2.61 16.42L2.74 16.68L2.97 16.85L3.20 16.90L9.55 16.88L9.16 16.37L9.03 16.03L8.96 15.66L9.07 5.28L9.17 4.71L9.32 4.35L10.32 3.17L9.26 1.31L9.02 1.14L8.80 1.10L3.80 1.10L3.52 1.17z' fill='#ffffff'/><path d='M14.47 1.34L19.36 2.38L20.95 7.42L16.91 16.79L10.85 15.50L10.97 5.30zM16.27 4.89L14.94 11.15M13.84 6.73L17.75 7.56' fill='none' stroke='#ffffff' stroke-width='1.4' stroke-linejoin='round' stroke-linecap='round'/></svg>"
+
+pub const SVG_BAR_CLOSED: str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 18'><path d='M5.5 1.7h5l2.6 4.6-2 10H4.9L2.9 6.3z' fill='none' stroke='#ffffff' stroke-width='1.4' stroke-linejoin='round'/><path d='M8 4.8v6.4M6 7.1h4' fill='none' stroke='#ffffff' stroke-width='1.4' stroke-linecap='round'/></svg>"
+
+pub const SVG_BLOOD_DROP: str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 120 160'><path d='M60 8C60 8 14 72 14 106C14 132 34.6 152 60 152C85.4 152 106 132 106 106C106 72 60 8 60 8Z' fill='#dc1628'/><path d='M40 94C35 106 37 120 45 128' fill='none' stroke='#ff9aa2' stroke-width='7' stroke-linecap='round'/></svg>"
+
+pub const SVG_MOON: str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><path d='M42 10C28 11 17 22 17 36C17 48 27 57 39 57C47 57 54 53 58 46C55 47 52 48 49 48C37 48 28 39 28 27C28 20 33 14 42 10Z' fill='#a4b4f4'/></svg>"
+
+pub const SVG_VAMPIRE_EYE_L: str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 20'><path d='M2 5 C14 2 28 5 38 14 C26 17 12 15 2 5 Z' fill='#ff1e34'/><circle cx='21' cy='10' r='2.4' fill='#fff0b4'/></svg>"
+pub const SVG_VAMPIRE_EYE_R: str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 20'><path d='M38 5 C26 2 12 5 2 14 C14 17 28 15 38 5 Z' fill='#ff1e34'/><circle cx='19' cy='10' r='2.4' fill='#fff0b4'/></svg>"
+
+pub const SVG_DRIP_TENDRIL: str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 120'><path d='M0 0 H32 C24 4 21 24 20 56 C19 80 25 92 25 103 C25 113 21 120 16 120 C11 120 7 113 7 103 C7 92 13 80 12 56 C11 24 8 4 0 0 Z' fill='#c41224'/><path d='M12 96 C11 102 12 108 14 112' fill='none' stroke='#ff9aa2' stroke-width='2.2' stroke-linecap='round'/></svg>"
+
+// ── Motion & Color Helpers ───────────────────────────────────────────────────────────────────
+pub fn clamp01(x: f32) -> f32 { ui.clamp01(x) }
+
+pub fn ease_out_expo(u: f32) -> f32 {
+    let x = clamp01(u)
+    if x >= 1.0 { 1.0 } else { 1.0 - std.f32.exp2(-10.0 * x) }
+}
+
+pub fn ease_in_quad(u: f32) -> f32 {
+    let x = clamp01(u)
+    x * x
+}
+
+pub fn ease_out_cubic(u: f32) -> f32 {
+    let x = 1.0 - clamp01(u)
+    1.0 - x * x * x
+}
+
+pub fn ease_in_out_cubic(u: f32) -> f32 {
+    let x = clamp01(u)
+    if x < 0.5 { 4.0 * x * x * x } else { 1.0 - std.f32.pow(-2.0 * x + 2.0, 3.0) * 0.5 }
+}
+
+pub fn spring_over(t_s: f32, response_s: f32, damping: f32) -> f32 {
+    bloodshot.type_spring(t_s, response_s, damping)
+}
+
+pub fn with_a(c: ui.Color, a: f32) -> ui.Color {
+    ui.Color { r: c.r, g: c.g, b: c.b, a: clamp01(a) }
+}
+
+pub fn draw_svg_ok(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    doc: bloodshot.SvgDocument,
+    style: bloodshot.SvgStyle,
+) {
+    try { bloodshot.draw_svg(mut v, mut stage, doc, style)? } catch { _ => () }
+}
+
+pub fn draw_exact_centered(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    text: str,
+    cx: f32,
+    y: f32,
+    exact_w: f32,
+    size_pt: f32,
+    face: u8,
+    ink: ui.Color,
+) {
+    if ink.a <= 0.004 { return }
+    bloodshot.draw_text(mut v, mut stage, key, text, bloodshot.TextSpec {
+        x: cx - exact_w * 0.5
+        y
+        size_pt
+        face
+        ink
+    })
+}
+
+/// Stamps the HDR `blood_velvet_silk` backdrop across the full 960x540 frame.
+pub fn stamp_blood_velvet(
+    mut stage: bloodshot.Stage,
+    sh: bloodshot.gpu.ShaderId,
+    t_s: f32,
+    energy: f32,
+    speed: f32,
+    cool_tint: f32,
+) {
+    let p = bloodshot.gpu.CustomParams.zero()
+        .set(0, energy)
+        .set(1, speed)
+        .set(2, clamp01(cool_tint))
+    stage.full_frame(sh.stamp(p), t_s)
+}
+
+/// Stamps the HDR `gothic_cathedral_blood` backdrop (arches + 3D perspective blood-ripple floor).
+pub fn stamp_gothic_cathedral(
+    mut stage: bloodshot.Stage,
+    sh: bloodshot.gpu.ShaderId,
+    t_s: f32,
+    intensity: f32,
+    horizon: f32,
+    pulse_age: f32,
+    pulse_str: f32,
+    floor_boost: f32,
+) {
+    let p = bloodshot.gpu.CustomParams.zero()
+        .set(0, intensity)
+        .set(1, horizon)
+        .set(2, pulse_age)
+        .set(3, pulse_str)
+        .set(4, floor_boost)
+    stage.full_frame(sh.stamp(p), t_s)
+}
+
+/// Stamps an additive glowing diagonal crimson laser slash beam across the frame!
+pub fn stamp_crimson_slash(
+    mut stage: bloodshot.Stage,
+    sh: bloodshot.gpu.ShaderId,
+    t_s: f32,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    head: f32,
+    core_w: f32,
+    energy: f32,
+    alpha: f32,
+) {
+    if alpha <= 0.005 || head <= 0.005 { return }
+    let p = bloodshot.gpu.CustomParams.zero()
+        .vec2(0, x0, y0)
+        .vec2(2, x1, y1)
+        .set(4, clamp01(head))
+        .set(5, core_w)
+        .set(6, energy)
+    stage.shader(stage.canvas, sh.stamp(p), t_s, clamp01(alpha))
+}
+
+// ── Switchblade-Grade Sculpted macOS Floating Window Chrome & Micro-UI ──────────────────────
+
+/// Draws a sleek sculpted macOS obsidian window frame using Metal SDF `Surface.sculpted(...)`
+/// (continuous superellipse corners, normal-following metallic top hairline rim, deep ambient &
+/// key drop shadows!). Call INSIDE a pre-comp layer so the surface lays cleanly BENEATH its UI!
+pub fn draw_obsidian_window_chrome(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    r: ui.Rect,
+    title: str,
+    right_badge: str,
+    accent: ui.Color,
+    accent_active: bool,
+    alpha: f32,
+) {
+    if alpha <= 0.01 { return }
+
+    // Metal SDF sculpted graphite body + normal-following specular hairline rim + realistic drop shadow!
+    let surf = bloodshot.gpu.Surface.sculpted(15.0)
+        .lifted(1.45)
+        .rimmed(1.35)
+    stage.surface(r, surf, alpha)
+
+    // Subtle crisp border accent (warm crimson pulse when Coffinate holds the Mac awake!)
+    let border_col = if accent_active { with_a(accent, 0.52 * alpha) } else { with_a(WIN_BORDER, 0.55 * alpha) }
+    let _ = bloodshot.draw_panel(mut v, "${key}_rim", r, bloodshot.PanelSpec {
+        radius: 15.0
+        fill: ui.Color.clear()
+        border: border_col
+        border_w: 1.15
+    })
+
+    // Top macOS titlebar separator hairline
+    let _ = bloodshot.draw_panel(mut v, "${key}_div", ui.Rect.new(r.x + 1.0, r.y + 34.0, r.w - 2.0, 1.0), bloodshot.PanelSpec {
+        fill: with_a(WHITE, 0.075 * alpha)
+    })
+
+    // Authentic macOS traffic lights
+    let dots: [ui.Color; 3] = [
+        ui.Color.srgb(255u8, 95u8, 86u8, 1.0),
+        ui.Color.srgb(255u8, 189u8, 46u8, 1.0),
+        ui.Color.srgb(39u8, 201u8, 63u8, 1.0),
+    ]
+    for d in 0..3 {
+        let _ = bloodshot.draw_panel(mut v, "${key}_td$d", ui.Rect.new(r.x + 16.0 + d.to_f32() * 18.0, r.y + 12.0, 10.0, 10.0), bloodshot.PanelSpec {
+            radius: 5.0, fill: with_a(dots[d], 0.92 * alpha)
+        })
+    }
+
+    // Crisp title text
+    bloodshot.draw_text(mut v, mut stage, "${key}_ttl", title, bloodshot.TextSpec {
+        x: r.x + 76.0, y: r.y + 10.0, size_pt: 12.5, face: FACE_MONO, ink: with_a(MUTED_LIGHT, 0.88 * alpha)
+    })
+
+    // Optional right status pill inside titlebar
+    if right_badge.len > 0 {
+        let bw = bloodshot.text_w(right_badge, 10.5, FACE_MONO) + 18.0
+        let br = ui.Rect.new(r.right() - bw - 12.0, r.y + 7.5, bw, 19.0)
+        let bg = if accent_active { with_a(accent, 0.24 * alpha) } else { with_a(KEYCAP_BG, 0.85 * alpha) }
+        let brd = if accent_active { with_a(accent, 0.78 * alpha) } else { with_a(KEYCAP_BORDER, 0.65 * alpha) }
+        let _ = bloodshot.draw_panel(mut v, "${key}_bp", br, bloodshot.PanelSpec {
+            radius: 9.5, fill: bg, border: brd, border_w: 1.0
+        })
+        bloodshot.draw_text(mut v, mut stage, "${key}_bt", right_badge, bloodshot.TextSpec {
+            x: br.x + 9.0, y: br.y + 3.5, size_pt: 10.5, face: FACE_MONO, ink: with_a(if accent_active { WHITE } else { MUTED_LIGHT }, alpha)
+        })
+    }
+}
+
+/// Draws a tactile macOS keycap (`⌘`, `K`, `Space`, `⏎`) that can flash blazing crimson when pressed!
+pub fn draw_keycap(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    label: str,
+    pressed: f32,
+    alpha: f32,
+) {
+    if alpha <= 0.01 { return }
+    let p = clamp01(pressed)
+    let bg = bloodshot.mix_color(KEYCAP_BG, BLOOD_BRIGHT, p)
+    let brd = bloodshot.mix_color(KEYCAP_BORDER, BLOOD_CORAL, p)
+    let ink = bloodshot.mix_color(BONE, WHITE, p)
+    let dy = p * 1.2
+    let r = ui.Rect.new(x, y + dy, w, h)
+    let _ = bloodshot.draw_panel(mut v, "${key}_kc", r, bloodshot.PanelSpec {
+        radius: 5.5
+        fill: with_a(bg, 0.96 * alpha)
+        border: with_a(brd, 0.90 * alpha)
+        border_w: 1.1
+    })
+    let sz: f32 = if label.len <= 2 { 12.0 } else { 11.0 }
+    let tw = bloodshot.text_w(label, sz, ui.FACE_MEDIUM)
+    bloodshot.draw_text(mut v, mut stage, "${key}_kl", label, bloodshot.TextSpec {
+        x: r.x + (r.w - tw) * 0.5
+        y: r.y + (r.h - sz) * 0.5 - 1.0
+        size_pt: sz
+        face: ui.FACE_MEDIUM
+        ink: with_a(ink, alpha)
+    })
+}
+
+/// Draws one ultra-crisp Switchblade-style Agent Row inside a floating obsidian window!
+/// `state`: 0 = working (live glowing dot + animated progress bar), 1 = panicking at 99%,
+///          2 = KILLED (crimson X badge + dead bar), 3 = waiting (`?` amber badge), 4 = 100% DONE!
+pub fn draw_agent_window_row(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    r: ui.Rect,
+    name: str,
+    task: str,
+    state: i32,
+    selected: bool,
+    prog: f32,
+    right_tag: str,
+    t_s: f32,
+    alpha: f32,
+) {
+    if alpha <= 0.01 { return }
+
+    // Highlighted selection row pill (just like Switchblade's active launcher row!)
+    if selected {
+        let hi_col = if state == 2 {
+            ui.Color.srgb(52u8, 14u8, 20u8, 1.0)
+        } else if state == 3 {
+            ui.Color.srgb(48u8, 36u8, 18u8, 1.0)
+        } else {
+            WIN_ROW_HI
+        }
+        let brd_col = if state == 2 {
+            with_a(BLOOD_BRIGHT, 0.65 * alpha)
+        } else if state == 4 {
+            with_a(MINT, 0.55 * alpha)
+        } else {
+            with_a(WHITE, 0.14 * alpha)
+        }
+        let _ = bloodshot.draw_panel(mut v, "${key}_sel", r, bloodshot.PanelSpec {
+            radius: 9.0, fill: with_a(hi_col, 0.92 * alpha), border: brd_col, border_w: 1.0
+        })
+    }
+
+    let accent = if state == 0 || state == 4 {
+        MINT
+    } else if state == 1 {
+        GOLD
+    } else if state == 2 {
+        BLOOD_BRIGHT
+    } else {
+        AMBER
+    }
+
+    // Left mini bot-avatar square with glowing eyes / X / ?
+    let av = ui.Rect.new(r.x + 12.0, r.y + (r.h - 30.0) * 0.5, 30.0, 30.0)
+    let av_bg = if state == 2 { ui.Color.srgb(38u8, 10u8, 16u8, 1.0) } else { ui.Color.srgb(24u8, 22u8, 34u8, 1.0) }
+    let _ = bloodshot.draw_panel(mut v, "${key}_av", av, bloodshot.PanelSpec {
+        radius: 7.5, fill: with_a(av_bg, alpha), border: with_a(accent, 0.78 * alpha), border_w: 1.2
+    })
+
+    if state == 0 || state == 1 || state == 4 {
+        let look = if state == 1 { std.f32.sin(t_s * 22.0) * 3.0 } else { std.f32.sin(t_s * 4.0) * 1.4 }
+        let eh: f32 = if state == 4 { 7.5 } else { 6.5 }
+        let _ = bloodshot.draw_panel(mut v, "${key}_el", ui.Rect.new(av.x + 7.0 + look, av.y + 11.5, 4.5, eh), bloodshot.PanelSpec {
+            radius: 2.2, fill: with_a(accent, alpha)
+        })
+        let _ = bloodshot.draw_panel(mut v, "${key}_er", ui.Rect.new(av.x + 18.5 + look, av.y + 11.5, 4.5, eh), bloodshot.PanelSpec {
+            radius: 2.2, fill: with_a(accent, alpha)
+        })
+    } else if state == 2 {
+        let g = stage.place_at(mut v, "${key}_xp", av)
+        let st = ui.canvas.StrokeStyle { width: 2.2, ink: with_a(BLOOD_BRIGHT, alpha), caps: ui.CAP_ROUND }
+        v.canvas_static("${key}_xc", ui.Size { w: av.w, h: av.h }, { mut c =>
+            c.line(ui.canvas.Pt.new(9.0, 9.0), ui.canvas.Pt.new(21.0, 21.0), st)
+            c.line(ui.canvas.Pt.new(21.0, 9.0), ui.canvas.Pt.new(9.0, 21.0), st)
+        })
+        v.end(move g)
+    } else {
+        bloodshot.draw_text(mut v, mut stage, "${key}_q", "?", bloodshot.TextSpec {
+            x: av.x + 10.5, y: av.y + 5.5, size_pt: 16.0, face: ui.FACE_BOLD, ink: with_a(AMBER, alpha)
+        })
+    }
+
+    // Agent title + task subtitle
+    let name_col = if state == 2 { with_a(BLOOD_CORAL, 0.90 * alpha) } else { with_a(WHITE, 0.96 * alpha) }
+    bloodshot.draw_text(mut v, mut stage, "${key}_nm", name, bloodshot.TextSpec {
+        x: av.right() + 12.0, y: r.y + 9.0, size_pt: 14.5, face: ui.FACE_SEMIBOLD, ink: name_col
+    })
+    bloodshot.draw_text(mut v, mut stage, "${key}_tk", task, bloodshot.TextSpec {
+        x: av.right() + 12.0, y: r.y + 28.0, size_pt: 11.0, face: FACE_MONO, ink: with_a(MUTED_LIGHT, 0.72 * alpha)
+    })
+
+    // Right compact progress track + crisp status badge (99%, 100%, KILLED, ?)
+    let bar_w: f32 = 88.0
+    let bar_x = r.right() - bar_w - 86.0
+    let bar_y = r.y + r.h * 0.5 - 2.5
+    let _ = bloodshot.draw_panel(mut v, "${key}_pb0", ui.Rect.new(bar_x, bar_y, bar_w, 5.0), bloodshot.PanelSpec {
+        radius: 2.5, fill: with_a(ui.Color.srgb(42u8, 40u8, 52u8, 1.0), alpha)
+    })
+    let fill_w = bar_w * clamp01(prog)
+    if fill_w > 2.0 {
+        let _ = bloodshot.draw_panel(mut v, "${key}_pb1", ui.Rect.new(bar_x, bar_y, fill_w, 5.0), bloodshot.PanelSpec {
+            radius: 2.5, fill: with_a(accent, if state == 2 { 0.55 * alpha } else { 0.95 * alpha })
+        })
+    }
+
+    let tw = bloodshot.text_w(right_tag, 12.5, FACE_MONO)
+    let tag_col = if state == 2 {
+        BLOOD_BRIGHT
+    } else if state == 4 {
+        MINT
+    } else if state == 3 {
+        AMBER
+    } else if state == 1 {
+        GOLD_SOFT
+    } else {
+        BONE
+    }
+    bloodshot.draw_text(mut v, mut stage, "${key}_tg", right_tag, bloodshot.TextSpec {
+        x: r.right() - tw - 14.0, y: r.y + (r.h - 14.0) * 0.5 - 1.0, size_pt: 12.5, face: FACE_MONO, ink: with_a(tag_col, alpha)
+    })
+}
+
+/// Draws an expressive visual Coding Agent Bot inside a 3D sculpted obsidian window!
+/// `state`: 0 = working, 1 = panicking (`99%`), 2 = dead (crimson X X), 3 = waiting (`?`),
+///          4 = 100% flash, 5 = done (luminous mint checkmark ✓)!
+pub fn draw_agent_bot(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    cx: f32,
+    cy: f32,
+    w: f32,
+    h: f32,
+    state: i32,
+    bot_idx: i32,
+    t_s: f32,
+    death_s: f32,
+    pulse_boost: f32,
+    pct_label: str,
+    alpha: f32,
+) {
+    if alpha <= 0.01 { return }
+
+    let bob: f32 = if state == 0 || state == 4 {
+        let freq: f32 = if bot_idx == 0 { 11.0 } else if bot_idx == 1 { 8.5 } else { 6.5 }
+        std.f32.sin(t_s * freq + bot_idx.to_f32() * 2.1) * (2.6 + pulse_boost * 2.2)
+    } else if state == 1 {
+        std.f32.sin(t_s * 38.0) * 2.0
+    } else if state == 2 {
+        spring_over(death_s, 0.34, 0.65) * 11.0
+    } else {
+        std.f32.sin(t_s * 2.4 + bot_idx.to_f32()) * 1.0
+    }
+
+    let r = ui.Rect.new(cx - w * 0.5, cy - h * 0.5 + bob, w, h)
+    let accent = if state == 0 || state == 4 || state == 5 {
+        bloodshot.mix_color(MINT, WHITE, clamp01(pulse_boost * 0.65))
+    } else if state == 1 {
+        GOLD
+    } else if state == 2 {
+        BLOOD_BRIGHT
+    } else if state == 6 {
+        MOON_BLUE
+    } else {
+        AMBER
+    }
+    let bg = if state == 2 { ui.Color.srgb(32u8, 10u8, 15u8, 1.0) } else { ui.Color.srgb(26u8, 24u8, 36u8, 1.0) }
+
+    // Antenna with springy droop when dead
+    let droop = if state == 2 { clamp01(spring_over(death_s, 0.38, 0.62)) * 9.0 } else { 0.0 }
+    let _ = bloodshot.draw_panel(mut v, "${key}_ant", ui.Rect.new(cx - 1.5 + droop * 0.4, r.y - 11.0 + droop * 0.6, 3.0, 11.0 - droop * 0.4), bloodshot.PanelSpec {
+        fill: with_a(accent, 0.80 * alpha)
+    })
+    let _ = bloodshot.draw_panel(mut v, "${key}_tip", ui.Rect.new(cx - 4.0 + droop, r.y - 16.0 + droop * 0.9, 8.0, 8.0), bloodshot.PanelSpec {
+        radius: 4.0, fill: with_a(accent, alpha)
+    })
+
+    // Bot body casing
+    let _ = bloodshot.draw_panel(mut v, "${key}_bd", r, bloodshot.PanelSpec {
+        radius: 14.0, fill: with_a(bg, 0.96 * alpha), border: with_a(accent, 0.90 * alpha), border_w: 1.8
+    })
+
+    // Visor screen inside bot head
+    let visor = ui.Rect.new(r.x + 10.0, r.y + 11.0, r.w - 20.0, r.h * 0.46)
+    let _ = bloodshot.draw_panel(mut v, "${key}_vs", visor, bloodshot.PanelSpec {
+        radius: 8.0, fill: with_a(NIGHT_DEEP, 0.98 * alpha)
+    })
+
+    let eye_y = visor.y + visor.h * 0.5
+    let el_x = visor.x + visor.w * 0.32
+    let er_x = visor.x + visor.w * 0.68
+
+    if state == 0 || state == 4 || state == 1 {
+        let look: f32 = if state == 1 {
+            std.f32.sin(t_s * 18.0) * 6.5
+        } else {
+            std.f32.sin(t_s * (3.6 + bot_idx.to_f32() * 1.1) + bot_idx.to_f32() * 1.9) * 3.5
+        }
+        let blink_p = (t_s * 0.7 + bot_idx.to_f32() * 0.37) - std.f32.floor(t_s * 0.7 + bot_idx.to_f32() * 0.37)
+        let eh: f32 = if state == 0 && bot_idx == 0 && blink_p > 0.92 { 2.5 } else if state == 1 { 15.0 } else { 13.0 }
+        let _ = bloodshot.draw_panel(mut v, "${key}_el", ui.Rect.new(el_x - 5.5 + look, eye_y - eh * 0.5, 11.5, eh), bloodshot.PanelSpec {
+            radius: 4.8, fill: with_a(accent, alpha)
+        })
+        let _ = bloodshot.draw_panel(mut v, "${key}_er", ui.Rect.new(er_x - 5.5 + look, eye_y - eh * 0.5, 11.5, eh), bloodshot.PanelSpec {
+            radius: 4.8, fill: with_a(accent, alpha)
+        })
+    } else if state == 2 {
+        let g = stage.place_at(mut v, "${key}_xp", visor)
+        let sz = ui.Size { w: visor.w, h: visor.h }
+        let lx = visor.w * 0.32
+        let rx = visor.w * 0.68
+        let my = visor.h * 0.5
+        let d: f32 = 7.0
+        let st = ui.canvas.StrokeStyle { width: 3.0, ink: with_a(BLOOD_BRIGHT, alpha), caps: ui.CAP_ROUND }
+        v.canvas_static("${key}_xc", sz, { mut c =>
+            c.line(ui.canvas.Pt.new(lx - d, my - d), ui.canvas.Pt.new(lx + d, my + d), st)
+            c.line(ui.canvas.Pt.new(lx + d, my - d), ui.canvas.Pt.new(lx - d, my + d), st)
+            c.line(ui.canvas.Pt.new(rx - d, my - d), ui.canvas.Pt.new(rx + d, my + d), st)
+            c.line(ui.canvas.Pt.new(rx + d, my - d), ui.canvas.Pt.new(rx - d, my + d), st)
+        })
+        v.end(move g)
+    } else if state == 6 {
+        // SLEEPING! Calm closed horizontal eyelids (- -) in moon-blue!
+        let _ = bloodshot.draw_panel(mut v, "${key}_sl", ui.Rect.new(el_x - 6.5, eye_y - 1.5, 13.0, 3.0), bloodshot.PanelSpec {
+            radius: 1.5, fill: with_a(MOON_BLUE, 0.90 * alpha)
+        })
+        let _ = bloodshot.draw_panel(mut v, "${key}_sr", ui.Rect.new(er_x - 6.5, eye_y - 1.5, 13.0, 3.0), bloodshot.PanelSpec {
+            radius: 1.5, fill: with_a(MOON_BLUE, 0.90 * alpha)
+        })
+    } else if state == 5 {
+        // DONE! Clean luminous mint checkmark inside visor!
+        let g = stage.place_at(mut v, "${key}_ckp", visor)
+        let sz = ui.Size { w: visor.w, h: visor.h }
+        let cx_v = visor.w * 0.5
+        let cy_v = visor.h * 0.52
+        let st = ui.canvas.StrokeStyle { width: 3.4, ink: with_a(MINT, alpha), caps: ui.CAP_ROUND }
+        v.canvas_static("${key}_ckc", sz, { mut c =>
+            c.line(ui.canvas.Pt.new(cx_v - 11.0, cy_v + 1.0), ui.canvas.Pt.new(cx_v - 3.0, cy_v + 9.0), st)
+            c.line(ui.canvas.Pt.new(cx_v - 3.0, cy_v + 9.0), ui.canvas.Pt.new(cx_v + 12.0, cy_v - 9.0), st)
+        })
+        v.end(move g)
+    } else {
+        let qw = bloodshot.text_w("?", 26.0, ui.FACE_BOLD)
+        bloodshot.draw_text(mut v, mut stage, "${key}_q", "?", bloodshot.TextSpec {
+            x: visor.x + (visor.w - qw) * 0.5, y: visor.y + 4.0, size_pt: 26.0, face: ui.FACE_BOLD, ink: with_a(AMBER, alpha)
+        })
+    }
+
+    if pct_label.len > 0 {
+        let pw = bloodshot.text_w(pct_label, 17.5, ui.FACE_BOLD)
+        let pct_col = if state == 2 {
+            BLOOD_CORAL
+        } else if pct_label == "100%" {
+            MINT
+        } else {
+            GOLD_SOFT
+        }
+        bloodshot.draw_text(mut v, mut stage, "${key}_pct", pct_label, bloodshot.TextSpec {
+            x: r.x + (r.w - pw) * 0.5
+            y: visor.bottom() + 10.0
+            size_pt: 17.5
+            face: ui.FACE_BOLD
+            ink: with_a(pct_col, alpha)
+        })
+    } else {
+        let bar_y1 = visor.bottom() + 11.0
+        let bar_y2 = visor.bottom() + 23.0
+        let full_w = r.w - 24.0
+        let p1: f32 = if state == 0 || state == 4 { 0.45 + 0.45 * (0.5 + 0.5 * std.f32.sin(t_s * 6.5 + bot_idx.to_f32())) } else if state == 2 { 0.22 } else { 0.72 }
+        let p2: f32 = if state == 0 || state == 4 { 0.35 + 0.50 * (0.5 + 0.5 * std.f32.cos(t_s * 5.2 + bot_idx.to_f32() * 1.4)) } else if state == 2 { 0.14 } else { 0.48 }
+        let _ = bloodshot.draw_panel(mut v, "${key}_b1", ui.Rect.new(r.x + 12.0, bar_y1, full_w * p1, 5.5), bloodshot.PanelSpec {
+            radius: 2.75, fill: with_a(accent, if state == 2 { 0.42 * alpha } else { 0.90 * alpha })
+        })
+        let _ = bloodshot.draw_panel(mut v, "${key}_b2", ui.Rect.new(r.x + 12.0, bar_y2, full_w * p2, 5.5), bloodshot.PanelSpec {
+            radius: 2.75, fill: with_a(accent, if state == 2 { 0.28 * alpha } else { 0.58 * alpha })
+        })
+    }
+}
+
+/// Draws 8 independently timed unified tapered crimson blood tendrils oozing from `base_y`!
+pub fn draw_organic_drips(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    drip_doc: bloodshot.SvgDocument,
+    key: str,
+    base_y: f32,
+    elapsed_s: f32,
+    scale_len: f32,
+    alpha: f32,
+) {
+    if elapsed_s <= 0.0 || alpha <= 0.01 { return }
+    let xs: [f32; 8] = [88.0, 214.0, 342.0, 466.0, 548.0, 668.0, 782.0, 886.0]
+    let ws: [f32; 8] = [20.0, 15.0, 24.0, 16.0, 22.0, 17.0, 25.0, 18.0]
+    let lens: [f32; 8] = [62.0, 38.0, 92.0, 48.0, 102.0, 52.0, 80.0, 42.0]
+    let delays: [f32; 8] = [0.00, 0.14, 0.04, 0.22, 0.02, 0.18, 0.08, 0.26]
+    let speeds: [f32; 8] = [0.95, 0.72, 1.15, 0.85, 1.25, 0.80, 1.05, 0.78]
+
+    for i in 0..8 {
+        let dt = elapsed_s - delays[i]
+        if dt <= 0.0 { continue }
+        let u = ease_out_cubic(dt / speeds[i])
+        let len = lens[i] * scale_len * u
+        if len < 6.0 { continue }
+        let w = ws[i]
+        let x = xs[i]
+        draw_svg_ok(mut v, mut stage, drip_doc, bloodshot.SvgStyle {
+            key: "${key}_d$i", rect: ui.Rect.new(x - w * 0.5, base_y, w, len), preserve_aspect: false, opacity: alpha
+        })
+    }
+}
+
+/// Shared exact centerline equation for the arterial blood vein (`u` in `[0, 1]` from coffin -> window).
+pub fn vein_point(x0: f32, y0: f32, x1: f32, y1: f32, u: f32, t_s: f32, live: bool) -> (f32, f32) {
+    let x = x0 + (x1 - x0) * u
+    let arch = std.f32.sin(u * 3.14159265) * 26.0
+    let ripple = if live { std.f32.sin(u * 9.424778 - t_s * 6.5) * 3.4 } else { 0.0 }
+    (x, y0 + (y1 - y0) * u + arch + ripple)
+}
+
+/// Draws a thick, smooth, non-beaded arterial blood vein from `(x0, y0)` to `(x1, y1)`.
+pub fn draw_blood_vein(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    t_s: f32,
+    fill_u: f32,
+    pumping: bool,
+    alpha: f32,
+) {
+    if alpha <= 0.01 { return }
+    let min_x = std.num.min<f32>(x0, x1) - 24.0
+    let min_y = std.num.min<f32>(y0, y1) - 52.0
+    let w = (x1 - x0).abs() + 48.0
+    let h = (y1 - y0).abs() + 104.0
+    let box_r = ui.Rect.new(min_x, min_y, w, h)
+
+    let g = stage.place_at(mut v, "${key}_vp", box_r)
+    let sz = ui.Size { w, h }
+    let f_u = clamp01(fill_u)
+    let wall_col = with_a(ui.Color.srgb(48u8, 10u8, 18u8, 1.0), 0.94 * alpha)
+    let dry_col = with_a(ui.Color.srgb(34u8, 28u8, 42u8, 1.0), 0.85 * alpha)
+    let core_col = with_a(BLOOD_BRIGHT, 0.98 * alpha)
+    let spec_col = with_a(BLOOD_CORAL, 0.60 * alpha)
+
+    v.canvas_static("${key}_vc", sz, { mut c =>
+        let segs: u64 = 38u64
+        let p0 = vein_point(x0, y0, x1, y1, 0.0, t_s, pumping)
+        let px = p0.0 - min_x
+        let py = p0.1 - min_y
+        for i in 1..(segs + 1) {
+            let u = i.to_f32() / segs.to_f32()
+            let pt = vein_point(x0, y0, x1, y1, u, t_s, pumping)
+            let nx = pt.0 - min_x
+            let ny = pt.1 - min_y
+            c.line(ui.canvas.Pt.new(px, py), ui.canvas.Pt.new(nx, ny), ui.canvas.StrokeStyle {
+                width: 13.0, ink: if f_u > 0.02 { wall_col } else { dry_col }, caps: ui.CAP_ROUND
+            })
+            px = nx
+            py = ny
+        }
+        if f_u > 0.02 {
+            let p1 = vein_point(x0, y0, x1, y1, 0.0, t_s, pumping)
+            px = p1.0 - min_x
+            py = p1.1 - min_y
+            for i in 1..(segs + 1) {
+                let u = i.to_f32() / segs.to_f32()
+                if u > f_u { break }
+                let pt = vein_point(x0, y0, x1, y1, u, t_s, pumping)
+                let nx = pt.0 - min_x
+                let ny = pt.1 - min_y
+                c.line(ui.canvas.Pt.new(px, py), ui.canvas.Pt.new(nx, ny), ui.canvas.StrokeStyle {
+                    width: 7.0, ink: core_col, caps: ui.CAP_ROUND
+                })
+                px = nx
+                py = ny
+            }
+            let p2 = vein_point(x0, y0, x1, y1, 0.0, t_s, pumping)
+            px = p2.0 - min_x
+            py = p2.1 - min_y - 2.0
+            for i in 1..(segs + 1) {
+                let u = i.to_f32() / segs.to_f32()
+                if u > f_u { break }
+                let pt = vein_point(x0, y0, x1, y1, u, t_s, pumping)
+                let nx = pt.0 - min_x
+                let ny = pt.1 - min_y - 2.0
+                c.line(ui.canvas.Pt.new(px, py), ui.canvas.Pt.new(nx, ny), ui.canvas.StrokeStyle {
+                    width: 2.0, ink: spec_col, caps: ui.CAP_ROUND
+                })
+                px = nx
+                py = ny
+            }
+        }
+    })
+    v.end(move g)
+
+    if pumping && f_u > 0.15 {
+        for p in 0..3 {
+            let u = (t_s * 1.25 + p.to_f32() * 0.333) - std.f32.floor(t_s * 1.25 + p.to_f32() * 0.333)
+            if u > f_u { continue }
+            let pt = vein_point(x0, y0, x1, y1, u, t_s, true)
+            let r_outer: f32 = 8.5
+            let r_inner: f32 = 4.2
+            let _ = bloodshot.draw_panel(mut v, "${key}_bo$p", ui.Rect.new(pt.0 - r_outer, pt.1 - r_outer, r_outer * 2.0, r_outer * 2.0), bloodshot.PanelSpec {
+                radius: r_outer, fill: with_a(BLOOD_BRIGHT, 0.94 * alpha)
+            })
+            let _ = bloodshot.draw_panel(mut v, "${key}_bi$p", ui.Rect.new(pt.0 - r_inner, pt.1 - r_inner, r_inner * 2.0, r_inner * 2.0), bloodshot.PanelSpec {
+                radius: r_inner, fill: with_a(GOLD_SOFT, 0.86 * alpha)
+            })
+        }
+    }
+}
+
+/// Draws an animated unplugging dark metallic cable with transient electric crimson spark!
+pub fn draw_unplug_cable(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    cx: f32,
+    cy: f32,
+    split_u: f32,
+    spark_u: f32,
+    alpha: f32,
+) {
+    if alpha <= 0.01 { return }
+    let gap = ease_out_expo(split_u) * 68.0
+    let body_c = ui.Color.srgb(44u8, 40u8, 52u8, 1.0)
+    let rim_c = ui.Color.srgb(112u8, 104u8, 128u8, 1.0)
+
+    let lx = cx - 8.0 - gap
+    let _ = bloodshot.draw_panel(mut v, "${key}_lc", ui.Rect.new(lx - 178.0, cy - 4.0, 136.0, 8.0), bloodshot.PanelSpec {
+        radius: 4.0, fill: with_a(body_c, 0.92 * alpha), border: with_a(rim_c, 0.35 * alpha), border_w: 1.0
+    })
+    let _ = bloodshot.draw_panel(mut v, "${key}_lb", ui.Rect.new(lx - 46.0, cy - 16.0, 46.0, 32.0), bloodshot.PanelSpec {
+        radius: 6.5, fill: with_a(body_c, alpha), border: with_a(rim_c, 0.55 * alpha), border_w: 1.2
+    })
+    let _ = bloodshot.draw_panel(mut v, "${key}_p1", ui.Rect.new(lx, cy - 8.5, 16.0, 4.5), bloodshot.PanelSpec {
+        radius: 2.0, fill: with_a(BLOOD_BRIGHT, alpha)
+    })
+    let _ = bloodshot.draw_panel(mut v, "${key}_p2", ui.Rect.new(lx, cy + 4.0, 16.0, 4.5), bloodshot.PanelSpec {
+        radius: 2.0, fill: with_a(BLOOD_BRIGHT, alpha)
+    })
+
+    let rx = cx + 8.0 + gap
+    let _ = bloodshot.draw_panel(mut v, "${key}_rb", ui.Rect.new(rx, cy - 16.0, 46.0, 32.0), bloodshot.PanelSpec {
+        radius: 6.5, fill: with_a(body_c, alpha), border: with_a(rim_c, 0.55 * alpha), border_w: 1.2
+    })
+    let _ = bloodshot.draw_panel(mut v, "${key}_rc", ui.Rect.new(rx + 44.0, cy - 4.0, 136.0, 8.0), bloodshot.PanelSpec {
+        radius: 4.0, fill: with_a(body_c, 0.92 * alpha), border: with_a(rim_c, 0.35 * alpha), border_w: 1.0
+    })
+
+    let su = clamp01(spark_u)
+    if su > 0.01 && su < 0.99 {
+        let sa = (1.0 - su) * alpha
+        let r0 = 8.0 + su * 11.0
+        let r1 = 22.0 + su * 24.0
+        let g = stage.place_at(mut v, "${key}_sp", ui.Rect.new(cx - 48.0, cy - 48.0, 96.0, 96.0))
+        let st = ui.canvas.StrokeStyle { width: 3.6 * (1.0 - su * 0.5), ink: with_a(BLOOD_BRIGHT, sa), caps: ui.CAP_ROUND }
+        let st_hot = ui.canvas.StrokeStyle { width: 1.8 * (1.0 - su * 0.5), ink: with_a(GOLD_SOFT, sa), caps: ui.CAP_ROUND }
+        v.canvas_static("${key}_sc", ui.Size { w: 96.0, h: 96.0 }, { mut c =>
+            c.line(ui.canvas.Pt.new(48.0, 48.0 - r0), ui.canvas.Pt.new(48.0, 48.0 - r1), st)
+            c.line(ui.canvas.Pt.new(48.0, 48.0 + r0), ui.canvas.Pt.new(48.0, 48.0 + r1), st)
+            c.line(ui.canvas.Pt.new(48.0 - r0 * 0.7, 48.0 - r0 * 0.7), ui.canvas.Pt.new(48.0 - r1 * 0.7, 48.0 - r1 * 0.7), st)
+            c.line(ui.canvas.Pt.new(48.0 + r0 * 0.7, 48.0 - r0 * 0.7), ui.canvas.Pt.new(48.0 + r1 * 0.7, 48.0 - r1 * 0.7), st)
+            c.line(ui.canvas.Pt.new(48.0 - r0 * 0.7, 48.0 + r0 * 0.7), ui.canvas.Pt.new(48.0 - r1 * 0.7, 48.0 + r1 * 0.7), st)
+            c.line(ui.canvas.Pt.new(48.0 + r0 * 0.7, 48.0 + r0 * 0.7), ui.canvas.Pt.new(48.0 + r1 * 0.7, 48.0 + r1 * 0.7), st)
+            c.line(ui.canvas.Pt.new(48.0, 48.0 - r0), ui.canvas.Pt.new(48.0, 48.0 - r1 * 0.75), st_hot)
+            c.line(ui.canvas.Pt.new(48.0, 48.0 + r0), ui.canvas.Pt.new(48.0, 48.0 + r1 * 0.75), st_hot)
+        })
+        v.end(move g)
+    }
+}
+
+/// Draws a procedural EKG waveform synced to heartbeats (0.5s, 1.5s, 2.7s -> flatline at 3.55s!).
+pub fn draw_ekg(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    rect: ui.Rect,
+    time_s: f32,
+    flatline_u: f32,
+    alpha: f32,
+) {
+    if alpha <= 0.005 { return }
+    let g = stage.place_at(mut v, "${key}_p", rect)
+    let sz = ui.Size { w: rect.w, h: rect.h }
+    let ink_dim = with_a(BLOOD_DARK, 0.45 * alpha)
+    let ink_hot = with_a(BLOOD_BRIGHT, 0.98 * alpha)
+    let flat = clamp01(flatline_u)
+    let mid_y = rect.h * 0.5
+    let beats: [f32; 3] = [0.50, 1.50, 2.70]
+    let span_s: f32 = 2.4
+    v.canvas_static("${key}_c", sz, { mut c =>
+        let segs: u64 = 110u64
+        let prev_x: f32 = 0.0
+        let prev_y: f32 = mid_y
+        for i in 0..(segs + 1) {
+            let u = i.to_f32() / segs.to_f32()
+            let x = u * rect.w
+            let sample_t = time_s - (1.0 - u) * span_s
+            let qrs: f32 = 0.0
+            for b in 0..3 {
+                let dt = sample_t - beats[b]
+                if dt > -0.08 && dt < 0.28 {
+                    let s: f32 = if dt > -0.08 && dt < -0.02 {
+                        -std.f32.sin((dt + 0.08) / 0.06 * 3.14159) * 0.16
+                    } else if dt >= -0.02 && dt < 0.01 {
+                        0.24
+                    } else if dt >= 0.01 && dt < 0.06 {
+                        -1.0 * std.f32.sin((dt - 0.01) / 0.05 * 3.14159)
+                    } else if dt >= 0.06 && dt < 0.11 {
+                        0.40 * std.f32.sin((dt - 0.06) / 0.05 * 3.14159)
+                    } else if dt >= 0.15 && dt < 0.28 {
+                        -0.28 * std.f32.sin((dt - 0.15) / 0.13 * 3.14159)
+                    } else {
+                        0.0
+                    }
+                    qrs = qrs + s
+                }
+            }
+            let amp = (1.0 - flat) * (rect.h * 0.45)
+            let y = mid_y + qrs * amp
+            if i > 0 {
+                let glow = if flat > 0.5 { 0.90 } else { clamp01(0.25 + u * 0.75) }
+                let col = bloodshot.mix_color(ink_dim, ink_hot, glow)
+                let w: f32 = if flat > 0.5 { 2.6 } else { 1.8 + u * 1.8 }
+                c.line(ui.canvas.Pt.new(prev_x, prev_y), ui.canvas.Pt.new(x, y), ui.canvas.StrokeStyle {
+                    width: w, ink: col, caps: ui.CAP_ROUND
+                })
+            }
+            prev_x = x
+            prev_y = y
+        }
+    })
+    v.end(move g)
+}
+
+/// Draws the foreground glowing Vampire Eyes inside an open coffin cavity!
+pub fn draw_vampire_eyes(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    eye_l_doc: bloodshot.SvgDocument,
+    eye_r_doc: bloodshot.SvgDocument,
+    cx: f32,
+    cy: f32,
+    coffin_w: f32,
+    coffin_h: f32,
+    open_l: f32,
+    open_r: f32,
+    look_x: f32,
+    look_y: f32,
+    alpha: f32,
+) {
+    let ol = clamp01(open_l)
+    let or_v = clamp01(open_r)
+    if (ol <= 0.03 && or_v <= 0.03) || alpha <= 0.02 { return }
+
+    let gx = look_x * coffin_w * 0.042
+    let gy = look_y * coffin_h * 0.036
+    let ew = coffin_w * 0.25
+    let max_eh = coffin_h * 0.092
+    let sep = coffin_w * 0.165
+    let ey = cy - coffin_h * 0.095 + gy
+
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: alpha })
+    stage.layer_effect(bloodshot.gpu.LayerEffect.glow(bloodshot.gpu.Glow {
+        threshold: 0.08, knee: 0.14, decay: 0.48, radius_px: 18.0, intensity: 0.85,
+        tint: ui.Color { r: 1.0, g: 0.06, b: 0.04, a: 1.0 }
+    }))
+
+    if ol > 0.03 {
+        let eh = std.num.max<f32>(max_eh * ol, 2.2)
+        let lx = cx - sep + gx
+        draw_svg_ok(mut v, mut stage, eye_l_doc, bloodshot.SvgStyle {
+            key: "${key}_el", rect: ui.Rect.new(lx - ew * 0.5, ey - eh * 0.5, ew, eh), preserve_aspect: false, opacity: 1.0
+        })
+    }
+    if or_v > 0.03 {
+        let eh = std.num.max<f32>(max_eh * or_v, 2.2)
+        let rx = cx + sep + gx
+        draw_svg_ok(mut v, mut stage, eye_r_doc, bloodshot.SvgStyle {
+            key: "${key}_er", rect: ui.Rect.new(rx - ew * 0.5, ey - eh * 0.5, ew, eh), preserve_aspect: false, opacity: 1.0
+        })
+    } else if ol > 0.25 {
+        let rx = cx + sep + gx
+        let lw = ew * 0.78
+        let _ = bloodshot.draw_panel(mut v, "${key}_ewink", ui.Rect.new(rx - lw * 0.5, ey - 1.0, lw, 2.5), bloodshot.PanelSpec {
+            radius: 1.25, fill: with_a(BLOOD_BRIGHT, 0.94)
+        })
+    }
+    stage.layer_end(v)
+}
+
+/// Draws the inhabited Coffinate hero coffin, optically centered when BOTH closed and open!
+pub fn draw_hero_coffin(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    box_open: bloodshot.SvgDocument,
+    box_dark: bloodshot.SvgDocument,
+    lid_doc: bloodshot.SvgDocument,
+    eye_l_doc: bloodshot.SvgDocument,
+    eye_r_doc: bloodshot.SvgDocument,
+    cx: f32,
+    cy: f32,
+    h: f32,
+    open_u: f32,
+    alpha: f32,
+    eye_open_l: f32 = 0.0,
+    eye_open_r: f32 = 0.0,
+    eye_look_x: f32 = 0.0,
+    eye_look_y: f32 = 0.0,
+) -> (f32, f32) {
+    let w = h * 0.75
+    let open = clamp01(open_u)
+    let box_cx = cx - open * w * 0.36
+    let box_rect = ui.Rect.new(box_cx - w * 0.5, cy - h * 0.5, w, h)
+    if alpha <= 0.005 { return (box_cx, cy) }
+
+    if open > 0.04 {
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: open * alpha })
+        stage.layer_effect(bloodshot.gpu.LayerEffect.glow(bloodshot.gpu.Glow {
+            threshold: 0.08, knee: 0.12, decay: 0.35, radius_px: 64.0, intensity: 0.88 * open,
+            tint: ui.Color { r: 1.0, g: 0.05, b: 0.03, a: 1.0 }
+        }))
+        stage.layer_effect(bloodshot.gpu.LayerEffect.glow(bloodshot.gpu.Glow {
+            threshold: 0.18, knee: 0.14, decay: 0.56, radius_px: 20.0, intensity: 0.52 * open,
+            tint: ui.Color { r: 1.0, g: 0.58, b: 0.14, a: 1.0 }
+        }))
+        draw_svg_ok(mut v, mut stage, box_open, bloodshot.SvgStyle {
+            key: "${key}_bglow", rect: box_rect, opacity: 1.0
+        })
+        stage.layer_end(v)
+    }
+
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: alpha })
+    let box_doc = if open > 0.08 { box_open } else { box_dark }
+    draw_svg_ok(mut v, mut stage, box_doc, bloodshot.SvgStyle {
+        key: "${key}_box", rect: box_rect, opacity: 1.0
+    })
+    stage.layer_end(v)
+
+    if open > 0.25 {
+        draw_vampire_eyes(
+            mut v, mut stage, "${key}_eyes", eye_l_doc, eye_r_doc,
+            box_cx, cy, w, h,
+            eye_open_l * open, eye_open_r * open, eye_look_x, eye_look_y, alpha
+        )
+    }
+
+    let lid_cx = box_cx + open * w * 0.74
+    let lid_cy = cy + open * h * 0.04
+    let lid_rot_deg = open * 13.5
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform {
+        anchor_x: lid_cx
+        anchor_y: lid_cy
+        rotate_deg: lid_rot_deg
+        opacity: alpha
+    })
+    let lid_rect = ui.Rect.new(lid_cx - w * 0.5, lid_cy - h * 0.5, w, h)
+    draw_svg_ok(mut v, mut stage, lid_doc, bloodshot.SvgStyle {
+        key: "${key}_lid", rect: lid_rect, opacity: 1.0
+    })
+    stage.layer_end(v)
+
+    (box_cx, cy)
+}
+
+pub fn draw_blood_drop(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    drop_doc: bloodshot.SvgDocument,
+    cx: f32,
+    cy: f32,
+    h: f32,
+    stretch_y: f32,
+    alpha: f32,
+) {
+    if alpha <= 0.005 || h <= 1.0 { return }
+    let w = h * 0.75 / std.f32.sqrt(std.num.max<f32>(stretch_y, 0.5))
+    let sh = h * stretch_y
+    let rect = ui.Rect.new(cx - w * 0.5, cy - sh * 0.5, w, sh)
+    draw_svg_ok(mut v, mut stage, drop_doc, bloodshot.SvgStyle {
+        key: key.clone(), rect, preserve_aspect: false, opacity: alpha
+    })
+}
+
+pub fn draw_sleep_moon_overlay(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    moon_doc: bloodshot.SvgDocument,
+    mx: f32,
+    my: f32,
+    size: f32,
+    dt: f32,
+    alpha: f32,
+) {
+    if alpha <= 0.03 { return }
+    stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: alpha })
+    stage.layer_effect(bloodshot.gpu.LayerEffect.glow(bloodshot.gpu.Glow {
+        threshold: 0.15, knee: 0.15, decay: 0.45, radius_px: 20.0, intensity: 0.48, tint: MOON_BLUE
+    }))
+    draw_svg_ok(mut v, mut stage, moon_doc, bloodshot.SvgStyle {
+        key: "${key}_mn", rect: ui.Rect.new(mx, my, size, size), opacity: 1.0
+    })
+    let zt = std.num.max<f32>(dt, 0.0)
+    bloodshot.draw_text(mut v, mut stage, "${key}_z1", "z", bloodshot.TextSpec {
+        x: mx + size + 6.0 + zt * 10.0, y: my + size * 0.30 - zt * 18.0, size_pt: 24.0, face: ui.FACE_BOLD, ink: MOON_BLUE
+    })
+    bloodshot.draw_text(mut v, mut stage, "${key}_z2", "Z", bloodshot.TextSpec {
+        x: mx + size + 30.0 + zt * 16.0, y: my - 4.0 - zt * 28.0, size_pt: 36.0, face: ui.FACE_BOLD, ink: WHITE
+    })
+    stage.layer_end(v)
+}
+
+pub fn draw_macos_menubar(
+    mut v: ui.View<bloodshot.PreviewMsg>,
+    mut stage: bloodshot.Stage,
+    key: str,
+    y: f32,
+    h: f32,
+    open_coffin: bool,
+    bar_open: bloodshot.SvgDocument,
+    bar_closed: bloodshot.SvgDocument,
+    time_label: str,
+    status_pill: str,
+    highlight_icon: bool,
+    alpha: f32,
+) {
+    if alpha <= 0.005 { return }
+    let bar = ui.Rect.new(0.0, y, 960.0, h)
+    let _ = bloodshot.draw_panel(mut v, "${key}_bar", bar, bloodshot.PanelSpec {
+        fill: with_a(ui.Color.srgb(16u8, 14u8, 20u8, 1.0), 0.92 * alpha)
+        border: with_a(ui.Color.srgb(72u8, 64u8, 86u8, 1.0), 0.45 * alpha)
+        border_w: 1.0
+    })
+
+    let ty = y + (h - 12.0) * 0.5 - 1.0
+    let left_ink = with_a(WHITE, 0.92 * alpha)
+    bloodshot.draw_text(mut v, mut stage, "${key}_app", "Coffinate", bloodshot.TextSpec { x: 24.0, y: ty, size_pt: 12.5, face: ui.FACE_BOLD, ink: left_ink })
+    bloodshot.draw_text(mut v, mut stage, "${key}_clk", time_label, bloodshot.TextSpec { x: 868.0, y: ty, size_pt: 12.0, face: ui.FACE_MEDIUM, ink: left_ink })
+
+    let icon_x: f32 = 758.0
+    if highlight_icon {
+        let hi_w: f32 = if status_pill.len > 0 { 92.0 } else { 36.0 }
+        let hi = ui.Rect.new(icon_x - 8.0, y + 3.0, hi_w, h - 6.0)
+        let hi_col = if open_coffin { with_a(BLOOD_BRIGHT, 0.96 * alpha) } else { with_a(ui.Color.srgb(52u8, 48u8, 64u8, 1.0), 0.90 * alpha) }
+        let _ = bloodshot.draw_panel(mut v, "${key}_hi", hi, bloodshot.PanelSpec { radius: 5.0, fill: hi_col })
+    }
+
+    let icon_h = h * 0.62
+    let icon_w = if open_coffin { icon_h * 1.22 } else { icon_h * 0.90 }
+    let icon_r = ui.Rect.new(icon_x, y + (h - icon_h) * 0.5, icon_w, icon_h)
+    draw_svg_ok(mut v, mut stage, if open_coffin { bar_open } else { bar_closed }, bloodshot.SvgStyle {
+        key: "${key}_ic", rect: icon_r, opacity: alpha, tint: .Some(WHITE)
+    })
+
+    if status_pill.len > 0 {
+        bloodshot.draw_text(mut v, mut stage, "${key}_pill", status_pill, bloodshot.TextSpec {
+            x: icon_x + icon_w + 7.0, y: ty, size_pt: 11.5, face: ui.FACE_SEMIBOLD, ink: left_ink
+        })
+    }
+}

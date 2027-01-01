@@ -1,0 +1,964 @@
+/// The 5 Gothic-Rock / Blood-Velvet acts of Coffinate v7 (32.0s, 1920x1080 @ 60fps).
+/// Inspired by Switchblade's evil gothic aesthetic & 3D floating macOS window craft:
+/// - Custom Metal HDR shaders: billowing dark crimson velvet (`sh_velvet`), gothic cathedral arches
+///   & 3D perspective blood-ripple floor (`sh_cathedral`), diagonal crimson laser slash (`sh_slash`)
+/// - True 3D `MacroLens` (`Shot.macro`) perspective tilts, whip-pans & 64-tap optical bokeh DOF
+/// - Sculpted Metal SDF macOS obsidian windows (`Surface.sculpted`) with glowing keycaps & popovers
+namespace bloodshot.coffinate_promo
+
+pub struct PromoRig {
+    // Custom GPU Shader IDs (registered on Scene.shaders)
+    pub sh_velvet: bloodshot.gpu.ShaderId
+    pub sh_cathedral: bloodshot.gpu.ShaderId
+    pub sh_slash: bloodshot.gpu.ShaderId
+
+    // Pre-parsed SVG documents
+    pub coffin_box_open: bloodshot.SvgDocument
+    pub coffin_box_dark: bloodshot.SvgDocument
+    pub coffin_lid: bloodshot.SvgDocument
+    pub eye_l: bloodshot.SvgDocument
+    pub eye_r: bloodshot.SvgDocument
+    pub bar_open: bloodshot.SvgDocument
+    pub bar_closed: bloodshot.SvgDocument
+    pub blood_drop: bloodshot.SvgDocument
+    pub drip_tendril: bloodshot.SvgDocument
+    pub moon: bloodshot.SvgDocument
+
+    // Pre-shaped DisplayLines
+    pub dl_214am: bloodshot.DisplayLine
+    pub dl_mac_slept: bloodshot.DisplayLine
+    pub dl_agents_died: bloodshot.DisplayLine
+    pub dl_coffin: bloodshot.DisplayLine
+    pub dl_caffeinate: bloodshot.DisplayLine
+    pub dl_coffinate_hero: bloodshot.DisplayLine
+    pub dl_rest_peace: bloodshot.DisplayLine
+    pub dl_refuses_die: bloodshot.DisplayLine
+    pub dl_agents_awake: bloodshot.DisplayLine
+    pub dl_waiting_you: bloodshot.DisplayLine
+    pub dl_then_sleeps: bloodshot.DisplayLine
+    pub dl_term_title: bloodshot.DisplayLine
+    pub dl_night_wake: bloodshot.DisplayLine
+    pub dl_native_bin: bloodshot.DisplayLine
+    pub dl_zero_tel: bloodshot.DisplayLine
+    pub dl_agents_title: bloodshot.DisplayLine
+    pub dl_coffinate_finale: bloodshot.DisplayLine
+    pub dl_stat_1mb: bloodshot.DisplayLine
+    pub dl_stat_0: bloodshot.DisplayLine
+
+    // Exact measured advances for optically centered secondary lines
+    pub eq_w: f32
+    pub trig_w: f32
+    pub tag_w: f32
+    pub wib_w: f32
+    pub url_w: f32
+    pub plus_w: f32
+}
+
+priv fn crimson_halation_pass(flare: f32) -> bloodshot.HalationPass {
+    bloodshot.HalationPass {
+        tint: ui.Color { r: 1.0, g: 0.025, b: 0.012, a: 1.0 }
+        tight_radius_px: 8.0
+        tight_intensity: 0.42
+        wide_radius_px: 96.0
+        wide_intensity: 0.32
+        threshold: 0.12
+        knee: 0.12
+        flare
+    }
+}
+
+priv fn solid_land_pose(since_s: f32, from_scale: f32, from_track_em: f32, response_s: f32, damping: f32, i: u64, n: u64, size_pt: f32) -> bloodshot.GlyphPose {
+    let wl = bloodshot.WordLanding {
+        since_s
+        gap_s: 0.0
+        from_scale
+        from_track_em
+        response_s
+        damping
+    }
+    bloodshot.GlyphPose { alpha: 1.0, ..wl.pose(i, n, size_pt) }
+}
+
+// ── ACT 1 (0.0s – 5.5s): 3D FLOATING 2:14 AM AGENT WINDOW MASSACRE -> CATHEDRAL DEATH SLAM ──
+pub fn draw_act1(r: PromoRig, t_s: f32, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let sleep_u = ease_in_out_cubic((t_s - 2.20) / 0.90)
+    let dead_all = ease_out_expo((t_s - 3.55) / 0.22)
+    let collapse_u = ease_in_quad((t_s - 3.72) / 0.23)
+
+    v.stack("a1_root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+        stage.set_cinema_grade(bloodshot.gpu.CinemaGrade.crimson_cinema())
+
+        if t_s < 4.00 {
+            // Billowing dark crimson blood-velvet (uchar4 base pass -> visible & bokeh-blurred under MacroLens!)
+            let vel_energy = 1.15 * (1.0 - 0.42 * sleep_u) * (1.0 - 0.65 * collapse_u)
+            stamp_blood_velvet(mut stage, r.sh_velvet, t_s, vel_energy, 0.78, sleep_u * 0.78)
+
+            // True 3D MacroLens: starts tight on T3 Code climbing 94% -> 99%, pulls smoothly back to hero 3D tilt!
+            let pull_u = ease_out_cubic(t_s / 1.55)
+            let lens_a = bloodshot.lens.Shot.macro(bloodshot.lens.MacroShotSpec {
+                focus_u: 0.64, focus_v: 0.56, pitch_deg: -7.5, yaw_deg: 9.0, roll_deg: -3.2, zoom: 1.44, bokeh_px: 16.0
+            })
+            let lens_b = bloodshot.lens.Shot.macro(bloodshot.lens.MacroShotSpec {
+                focus_u: 0.50, focus_v: 0.48, pitch_deg: -4.5, yaw_deg: 6.2, roll_deg: -2.0, zoom: 1.0, bokeh_px: 7.0
+            })
+            stage.set_shot(bloodshot.lens.Shot.lerp(lens_a, lens_b, pull_u, 1.7777778))
+
+            // 2:14 AM badge in its own layer ABOVE the uchar4 velvet backdrop!
+            let top_a = ease_out_cubic((t_s - 0.40) / 0.35) * (1.0 - ease_out_cubic((t_s - 3.55) / 0.22))
+            if top_a > 0.08 {
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: top_a })
+                r.dl_214am.draw_with(mut stage, bloodshot.DisplaySpot {
+                    x: 480.0, y: 100.0, align: 0.5, ink: BONE, seat_sole: true
+                }) { _, _ => bloodshot.GlyphPose.identity() }
+                stage.layer_end(v)
+            }
+
+            // Floating sculpted dark obsidian macOS Window housing our 3 expressive visual Agent Bots!
+            let win_a = ease_out_expo(t_s / 0.22) * (1.0 - collapse_u)
+            if t_s < 3.96 && win_a > 0.02 {
+                let wr = ui.Rect.new(208.0, 130.0, 544.0, 248.0)
+                let win_sy = 1.0 - 0.94 * collapse_u
+                let win_ty = collapse_u * 182.0
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform {
+                    anchor_x: 480.0, anchor_y: 254.0, sy: win_sy, ty: win_ty, opacity: win_a
+                })
+
+                let badge_txt = if t_s >= 3.55 { "KILLED" } else if sleep_u > 0.35 { "SLEEPING" } else { "ACTIVE" }
+                let badge_col = if t_s >= 3.00 { BLOOD_BRIGHT } else if sleep_u > 0.35 { MOON_BLUE } else { MINT }
+                draw_obsidian_window_chrome(mut v, mut stage, "a1_win", wr, "Agents", badge_txt, badge_col, true, 1.0)
+
+                let d_times: [f32; 3] = [3.00, 3.25, 3.55]
+                let pct_val = 94 + (clamp01(t_s / 2.75) * 5.0).to_i32()
+                let pct_str = if pct_val >= 99 { "99%" } else { "${pct_val}%" }
+                for i in 0..3 {
+                    let st: i32 = if t_s >= d_times[i] {
+                        2
+                    } else if i == 2 && t_s >= 3.10 {
+                        1
+                    } else {
+                        0
+                    }
+                    let ds = std.num.max<f32>(t_s - d_times[i], 0.0)
+                    let bx = wr.x + 114.0 + i.to_f32() * 158.0
+                    let by = wr.y + 144.0
+                    let lbl = if i == 2 { pct_str.clone() } else { "" }
+                    draw_agent_bot(mut v, mut stage, "a1_bot$i", bx, by, 114.0, 126.0, st, i.to_i32(), t_s, ds, 0.0, lbl, 1.0)
+                }
+
+                if t_s >= 2.20 && t_s < 3.60 {
+                    let va = 0.50 * ease_out_cubic((t_s - 2.20) / 0.45) * (1.0 - ease_out_cubic((t_s - 3.30) / 0.25))
+                    if va > 0.02 {
+                        let _ = bloodshot.draw_panel(mut v, "a1_sveil", wr, bloodshot.PanelSpec {
+                            radius: 15.0, fill: with_a(ui.Color.srgb(6u8, 8u8, 22u8, 1.0), va)
+                        })
+                    }
+                }
+                stage.layer_end(v)
+
+                if t_s >= 2.20 && t_s < 3.80 {
+                    let ma = ease_out_cubic((t_s - 2.20) / 0.35) * (1.0 - ease_out_cubic((t_s - 3.50) / 0.25))
+                    draw_sleep_moon_overlay(mut v, mut stage, "a1_moon", r.moon, 668.0, 96.0 - (t_s - 2.20) * 10.0, 62.0, t_s - 2.25, ma)
+                }
+            }
+
+            let ekg_a = ease_out_cubic(t_s / 0.30)
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: ekg_a })
+            draw_ekg(mut v, mut stage, "a1_ekg", ui.Rect.new(136.0, 404.0, 688.0, 68.0), t_s, dead_all, 1.0)
+            stage.layer_end(v)
+        } else {
+            // 4.00..5.50s: FLAT PITCH-DARK CATHEDRAL DEATH SLAM + BRIGHT FLATLINE EKG + LOUD HEART-STOP!
+            stage.set_shot(bloodshot.lens.Shot.flat())
+            stamp_gothic_cathedral(mut stage, r.sh_cathedral, t_s, 0.55, 0.72, -1.0, 0.0, 0.45)
+            draw_ekg(mut v, mut stage, "a1_ekg2", ui.Rect.new(86.0, 424.0, 788.0, 70.0), t_s, 1.0, 0.96)
+
+            let t1 = t_s - 4.00
+            let kick1 = bloodshot.impact_push(t1, 0.26) * 5.0
+            r.dl_mac_slept.draw_with(mut stage, bloodshot.DisplaySpot { x: 480.0, y: 210.0 + kick1 * 0.4, align: 0.5, ink: BONE, seat_sole: true }) { i, n =>
+                solid_land_pose(t1, 1.15, 0.04, 0.24, 0.86, i, n, r.dl_mac_slept.face.size_pt)
+            }
+
+            if t_s >= 4.75 {
+                let t2 = t_s - 4.75
+                let kick2 = bloodshot.impact_push(t2, 0.28) * 7.0
+                let flare = bloodshot.impact_push(t2, 0.36) * 0.95
+                bloodshot.draw_halated(mut stage, v, crimson_halation_pass(flare), 1.0) { mut s =>
+                    r.dl_agents_died.draw_with(mut s, bloodshot.DisplaySpot { x: 480.0, y: 338.0 + kick2 * 0.5, align: 0.5, ink: BLOOD_BRIGHT, seat_sole: true }) { i, n =>
+                        solid_land_pose(t2, 1.22, 0.05, 0.24, 0.82, i, n, r.dl_agents_died.face.size_pt)
+                    }
+                }
+                draw_organic_drips(mut v, mut stage, r.drip_tendril, "a1_od_top", 0.0, t2, 0.85, 0.94)
+                if t_s >= 5.20 {
+                    let du = ease_in_quad((t_s - 5.20) / 0.30)
+                    draw_blood_drop(mut v, mut stage, "a1_mdrop", r.blood_drop, 421.0, 344.0 + du * 215.0, 44.0, 1.0 + du * 0.45, 0.96)
+                }
+            }
+        }
+    }
+}
+
+// ── ACT 2A (5.5s – 8.5s): EVIL BLOOD-VELVET FUSION (COFFIN + CAFFEINATE -> COFFINATE!) ─────
+pub fn draw_act2a(r: PromoRig, t_s: f32, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let local = t_s - b_f32(CUT_FUSION) // 0.0 .. 3.0s
+    let cam_sc = 1.0 + 0.045 * ease_out_cubic(local / 3.0)
+
+    v.stack("a2a_root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+        stage.set_cinema_grade(bloodshot.gpu.CinemaGrade.crimson_cinema())
+        stage.set_shot(bloodshot.lens.Shot.flat())
+
+        let vel_e = if local >= 1.00 { 1.08 + bloodshot.impact_push(local - 1.00, 0.45) * 0.45 } else { 0.88 }
+        stamp_blood_velvet(mut stage, r.sh_velvet, t_s, vel_e, 0.95, 0.0)
+
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+        let _ = bloodshot.draw_panel(mut v, "a2a_top", ui.Rect.new(56.0, 34.0, 848.0, 1.5), bloodshot.PanelSpec { fill: with_a(BLOOD_BRIGHT, 0.35) })
+        let _ = bloodshot.draw_panel(mut v, "a2a_bot", ui.Rect.new(56.0, 504.0, 848.0, 1.5), bloodshot.PanelSpec { fill: with_a(BLOOD_BRIGHT, 0.35) })
+
+        if local < 0.56 {
+            let drop_u = clamp01(local / 0.50)
+            let drop_y = 20.0 + (0.35 * drop_u + 0.65 * drop_u * drop_u) * 246.0
+            let fade = 1.0 - ease_out_cubic((local - 0.48) / 0.08)
+            draw_blood_drop(mut v, mut stage, "a2a_drop", r.blood_drop, 421.0, drop_y, 68.0, 1.15 + drop_u * 0.25, fade)
+        }
+
+        if local >= 0.48 && local < 1.35 {
+            let ring_u = ease_out_expo((local - 0.50) / 0.72)
+            let rad = 18.0 + ring_u * 184.0
+            let _ = bloodshot.draw_panel(mut v, "a2a_ring", ui.Rect.new(421.0 - rad, 266.0 - rad, rad * 2.0, rad * 2.0), bloodshot.PanelSpec {
+                radius: rad, border: with_a(BLOOD_BRIGHT, (1.0 - ring_u) * 0.72), border_w: 3.4 * (1.0 - ring_u * 0.6)
+            })
+        }
+
+        if local >= 0.10 && local < 1.00 {
+            let enter_u = ease_out_cubic((local - 0.10) / 0.32)
+            let slam_u = ease_in_quad((local - 0.72) / 0.28)
+            let dy = (1.0 - enter_u) * 14.0
+            let lx = 374.0 + slam_u * 40.0
+            let rx = 468.0 - slam_u * 40.0
+
+            r.dl_coffin.draw_with(mut stage, bloodshot.DisplaySpot { x: lx, y: 298.0 + dy, align: 1.0, ink: with_a(BONE, enter_u), seat_sole: true }) { _, _ => bloodshot.GlyphPose.identity() }
+            r.dl_caffeinate.draw_with(mut stage, bloodshot.DisplaySpot { x: rx, y: 298.0 + dy, align: 0.0, ink: with_a(BONE, enter_u), seat_sole: true }) { _, _ => bloodshot.GlyphPose.identity() }
+        }
+        stage.layer_end(v)
+
+        if local >= 0.48 && local < 0.84 {
+            let ps = spring_over(local - 0.48, 0.22, 0.70)
+            let fade_out = 1.0 - ease_in_quad((local - 0.72) / 0.12)
+            if fade_out > 0.02 {
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform {
+                    anchor_x: 421.0, anchor_y: 266.0, sx: fade_out, sy: fade_out, opacity: fade_out
+                })
+                draw_exact_centered(mut v, mut stage, "a2a_plus", "+", 421.0, 224.0 + (1.0 - ps) * 8.0, r.plus_w, 68.0, FACE_IMPACT, BLOOD_BRIGHT)
+                stage.layer_end(v)
+            }
+        }
+
+        // Beat 13 (local >= 1.00s): Halated blazing crimson COFFINATE + open vampire coffin!
+        if local >= 1.00 {
+            let hit_s = local - 1.00
+            let kick = bloodshot.impact_push(hit_s, 0.32) * 5.0
+            let flare = bloodshot.impact_push(hit_s, 0.42) * 0.95
+
+            bloodshot.draw_halated(mut stage, v, crimson_halation_pass(flare), 1.0) { mut s =>
+                r.dl_coffinate_hero.draw_with(mut s, bloodshot.DisplaySpot { x: 480.0, y: 360.0 + kick * 0.4, align: 0.5, ink: BLOOD_BRIGHT, seat_sole: true }) { i, n =>
+                    solid_land_pose(hit_s, 1.15, 0.04, 0.26, 0.84, i, n, r.dl_coffinate_hero.face.size_pt)
+                }
+            }
+
+            let ic_s = spring_over(hit_s - 0.08, 0.36, 0.76)
+            if ic_s > 0.01 {
+                let open_ic = clamp01(spring_over(hit_s - 0.32, 0.40, 0.78))
+                let eye_u = ease_out_cubic((hit_s - 0.62) / 0.20)
+                let _ = draw_hero_coffin(
+                    mut v, mut stage, "a2a_cof",
+                    r.coffin_box_open, r.coffin_box_dark, r.coffin_lid, r.eye_l, r.eye_r,
+                    480.0, 148.0 + (1.0 - ic_s) * 20.0, 138.0 * (0.65 + 0.35 * ic_s),
+                    open_ic, clamp01(ic_s * 1.6), eye_u, eye_u, 0.0, 0.2
+                )
+            }
+
+            let sub_a = ease_out_cubic((hit_s - 0.38) / 0.24)
+            if sub_a > 0.20 {
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: sub_a })
+                draw_exact_centered(mut v, mut stage, "a2a_eq", "COFFIN  +  CAFFEINATE", 480.0, 418.0, r.eq_w, 22.0, FACE_MONO, with_a(BONE, 0.92))
+                stage.layer_end(v)
+            }
+        }
+    }
+}
+
+// ── ACT 2B (8.5s – 11.5s): GOTHIC CATHEDRAL AWAKENING + DIAGONAL CRIMSON SLASH! ────────────
+pub fn draw_act2b(r: PromoRig, t_s: f32, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let local = t_s - b_f32(CUT_COFFIN)
+    let open_s = local - 1.50
+    let open_u = if open_s > 0.0 { spring_over(open_s, 0.40, 0.72) } else { 0.0 }
+    let open_clamped = clamp01(open_u)
+
+    let cam_sc = if open_s < 0.0 {
+        1.00 + 0.04 * (local / 1.50)
+    } else {
+        1.04 + bloodshot.impact_push(open_s, 0.32) * 0.08 + 0.03 * ease_out_cubic(open_s / 1.50)
+    }
+
+    v.stack("a2b_root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+        stage.set_cinema_grade(bloodshot.gpu.CinemaGrade.crimson_cinema())
+        stage.set_shot(bloodshot.lens.Shot.flat())
+
+        // Subtle gothic cathedral arches + discreet obsidian floor mist!
+        let p_age = if open_s >= 0.0 { open_s } else { -1.0 }
+        let cath_i = 0.82 + 0.42 * open_clamped + (if open_s >= 0.0 { bloodshot.impact_push(open_s, 0.40) * 0.38 } else { 0.0 })
+        stamp_gothic_cathedral(mut stage, r.sh_cathedral, t_s, cath_i, 0.62, p_age, 1.20, 0.38 + 0.28 * open_clamped)
+
+        draw_organic_drips(mut v, mut stage, r.drip_tendril, "a2b_od", 0.0, open_s, 0.74, 0.86)
+
+        let eye_wake = ease_out_cubic((open_s - 0.18) / 0.14)
+        let blink_t = open_s - 0.70
+        let blink_mul: f32 = if blink_t > 0.0 && blink_t < 0.14 {
+            1.0 - std.f32.sin(blink_t / 0.14 * 3.14159265)
+        } else {
+            1.0
+        }
+        let eye_v = eye_wake * blink_mul
+        let look_x = -0.60 * ease_out_cubic((open_s - 0.90) / 0.30)
+        let look_y = 0.20 * ease_out_cubic((open_s - 0.32) / 0.24)
+
+        let enter = ease_out_expo(local / 0.28)
+        let _ = draw_hero_coffin(
+            mut v, mut stage, "a2b_cof",
+            r.coffin_box_open, r.coffin_box_dark, r.coffin_lid, r.eye_l, r.eye_r,
+            480.0, 214.0 + (1.0 - enter) * 14.0, 226.0 * cam_sc,
+            open_clamped, enter, eye_v, eye_v, look_x, look_y
+        )
+
+        // SWITCHBLADE-STYLE DIAGONAL CRIMSON LASER SLASH ripping across the coffin on Beat 20!
+        if open_s >= -0.06 && open_s < 0.78 {
+            let su = ease_out_expo((open_s + 0.06) / 0.24)
+            let sf = 1.0 - ease_in_quad((open_s - 0.22) / 0.56)
+            stamp_crimson_slash(mut stage, r.sh_slash, t_s, 118.0, 526.0, 816.0, 14.0, su, 2.6, 1.35, sf)
+        }
+
+        if open_s < 0.0 {
+            let a = ease_out_cubic(local / 0.24)
+            r.dl_rest_peace.draw_with(mut stage, bloodshot.DisplaySpot { x: 480.0, y: 462.0, align: 0.5, ink: with_a(BONE, a), seat_sole: true }) { _, _ => bloodshot.GlyphPose.identity() }
+        } else {
+            let flare = bloodshot.impact_push(open_s, 0.36) * 1.05
+            bloodshot.draw_halated(mut stage, v, crimson_halation_pass(flare), 1.0) { mut s =>
+                r.dl_refuses_die.draw_with(mut s, bloodshot.DisplaySpot { x: 480.0, y: 466.0, align: 0.5, ink: BLOOD_BRIGHT, seat_sole: true }) { i, n =>
+                    solid_land_pose(open_s, 1.14, 0.04, 0.24, 0.82, i, n, r.dl_refuses_die.face.size_pt)
+                }
+            }
+        }
+    }
+}
+
+// ── ACT 3 UNIFIED (11.5s – 23.0s, 11.5s!): ONE SEAMLESS CONTINUOUS NIGHT! ───────────────────
+// Zero jump cuts! Watch the exact same 3D window & vampire coffin go through one continuous night:
+// - 11.50..14.50s (local 0.00..3.00): 11:00 PM — Bots work (99%->100%), coffin pumps crimson -> AGENTS WORK. MAC STAYS AWAKE.
+// - 14.50..18.00s (local 3.00..6.50): 11:18 PM — Bots finish (✓ ✓ ✓), lid slams shut at 15.16s -> ALL DONE? THEN IT SLEEPS.
+// - 18.00..20.50s (local 6.50..9.00): SEAMLESS TIME-LAPSE — Clock spins 11:18 PM -> 02:58 AM -> 03:00 SCHEDULED TASK.
+// - 20.50..23.00s (local 9.00..11.50): 03:00 AM — Same coffin BURSTS OPEN ON ITS OWN -> WAKES FOR NIGHT SHIFT.
+pub fn draw_act3(r: PromoRig, t_s: f32, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let local = t_s - b_f32(CUT_AGENTS) // 0.0 .. 11.5s
+
+    let all_done = local >= 3.00 && local < 9.00 // 14.50..20.50s
+    let slam_s = local - 3.50                    // lid starts falling at 15.00s -> hits at 15.16s!
+    let slamming = local >= 3.50 && local < 9.00
+    let slammed = local >= 3.66 && local < 9.00  // 15.16..20.50s (full 2.84s on ALL DONE? THEN IT SLEEPS.!)
+    let timelapse = local >= 6.50 && local < 9.00 // 18.00..20.50s: clock fast-forwards 11:18 PM -> 02:58 AM!
+    let wake_s = local - 9.00                    // 20.50..23.00s: Night Shift AUTO-WAKE!
+    let awake_ns = wake_s >= 0.0
+    let wake_u = if awake_ns { clamp01(spring_over(wake_s, 0.36, 0.72)) } else { 0.0 }
+
+    let lid_open_u: f32 = if awake_ns {
+        wake_u
+    } else if slamming {
+        1.0 - ease_in_quad(slam_s / 0.16)
+    } else {
+        1.0
+    }
+
+    let sleep_u: f32 = if awake_ns {
+        1.0 - wake_u
+    } else if slammed {
+        ease_in_out_cubic((slam_s - 0.16) / 0.55)
+    } else {
+        0.0
+    }
+
+    let vein_fill: f32 = if awake_ns {
+        wake_u
+    } else if !all_done {
+        ease_out_cubic(local / 0.88)
+    } else {
+        1.0 - ease_in_out_cubic((local - 3.00) / 0.45)
+    }
+
+    // Smooth continuous 3D MacroLens journey across the entire night (ZERO sudden jumps!)
+    let shot_intro = bloodshot.lens.Shot.macro(bloodshot.lens.MacroShotSpec {
+        focus_u: 0.68, focus_v: 0.44, pitch_deg: -7.0, yaw_deg: -9.5, roll_deg: 2.8, zoom: 1.36, bokeh_px: 15.0
+    })
+    let shot_work = bloodshot.lens.Shot.macro(bloodshot.lens.MacroShotSpec {
+        focus_u: 0.48, focus_v: 0.48, pitch_deg: -4.5, yaw_deg: -5.5, roll_deg: 1.6, zoom: 1.0, bokeh_px: 7.0
+    })
+    let shot_sleep = bloodshot.lens.Shot.macro(bloodshot.lens.MacroShotSpec {
+        focus_u: 0.50, focus_v: 0.50, pitch_deg: -3.8, yaw_deg: 4.8, roll_deg: -1.4, zoom: 1.0, bokeh_px: 6.5
+    })
+    let shot_lapse = bloodshot.lens.Shot.macro(bloodshot.lens.MacroShotSpec {
+        focus_u: 0.52, focus_v: 0.44, pitch_deg: -5.2, yaw_deg: 6.8, roll_deg: -1.9, zoom: 1.04, bokeh_px: 8.5
+    })
+    let shot_wake = bloodshot.lens.Shot.macro(bloodshot.lens.MacroShotSpec {
+        focus_u: 0.52, focus_v: 0.50, pitch_deg: -4.4, yaw_deg: -6.0, roll_deg: 1.7, zoom: 1.05, bokeh_px: 7.0
+    })
+
+    let active_shot = if local < 1.50 {
+        bloodshot.lens.Shot.lerp(shot_intro, shot_work, ease_out_cubic((local - 0.35) / 1.15), 1.7777778)
+    } else if local < 3.66 {
+        shot_work
+    } else if local < 6.50 {
+        bloodshot.lens.Shot.lerp(shot_work, shot_sleep, ease_out_expo((local - 3.66) / 0.65), 1.7777778)
+    } else if local < 9.00 {
+        bloodshot.lens.Shot.lerp(shot_sleep, shot_lapse, ease_in_out_cubic((local - 6.50) / 2.20), 1.7777778)
+    } else {
+        bloodshot.lens.Shot.lerp(shot_lapse, shot_wake, ease_out_expo(wake_s / 0.72), 1.7777778)
+    }
+
+    let kick_x = if slammed && slam_s < 0.60 { bloodshot.impact_ring(slam_s - 0.16, 0.28) * 5.0 } else { 0.0 }
+    let kick_y = if slammed && slam_s < 0.60 { bloodshot.impact_push(slam_s - 0.16, 0.22) * 4.5 } else { 0.0 }
+
+    // Continuous real-feeling clock across the night: 11:00 PM -> 11:18 PM -> fast-forwards smoothly to 02:59 AM -> 03:00 AM!
+    let clk_str = if !all_done && !awake_ns {
+        "11:00 PM"
+    } else if local < 6.50 {
+        "11:18 PM"
+    } else if timelapse {
+        let lu = clamp01((local - 6.50) / 2.40)
+        // Smooth accelerated time-lapse from 11:18 PM -> 02:59 AM (221 minutes!)
+        let mins_total = (23 * 60 + 18) + (ease_in_out_cubic(lu) * 221.0).to_i32()
+        let hh24 = (mins_total / 60) % 24
+        let mm = mins_total % 60
+        let ampm = if hh24 >= 12 { "PM" } else { "AM" }
+        let hh12 = if hh24 == 0 { 12 } else if hh24 > 12 { hh24 - 12 } else { hh24 }
+        let h_pad = if hh12 < 10 { "0${hh12}" } else { "${hh12}" }
+        let m_pad = if mm < 10 { "0${mm}" } else { "${mm}" }
+        "${h_pad}:${m_pad} ${ampm}"
+    } else {
+        "03:00 AM"
+    }
+
+    let prog_ns = if awake_ns { clamp01((wake_s - 0.16) / 2.10) } else { 0.0 }
+
+    v.stack("a3_root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+        stage.set_cinema_grade(bloodshot.gpu.CinemaGrade.crimson_cinema())
+        stage.set_shot(active_shot)
+
+        // Crimson blood-velvet cools smoothly to calm midnight-blue during sleep/timelapse, then ERUPTS crimson on 03:00 auto-wake!
+        let vel_e = 1.22 - 0.44 * sleep_u + (if awake_ns { bloodshot.impact_push(wake_s, 0.40) * 0.44 } else { 0.0 })
+        stamp_blood_velvet(mut stage, r.sh_velvet, t_s, vel_e, 0.92 - 0.45 * sleep_u + (if timelapse { 0.55 } else { 0.0 }), sleep_u * 0.86)
+
+        let bar_awake = (local >= 0.95 && !slammed) || awake_ns
+
+        // Arterial blood vein surges during work, drains when all done, then RE-IGNITES on 03:00 auto-wake!
+        let vein_a: f32 = if awake_ns {
+            wake_u
+        } else if slammed {
+            0.0
+        } else if all_done {
+            clamp01(1.0 - (local - 3.25) / 0.35)
+        } else {
+            1.0
+        }
+        if vein_a > 0.02 {
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: vein_a })
+            draw_blood_vein(mut v, mut stage, "a3_vein", 666.0, 226.0, 562.0, 226.0, t_s, vein_fill, !all_done || awake_ns, 1.0)
+            stage.layer_end(v)
+        }
+
+        // ── LEFT FLOATING 3D SCULPTED MACOS WINDOW (ONE CONTINUOUS WINDOW ALL NIGHT!) ────────
+        let aw = ui.Rect.new(76.0, 96.0, 488.0, 266.0)
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform { tx: kick_x, ty: kick_y })
+
+        let a_badge = if awake_ns {
+            "NIGHT SHIFT"
+        } else if timelapse {
+            "NEXT 03:00"
+        } else if slammed {
+            "SLEEPING"
+        } else if all_done {
+            "DONE"
+        } else {
+            "AWAKE"
+        }
+        let a_col = if awake_ns {
+            BLOOD_BRIGHT
+        } else if slammed {
+            MOON_BLUE
+        } else if all_done {
+            MINT
+        } else {
+            BLOOD_BRIGHT
+        }
+        draw_obsidian_window_chrome(mut v, mut stage, "a3_win", aw, clk_str.clone(), a_badge, a_col, bar_awake, 1.0)
+
+        let rev_t: [f32; 3] = [1.05, 1.40, 1.75]
+        for i in 0..3 {
+            let st: i32 = if awake_ns {
+                if wake_s >= i.to_f32() * 0.12 { 0 } else { 6 }
+            } else if slammed {
+                // Bots show green ✓ right after finishing, then gently close eyes (- -) once sleeping/timelapsing!
+                if local >= 5.20 { 6 } else { 5 }
+            } else if all_done {
+                5 // DONE ✓!
+            } else if local < rev_t[i] {
+                2
+            } else if local < rev_t[i] + 0.24 {
+                4
+            } else {
+                0
+            }
+            let pulse_b = if st == 0 {
+                let ph = (t_s * 1.15 - i.to_f32() * 0.18) - std.f32.floor(t_s * 1.15 - i.to_f32() * 0.18)
+                if ph < 0.22 { 1.0 - ph / 0.22 } else { 0.0 }
+            } else if st == 4 {
+                1.0
+            } else {
+                0.0
+            }
+            let pct_lbl = if awake_ns {
+                if i == 1 && wake_s >= 0.14 { "03:00" } else { "" }
+            } else if i == 2 && !all_done {
+                if local >= 2.45 { "100%" } else { "99%" }
+            } else {
+                ""
+            }
+            let bx = aw.x + 100.0 + i.to_f32() * 144.0
+            let by = aw.y + 132.0
+            let ba = 1.0 - 0.52 * sleep_u
+            draw_agent_bot(mut v, mut stage, "a3_bot$i", bx, by, 106.0, 116.0, st, i.to_i32(), t_s, 1.0, pulse_b, pct_lbl, ba)
+        }
+
+        // Bottom bar: glowing ⌘ ⇧ C keycaps during evening/sleep -> glowing crimson CausticBar during 03:00 Night Shift!
+        if awake_ns {
+            let pb = ui.Rect.new(aw.x + 26.0, aw.bottom() - 34.0, aw.w - 52.0, 12.0)
+            stage.shader(pb, bloodshot.gpu.ShaderKind.CausticBar {
+                frac: prog_ns, energy: 0.92, seed: 11.0, hatch_alpha: 0.45, muted: 0.0, knock_x0: -1.0, knock_x1: -1.0, sheet: true
+            }, t_s, wake_u)
+        } else {
+            let fy = aw.bottom() - 34.0
+            let _ = bloodshot.draw_panel(mut v, "a3_fdiv", ui.Rect.new(aw.x + 1.0, fy - 4.0, aw.w - 2.0, 1.0), bloodshot.PanelSpec {
+                fill: with_a(WHITE, 0.07)
+            })
+            let key_lit = if bar_awake && !all_done { 0.85 + 0.15 * std.f32.sin(t_s * 7.0) } else { 0.0 }
+            draw_keycap(mut v, mut stage, "a3_k1", aw.right() - 104.0, fy + 2.0, 26.0, 22.0, "⌘", key_lit, 0.95)
+            draw_keycap(mut v, mut stage, "a3_k2", aw.right() - 72.0, fy + 2.0, 26.0, 22.0, "⇧", key_lit, 0.95)
+            draw_keycap(mut v, mut stage, "a3_k3", aw.right() - 40.0, fy + 2.0, 26.0, 22.0, "C", key_lit, 0.95)
+        }
+
+        if sleep_u > 0.02 {
+            let _ = bloodshot.draw_panel(mut v, "a3_sveil", aw, bloodshot.PanelSpec {
+                radius: 15.0, fill: with_a(ui.Color.srgb(6u8, 8u8, 24u8, 1.0), 0.44 * sleep_u)
+            })
+        }
+
+        // Big crisp glowing TIME-LAPSE CLOCK pill overlaid cleanly ABOVE the dimmed sleeping window (18.0..20.5s)!
+        if timelapse {
+            let ta = ease_out_cubic((local - 6.50) / 0.25) * (1.0 - ease_in_quad((local - 8.78) / 0.22))
+            let cr = ui.Rect.new(aw.x + 124.0, aw.y + 104.0, 240.0, 64.0)
+            let _ = bloodshot.draw_panel(mut v, "a3_clkbg", cr, bloodshot.PanelSpec {
+                radius: 14.0, fill: with_a(NIGHT_DEEP, 0.94 * ta), border: with_a(MOON_BLUE, 0.90 * ta), border_w: 1.6
+            })
+            let cw = 164.0f32 // 8 monospaced chars of IBM Plex Mono @ 34pt
+            bloodshot.draw_text(mut v, mut stage, "a3_clkbig", clk_str.clone(), bloodshot.TextSpec {
+                x: cr.x + (cr.w - cw) * 0.5, y: cr.y + 14.0, size_pt: 34.0, face: FACE_MONO, ink: with_a(WHITE, ta)
+            })
+        }
+        stage.layer_end(v)
+
+        // ── RIGHT FLOATING SCULPTED COFFINATE WIDGET (SAME COFFIN ALL NIGHT!) ────────────────
+        let pr = ui.Rect.new(664.0, 96.0, 222.0, 266.0)
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform { tx: kick_x * 1.2, ty: kick_y * 1.2 })
+        let p_surf = bloodshot.gpu.Surface.sculpted(15.0).lifted(1.55).rimmed(1.40)
+        stage.surface(pr, p_surf, 1.0)
+        let _ = bloodshot.draw_panel(mut v, "a3_prim", pr, bloodshot.PanelSpec {
+            radius: 15.0, fill: ui.Color.clear(),
+            border: with_a(if bar_awake { BLOOD_BRIGHT } else if timelapse { MOON_BLUE } else { WIN_BORDER }, if bar_awake { 0.78 } else { 0.55 }),
+            border_w: 1.25
+        })
+
+        let st_word = if awake_ns {
+            "AUTO-WAKE"
+        } else if timelapse {
+            "NEXT 03:00"
+        } else if slammed {
+            "SLEEPING"
+        } else if all_done {
+            "DONE"
+        } else {
+            "AWAKE"
+        }
+        let st_col = if awake_ns {
+            BLOOD_BRIGHT
+        } else if slammed {
+            MOON_BLUE
+        } else if all_done {
+            MINT
+        } else {
+            BLOOD_BRIGHT
+        }
+        let pill_w: f32 = 128.0
+        let pill_r = ui.Rect.new(pr.x + (pr.w - pill_w) * 0.5, pr.bottom() - 40.0, pill_w, 24.0)
+        let _ = bloodshot.draw_panel(mut v, "a3_sp", pill_r, bloodshot.PanelSpec {
+            radius: 12.0, fill: with_a(st_col, 0.24), border: with_a(st_col, 0.84), border_w: 1.0
+        })
+        let _ = bloodshot.draw_panel(mut v, "a3_sd", ui.Rect.new(pill_r.x + 12.0, pill_r.y + 8.5, 7.0, 7.0), bloodshot.PanelSpec {
+            radius: 3.5, fill: st_col
+        })
+        bloodshot.draw_text(mut v, mut stage, "a3_sw", st_word, bloodshot.TextSpec {
+            x: pill_r.x + 26.0, y: pill_r.y + 5.0, size_pt: 11.5, face: FACE_MONO, ink: WHITE
+        })
+        stage.layer_end(v)
+
+        let cof_x = pr.x + pr.w * 0.5 + kick_x * 1.2
+        let cof_y = pr.y + 114.0 + kick_y * 1.2
+        let eye_lx: f32 = if awake_ns {
+            -0.75
+        } else if !all_done {
+            -0.78
+        } else {
+            -0.78 * (1.0 - ease_out_expo((local - 3.04) / 0.20))
+        }
+        let eye_open: f32 = if awake_ns {
+            ease_out_cubic((wake_s - 0.10) / 0.16)
+        } else if slamming {
+            0.35 * lid_open_u
+        } else if local >= 3.22 {
+            1.0 - 0.60 * ease_out_cubic((local - 3.22) / 0.22)
+        } else {
+            1.0
+        }
+        let _ = draw_hero_coffin(
+            mut v, mut stage, "a3_cof",
+            r.coffin_box_open, r.coffin_box_dark, r.coffin_lid, r.eye_l, r.eye_r,
+            cof_x, cof_y, 172.0,
+            lid_open_u, 1.0, eye_open, eye_open, eye_lx, 0.0
+        )
+
+        // Dust puff on physical lid slam at 15.16s!
+        if slammed && slam_s < 0.58 {
+            let du = ease_out_expo((slam_s - 0.16) / 0.38)
+            let da = (1.0 - du) * 0.34
+            let d_ang: [f32; 7] = [-0.25, 0.38, 1.15, 2.02, 2.74, 3.55, 5.10]
+            let d_dist: [f32; 7] = [28.0, 44.0, 34.0, 48.0, 36.0, 30.0, 40.0]
+            let d_rad: [f32; 7] = [5.5, 10.5, 7.5, 11.5, 6.5, 8.5, 6.0]
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform { opacity: da, blur_px: 8.0 })
+            for k in 0..7 {
+                let dx = cof_x + std.f32.cos(d_ang[k]) * (d_dist[k] + du * 48.0)
+                let dy = cof_y + 18.0 + std.f32.sin(d_ang[k]) * (d_dist[k] * 0.65 + du * 34.0)
+                let rr = d_rad[k] + du * 10.0
+                let _ = bloodshot.draw_panel(mut v, "a3_dst$k", ui.Rect.new(dx - rr, dy - rr, rr * 2.0, rr * 2.0), bloodshot.PanelSpec {
+                    radius: rr, fill: BLOOD_MIST
+                })
+            }
+            stage.layer_end(v)
+        }
+
+        // Moon + z Z floats calmly during sleep, drifts softly across the night sky during time-lapse, and vanishes on 03:00 auto-wake!
+        if slammed || (awake_ns && wake_s < 0.25) {
+            let ma = if awake_ns {
+                1.0 - wake_s / 0.25
+            } else {
+                ease_out_cubic((slam_s - 0.18) / 0.34)
+            }
+            let drift_x = if timelapse { ease_in_out_cubic((local - 6.50) / 2.50) * 34.0 } else { 0.0 }
+            let lift = ease_out_cubic((slam_s - 0.18) / 1.40) * 10.0
+            draw_sleep_moon_overlay(mut v, mut stage, "a3_moon", r.moon, 566.0 + drift_x, 60.0 - lift, 54.0, slam_s - 0.18, ma)
+        }
+
+        // Razor-sharp crimson laser flash across the coffin the instant Night Shift wakes at 03:00 AM!
+        if awake_ns && wake_s < 0.48 {
+            let su = ease_out_expo(wake_s / 0.18)
+            let sf = 1.0 - ease_in_quad((wake_s - 0.14) / 0.34)
+            stamp_crimson_slash(mut stage, r.sh_slash, t_s, 610.0, 360.0, 910.0, 60.0, su, 2.0, 1.05, sf)
+        }
+
+        // 4 CRYSTAL-CLEAR SEAMLESS CHAPTER HEADLINES (each holding 2.50s–2.84s!):
+        stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+        if local >= 1.15 && !all_done && !awake_ns {
+            r.dl_agents_awake.draw_with(mut stage, bloodshot.DisplaySpot { x: 480.0, y: 458.0, align: 0.5, ink: WHITE, seat_sole: true }) { i, n =>
+                solid_land_pose(local - 1.15, 1.08, 0.03, 0.24, 0.86, i, n, r.dl_agents_awake.face.size_pt)
+            }
+        } else if slammed && !timelapse {
+            r.dl_then_sleeps.draw_with(mut stage, bloodshot.DisplaySpot { x: 480.0, y: 458.0, align: 0.5, ink: GOLD_SOFT, seat_sole: true }) { i, n =>
+                solid_land_pose(slam_s - 0.16, 1.12, 0.04, 0.26, 0.84, i, n, r.dl_then_sleeps.face.size_pt)
+            }
+        } else if timelapse {
+            r.dl_waiting_you.draw_with(mut stage, bloodshot.DisplaySpot { x: 480.0, y: 458.0, align: 0.5, ink: MOON_BLUE, seat_sole: true }) { i, n =>
+                solid_land_pose(local - 6.50, 1.08, 0.03, 0.24, 0.86, i, n, r.dl_waiting_you.face.size_pt)
+            }
+        } else if awake_ns {
+            r.dl_night_wake.draw_with(mut stage, bloodshot.DisplaySpot { x: 480.0, y: 458.0, align: 0.5, ink: WHITE, seat_sole: true }) { i, n =>
+                solid_land_pose(wake_s, 1.12, 0.04, 0.24, 0.84, i, n, r.dl_night_wake.face.size_pt)
+            }
+        }
+        stage.layer_end(v)
+    }
+}
+
+// ── ACT 4B (22.5s – 28.0s): EVIL ROCK SPECS + 3D TILTED 4-HIT SUPPORTED AGENTS! ───────────
+pub fn draw_act4b(r: PromoRig, t_s: f32, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    v.stack("a4b_root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+        stage.set_cinema_grade(bloodshot.gpu.CinemaGrade.crimson_cinema())
+        stamp_blood_velvet(mut stage, r.sh_velvet, t_s, 1.25, 1.20, 0.0)
+
+        if t_s < b_f32(CUT_SPEC_2) {
+            // Card 1 (22.5..24.0s): ~1 MB SINGLE NATIVE BINARY + glowing crimson optical laser underline!
+            let s = t_s - b_f32(CUT_SPEC_1)
+            stage.set_shot(bloodshot.lens.Shot.macro(bloodshot.lens.MacroShotSpec {
+                focus_u: 0.50, focus_v: 0.50, pitch_deg: -4.0, yaw_deg: 5.0 - s * 4.5, roll_deg: -1.4, zoom: 1.0 + 0.03 * s, bokeh_px: 5.0
+            }))
+
+            let flare = bloodshot.impact_push(s, 0.36) * 0.90
+            bloodshot.draw_halated(mut stage, v, crimson_halation_pass(flare), 1.0) { mut st =>
+                r.dl_stat_1mb.draw_with(mut st, bloodshot.DisplaySpot { x: 480.0, y: 268.0, align: 0.5, ink: BLOOD_BRIGHT, seat_sole: true }) { i, n =>
+                    solid_land_pose(s, 1.15, 0.04, 0.24, 0.84, i, n, r.dl_stat_1mb.face.size_pt)
+                }
+            }
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+            r.dl_native_bin.draw_with(mut stage, bloodshot.DisplaySpot { x: 480.0, y: 344.0, align: 0.5, ink: BONE, seat_sole: true }) { _, _ => bloodshot.GlyphPose.identity() }
+            let beam_u = ease_out_expo(s / 0.38)
+            let b_rect = bloodshot.gpu.optical_beam_rect(260.0, 392.0, 440.0, 46.0)
+            stage.shader(b_rect, bloodshot.gpu.ShaderKind.beam(beam_u, 1.0 + 0.55 * (1.0 - beam_u), bloodshot.gpu.BEAM_CRIMSON, true), t_s, 0.96)
+            stage.layer_end(v)
+        } else if t_s < b_f32(CUT_SPEC_3) {
+            // Card 2 (24.0..26.0s): 0 KB ZERO NETWORK. ZERO TELEMETRY. + glowing unplugging cable!
+            let s = t_s - b_f32(CUT_SPEC_2)
+            stage.set_shot(bloodshot.lens.Shot.macro(bloodshot.lens.MacroShotSpec {
+                focus_u: 0.50, focus_v: 0.52, pitch_deg: -4.0, yaw_deg: -5.0 + s * 3.5, roll_deg: 1.4, zoom: 1.0 + 0.025 * s, bokeh_px: 5.0
+            }))
+
+            let flare = bloodshot.impact_push(s, 0.36) * 0.90
+            bloodshot.draw_halated(mut stage, v, crimson_halation_pass(flare), 1.0) { mut st =>
+                r.dl_stat_0.draw_with(mut st, bloodshot.DisplaySpot { x: 480.0, y: 224.0, align: 0.5, ink: BLOOD_BRIGHT, seat_sole: true }) { i, n =>
+                    solid_land_pose(s, 1.15, 0.04, 0.24, 0.84, i, n, r.dl_stat_0.face.size_pt)
+                }
+            }
+            stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+            r.dl_zero_tel.draw_with(mut stage, bloodshot.DisplaySpot { x: 480.0, y: 298.0, align: 0.5, ink: BONE, seat_sole: true }) { _, _ => bloodshot.GlyphPose.identity() }
+
+            let split = clamp01((s - 0.24) / 0.50)
+            let spark = clamp01((s - 0.28) / 0.32)
+            draw_unplug_cable(mut v, mut stage, "s2_cab", 480.0, 392.0, split, spark, 1.0)
+            stage.layer_end(v)
+        } else {
+            // Card 3 (26.0..28.0s): 3D TILTED SCULPTED 4-HIT SUPPORTED AGENTS GRID!
+            let s = t_s - b_f32(CUT_SPEC_3)
+            stage.set_shot(bloodshot.lens.Shot.macro(bloodshot.lens.MacroShotSpec {
+                focus_u: 0.50, focus_v: 0.50, pitch_deg: -5.0, yaw_deg: -6.5 + s * 6.5, roll_deg: 1.8 - s * 1.8, zoom: 1.0, bokeh_px: 7.5
+            }))
+
+            let flare = bloodshot.impact_push(s, 0.30) * 0.72
+            bloodshot.draw_halated(mut stage, v, crimson_halation_pass(flare), 1.0) { mut st =>
+                r.dl_agents_title.draw_with(mut st, bloodshot.DisplaySpot { x: 480.0, y: 124.0, align: 0.5, ink: BLOOD_BRIGHT, seat_sole: true }) { i, n =>
+                    solid_land_pose(s, 1.10, 0.03, 0.22, 0.86, i, n, r.dl_agents_title.face.size_pt)
+                }
+            }
+
+            let ag_names: [str; 4] = ["Claude Code", "Codex", "T3 Code", "OpenCode"]
+            let look_down = ease_out_cubic((s - 1.42) / 0.22)
+
+            // Centered 2x2 sculpted obsidian cards safely inside 3D lens margins!
+            for a in 0..4 {
+                let col = a % 2
+                let row = a / 2
+                let hit_t = a.to_f32() * 0.14
+                let dt = s - hit_t
+                if dt < 0.0 { continue }
+                let sp = spring_over(dt, 0.26, 0.70)
+                let sc = 1.15 - 0.15 * sp
+                let rot_dir: f32 = if a % 2 == 0 { -2.2 } else { 2.2 }
+                let rot = rot_dir * (1.0 - clamp01(sp))
+
+                let cx = 124.0 + col.to_f32() * 368.0
+                let cy = 166.0 + row.to_f32() * 116.0
+                let card = ui.Rect.new(cx, cy, 344.0, 94.0)
+
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform {
+                    anchor_x: card.x + card.w * 0.5, anchor_y: card.y + card.h * 0.5,
+                    sx: sc, sy: sc, rotate_deg: rot, opacity: clamp01(dt * 12.0)
+                })
+                let csurf = bloodshot.gpu.Surface.sculpted(14.0).lifted(1.25).rimmed(1.25)
+                stage.surface(card, csurf, 1.0)
+                let _ = bloodshot.draw_panel(mut v, "ag_c$a", card, bloodshot.PanelSpec {
+                    radius: 14.0, fill: ui.Color.clear(), border: with_a(BLOOD_BRIGHT, 0.78), border_w: 1.4
+                })
+
+                let mv = ui.Rect.new(card.x + 20.0, card.y + 24.0, 50.0, 46.0)
+                let _ = bloodshot.draw_panel(mut v, "ag_mv$a", mv, bloodshot.PanelSpec {
+                    radius: 9.0, fill: NIGHT_DEEP, border: with_a(BLOOD_DARK, 0.95), border_w: 1.2
+                })
+                let eo = ease_out_expo(dt / 0.14)
+                let eh = std.num.max<f32>(12.0 * eo, 2.0)
+                let ey = mv.y + 23.0 + look_down * 5.0
+                let _ = bloodshot.draw_panel(mut v, "ag_el$a", ui.Rect.new(mv.x + 10.0, ey - eh * 0.5, 10.0, eh), bloodshot.PanelSpec {
+                    radius: 4.0, fill: BLOOD_BRIGHT
+                })
+                let _ = bloodshot.draw_panel(mut v, "ag_er$a", ui.Rect.new(mv.x + 30.0, ey - eh * 0.5, 10.0, eh), bloodshot.PanelSpec {
+                    radius: 4.0, fill: BLOOD_BRIGHT
+                })
+
+                bloodshot.draw_text(mut v, mut stage, "ag_n$a", ag_names[a], bloodshot.TextSpec {
+                    x: card.x + 86.0, y: card.y + 27.0, size_pt: 32.0, face: ui.FACE_BOLD, ink: WHITE
+                })
+                stage.layer_end(v)
+            }
+
+            let fa = ease_out_cubic((s - 0.55) / 0.24)
+            if fa > 0.20 || s >= 1.48 {
+                stage.layer_begin(v, bloodshot.gpu.LayerTransform.identity())
+                if fa > 0.20 {
+                    draw_exact_centered(mut v, mut stage, "ag_ft", "ONE-CLICK CONNECT · SMART SLEEP.", 480.0, 412.0, r.trig_w, 20.0, FACE_MONO, with_a(GOLD_SOFT, 0.94 * fa))
+                }
+                if s >= 1.48 {
+                    let du = ease_in_quad((s - 1.48) / 0.52)
+                    draw_blood_drop(mut v, mut stage, "ag_mdrop", r.blood_drop, 480.0, 444.0 + du * 116.0, 38.0 * (0.4 + 0.6 * clamp01((s - 1.48) * 5.0)), 1.0 + du * 0.45, 0.96)
+                }
+                stage.layer_end(v)
+            }
+        }
+    }
+}
+
+// ── ACT 5 (28.0s – 32.0s): EVIL GOTHIC CATHEDRAL + BLOOD-RIPPLE FINALE + VAMPIRE WINK! ─────
+pub fn draw_act5(r: PromoRig, t_s: f32, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+    let local = t_s - b_f32(CUT_FINALE) // 0.0 .. 4.0s; Drop strikes at local = 0.50s (Beat 57 = 28.5s)!
+    let hit_s = local - 0.50
+
+    v.stack("a5_root", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+        stage.set_cinema_grade(bloodshot.gpu.CinemaGrade.crimson_cinema())
+        stage.set_shot(bloodshot.lens.Shot.flat())
+
+        // CLEAN, MINIMAL DARK INK-WATER FINALE (discreet crimson-wine mist, ZERO distracting blood lake!)
+        let p0 = bloodshot.gpu.InkPulse.fired(480.0, 326.0, b_f32(57), t_s, 1.50)
+        let p1 = bloodshot.gpu.InkPulse.fired(526.0, 446.0, 30.50, t_s, 0.72)
+        let water = bloodshot.gpu.InkWater.new()
+            .with_drop(480.0, 326.0)
+            .with_pulse(0, p0)
+            .with_pulse(1, p1)
+            .with_ground(NIGHT_DEEP)
+        let tuned = bloodshot.gpu.InkWater {
+            emerge: 0.28 + 0.72 * ease_out_expo(hit_s / 0.70)
+            wine_boost: 1.55
+            pulse_boost: 1.48
+            stir: 0.16 + 0.45 * ease_out_cubic(hit_s / 0.50)
+            ..water
+        }
+        stage.ink_water(stage.canvas, tuned, t_s)
+
+        draw_organic_drips(mut v, mut stage, r.drip_tendril, "a5_od", 0.0, hit_s, 0.52, 0.78)
+
+        // Diagonal crimson laser slash wiping into the Cathedral Finale (0.00..0.72s)!
+        if local < 0.74 {
+            let su = ease_out_expo(local / 0.28)
+            let sf = 1.0 - ease_in_quad((local - 0.26) / 0.48)
+            stamp_crimson_slash(mut stage, r.sh_slash, t_s, 148.0, 526.0, 822.0, 14.0, su, 2.5, 1.30, sf)
+        }
+
+        if local < 0.58 {
+            let du = ease_in_quad(local / 0.50)
+            let dy = -36.0 + du * 362.0
+            let fade = 1.0 - ease_out_cubic((local - 0.50) / 0.08)
+            draw_blood_drop(mut v, mut stage, "a5_drop", r.blood_drop, 480.0, dy, 66.0, 1.0 + du * 0.45, fade)
+        }
+
+        if hit_s >= 0.0 {
+            let rise = bloodshot.MaskedRise {
+                since_s: hit_s
+                stagger: bloodshot.StaggerOrder.CenterOut
+                gap_s: 0.020
+                response_s: 0.44
+                damping: 0.90
+                travel_em: 0.54
+                lean: 0.04
+            }
+            let spot = bloodshot.DisplaySpot {
+                x: 480.0, y: 316.0, align: 0.5, ink: BLOOD_BRIGHT, seat_sole: true
+            }
+
+            let refl = bloodshot.MirrorReflect {
+                gap_pt: 5.0
+                opacity: 0.52 * ease_out_cubic(hit_s / 0.42)
+                squash_y: 0.76
+                depth_cap: 0.94
+                blur_px: 2.0
+                ripple_x_px: 7.5
+                ripple_y_px: 2.4
+                ripple_time_s: t_s * 1.8
+                tint: .Some(BLOOD_BRIGHT)
+            }
+            let cap = r.dl_coffinate_finale.cap_pt
+            refl.draw_layer(mut stage, v, (spot.y + refl.gap_pt, cap)) { mut s =>
+                r.dl_coffinate_finale.draw_with(mut s, spot) { i, n =>
+                    refl.reflect_pose(rise.pose(i, n, r.dl_coffinate_finale.face.size_pt), cap)
+                }
+            }
+
+            let flare = bloodshot.impact_push(hit_s, 0.58) * 1.15
+            bloodshot.draw_halated(mut stage, v, crimson_halation_pass(flare), 1.0) { mut s =>
+                r.dl_coffinate_finale.draw_with(mut s, spot) { i, n =>
+                    rise.pose(i, n, r.dl_coffinate_finale.face.size_pt)
+                }
+            }
+
+            // Open vampire coffin with unmistakable 0.46s held cheeky WINK on the blood period!
+            let cof_u = spring_over(hit_s - 0.14, 0.48, 0.80)
+            if cof_u > 0.01 {
+                let open_f = clamp01(spring_over(hit_s - 0.28, 0.46, 0.82))
+                let wake = ease_out_cubic((hit_s - 0.60) / 0.16)
+                let wink_t = t_s - 30.44
+                let right_eye_wink: f32 = if wink_t > 0.0 && wink_t < 0.12 {
+                    1.0 - wink_t / 0.12
+                } else if wink_t >= 0.12 && wink_t < 0.36 {
+                    0.0
+                } else if wink_t >= 0.36 && wink_t < 0.50 {
+                    (wink_t - 0.36) / 0.14
+                } else {
+                    1.0
+                }
+                let look_y = 0.45 * ease_out_cubic((t_s - 30.10) / 0.22) * (1.0 - ease_out_cubic((t_s - 30.95) / 0.22))
+                let cof_push = 1.0 + 0.06 * ease_out_cubic(hit_s / 3.5)
+                let _ = draw_hero_coffin(
+                    mut v, mut stage, "a5_cof",
+                    r.coffin_box_open, r.coffin_box_dark, r.coffin_lid, r.eye_l, r.eye_r,
+                    480.0, 124.0 + (1.0 - cof_u) * 16.0, 134.0 * cof_push,
+                    open_f, clamp01(cof_u * 1.6), wake, wake * right_eye_wink, 0.12, look_y
+                )
+            }
+
+            let tag_a = ease_out_cubic((hit_s - 0.48) / 0.28)
+            if tag_a > 0.20 {
+                draw_exact_centered(mut v, mut stage, "a5_tag", "You sleep. They ship.", 480.0, 382.0, r.tag_w, 28.0, ui.FACE_BOLD, with_a(BONE, tag_a))
+            }
+
+            let foot_a = ease_out_cubic((hit_s - 0.86) / 0.28)
+            if foot_a > 0.20 {
+                let wx = 480.0 - (r.wib_w + 10.0) * 0.5
+                bloodshot.draw_text(mut v, mut stage, "a5_wib", "Written in Blood", bloodshot.TextSpec {
+                    x: wx, y: 428.0, size_pt: 18.0, face: FACE_MONO, ink: with_a(GOLD_SOFT, 0.96 * foot_a)
+                })
+
+                let dot_t = t_s - 30.22
+                if dot_t > 0.0 {
+                    let du = ease_in_quad(dot_t / 0.28)
+                    let dot_x = wx + r.wib_w + 6.5
+                    let dot_y = 424.0 + du * 18.5
+                    if du < 0.98 {
+                        draw_blood_drop(mut v, mut stage, "a5_pdrop", r.blood_drop, dot_x, dot_y, 13.0, 1.20, 0.98)
+                    } else {
+                        let _ = bloodshot.draw_panel(mut v, "a5_pdot", ui.Rect.new(dot_x - 3.4, 440.5, 6.8, 6.8), bloodshot.PanelSpec {
+                            radius: 3.4, fill: BLOOD_BRIGHT
+                        })
+                    }
+                }
+
+                draw_exact_centered(mut v, mut stage, "a5_url", "github.com/diegobit/coffinate", 480.0, 466.0, r.url_w, 19.5, FACE_MONO, with_a(WHITE, 0.94 * foot_a))
+            }
+        }
+    }
+}
