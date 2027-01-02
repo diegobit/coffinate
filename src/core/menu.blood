@@ -52,6 +52,8 @@ pub struct Item {
     /// Without a choice or children the item is shown as plain text.
     pub choice: Option<Choice> = .None
     pub on: bool = false
+    /// Native macOS section header (`NSMenuItem.sectionHeaderWithTitle:`).
+    pub header: bool = false
     /// Key equivalent (e.g. `","` for ⌘,).
     pub key: str = ""
     pub children: Vec<Item> = []
@@ -61,12 +63,14 @@ pub struct Item {
 @derive(Eq, Show)
 pub struct Extras {
     pub login: bool = false
+    pub night_ready: bool = false
     /// Things that went wrong, a line each.
     pub problems: Vec<str> = []
 }
 
 priv fn line() -> Item { Item { title: "-" } }
 priv fn note(move title: str) -> Item { Item { title } }
+priv fn section(move title: str) -> Item { Item { title, header: true } }
 priv fn pick(move title: str, move choice: Choice) -> Item { Item { title, choice: .Some(choice) } }
 priv fn toggle(move title: str, on: bool, move pref: Preference) -> Item { Item { title, choice: .Some(.Edit { pref }), on } }
 priv fn submenu(move title: str, move children: Vec<Item>) -> Item { Item { title, children } }
@@ -147,9 +151,7 @@ pub fn menu(st: State, set: Settings, w: World, extras: Extras) -> Vec<Item> {
         let watching = watching_note(st, set, w)
         if !watching.is_empty() { out.push(note("   $watching")) }
     }
-    if w.scheduled_wake > w.now && set.night_shift {
-        out.push(note("   Next wake in ${long_left(w.scheduled_wake - w.now)} · ${local_clock(w.scheduled_wake, w)}"))
-    }
+    for info in night_status_lines(st, set, w, all) { out.push(note("   $info")) }
     for p in extras.problems { out.push(note("⚠︎ $p")) }
     out.push(line())
 
@@ -170,7 +172,9 @@ pub fn menu(st: State, set: Settings, w: World, extras: Extras) -> Vec<Item> {
     if ends { out.push(submenu("Extend by", [pick(long_left(m * MINUTE), .Extend { minutes: m }) for m in LENGTHS])) }
     if all.len() > 0 { out.push(pick("Turn Off", .TurnOff)) }
     out.push(line())
-    out.push(submenu("Quick Settings", quick_items(st, set)))
+    let show_night = set.night_shift || set.sleep_after_work || extras.night_ready
+    if show_night { out.push(submenu("Night Shift", night_items(st, set, w))) }
+    out.push(submenu("Quick Settings", quick_items(set, !show_night)))
     out.push(Item { title: "Settings…", choice: .Some(.OpenSettings { tab: .None }), key: "," })
     out.push(line())
     out.push(pick("Quit Coffinate", .Quit))
@@ -301,23 +305,106 @@ priv fn watching_note(st: State, set: Settings, w: World) -> str {
     if parts.is_empty() { "" } else { "Watching ${std.text.join(parts, ", ")}" }
 }
 
-priv fn quick_items(st: State, set: Settings) -> Vec<Item> {
+priv fn has_battery(w: World) -> bool { w.battery.is_some() || !w.plugged }
+
+priv fn night_starting(st: State, set: Settings, w: World) -> bool {
+    night_allowed(st, set, w) && st.starting_job > 0 && st.starting_job != st.skipped_job && w.now < st.starting_job + START_TIMEOUT
+}
+
+priv fn blocked_wake_reason(set: Settings, w: World) -> str {
+    if w.hot { return "Mac is too hot" }
+    if held_back(set, w) is .Some(why) { return why }
+    "not plugged in"
+}
+
+priv fn blocked_wake_note(set: Settings, w: World, include_reason: bool) -> str {
+    let when = local_wake_clock(w.next_job, w)
+    if !include_reason { return "No wake for $when task" }
+    "No wake for $when task · ${blocked_wake_reason(set, w)}"
+}
+
+priv fn night_battery_note(st: State, set: Settings, w: World) -> str {
+    if !set.end_when_unplugged && set.night_shift_on_battery { return "Also wakes on battery" }
+    if !set.end_when_unplugged && st.night_battery != .Off {
+        return if w.plugged { "Also wakes on battery (next unplug)" } else { "Also wakes on battery (until plugged in)" }
+    }
+    "Wakes only while plugged in"
+}
+
+priv fn night_status_lines(st: State, set: Settings, w: World, all: Vec<Reason>) -> Vec<str> {
+    if !set.night_shift { return [] }
+    if night_starting(st, set, w) {
+        if headline(st, set, w).starts_with("Awake: Scheduled run at") { return [] }
+        return ["Scheduled run at ${local_wake_clock(st.starting_job, w)}"]
+    }
+    if w.scheduled_wake > w.now {
+        let out: Vec<str> = ["Next wake in ${wake_left(w.scheduled_wake - w.now)} · ${local_wake_clock(w.scheduled_wake, w)}"]
+        if has_battery(w) { out.push(night_battery_note(st, set, w)) }
+        return out
+    }
+    if w.next_job > w.now + WAKE_LEAD && !night_allowed(st, set, w) {
+        let head_shows_held = !w.hot && held_back(set, w).is_some()
+            && all.is_empty() && !st.lid_warning && !st.lid_restoring && !(st.system_missing && !st.lid)
+        return [blocked_wake_note(set, w, !head_shows_held)]
+    }
+    []
+}
+
+priv fn night_items(st: State, set: Settings, w: World) -> Vec<Item> {
+    let summary = if !set.night_shift {
+        "Scheduled wakes are off"
+    } else if night_starting(st, set, w) {
+        "Scheduled run at ${local_wake_clock(st.starting_job, w)}"
+    } else if w.scheduled_wake > w.now {
+        "Next wake in ${wake_left(w.scheduled_wake - w.now)} · ${local_wake_clock(w.scheduled_wake, w)}"
+    } else if w.next_job > w.now + WAKE_LEAD && !night_allowed(st, set, w) {
+        blocked_wake_note(set, w, true)
+    } else {
+        "No scheduled tasks"
+    }
+    let out: Vec<Item> = [
+        note(summary),
+        line(),
+        toggle("Wake for Scheduled Tasks", set.night_shift, .NightShift { on: !set.night_shift }),
+    ]
+    if has_battery(w) {
+        out.push(line())
+        out.push(section("Wake on Battery"))
+        if set.end_when_unplugged {
+            out.push(pick("Blocked by “Never on Battery”…", .OpenSettings { tab: .Some(.Sessions) }))
+        } else {
+            let temporary = st.night_battery != .Off
+            let once_title = if w.plugged { "Next Time I Unplug" } else { "Until I Plug Back In" }
+            if set.night_shift {
+                out.push(toggle("Off", !temporary && !set.night_shift_on_battery, .NightShiftOnBattery { on: false }))
+                out.push(Item { title: once_title, on: temporary, choice: .Some(.NightUntilPluggedIn) })
+                out.push(toggle("Always", set.night_shift_on_battery, .NightShiftOnBattery { on: true }))
+            } else {
+                out.push(Item { title: "Off", on: !set.night_shift_on_battery })
+                out.push(Item { title: once_title, on: false })
+                out.push(Item { title: "Always", on: set.night_shift_on_battery })
+            }
+            if set.battery_floor > 0 { out.push(note("Stops below ${set.battery_floor}%")) }
+        }
+        if set.night_shift && !set.lid {
+            out.push(note("Keep lid open · closed-lid mode is off"))
+        }
+    }
+    out.push(line())
+    out.push(toggle("Sleep After Agents Finish", set.sleep_after_work, .SleepAfterWork { on: !set.sleep_after_work }))
+    out.push(line())
+    out.push(pick("Night Shift Settings…", .OpenSettings { tab: .Some(.Agents) }))
+    out
+}
+
+priv fn quick_items(set: Settings, show_night_setup: bool) -> Vec<Item> {
     let out: Vec<Item> = [
         toggle("Allow Display Sleep", set.display_sleep, .DisplaySleep { on: !set.display_sleep }),
         toggle("Show Time Left", set.show_time, .ShowTime { on: !set.show_time }),
         toggle("Stay Awake with Lid Closed", set.lid, .Lid { on: !set.lid }),
     ]
-    if !set.night_shift {
+    if show_night_setup {
         out.push(pick("Set Up Night Shift…", .OpenSettings { tab: .Some(.Agents) }))
-    } else if set.end_when_unplugged {
-        out.push(pick("Night Shift on Battery (Blocked in Sessions)…", .OpenSettings { tab: .Some(.Sessions) }))
-    } else {
-        let temporary = st.night_battery != .Off
-        out.push(submenu("Night Shift on Battery", [
-            toggle("Off", !temporary && !set.night_shift_on_battery, .NightShiftOnBattery { on: false }),
-            Item { title: "Until I Plug Back In", on: temporary, choice: .Some(.NightUntilPluggedIn) },
-            toggle("Always", set.night_shift_on_battery, .NightShiftOnBattery { on: true }),
-        ]))
     }
     out.push(line())
     if set.triggers.len() > 0 {

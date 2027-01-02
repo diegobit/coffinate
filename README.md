@@ -108,11 +108,13 @@ Schedule a local T3 Code or Codex Desktop task for **2:00 AM** and Coffinate ask
 2. Leave both Coffinate and the scheduling app running. Keep T3 Code detection on for T3 tasks. For Codex, click **Connect** so longer tasks stay protected.
 3. Check the next wake time in the Coffinate menu before you leave.
 
-Keep your Mac plugged in by default. To allow scheduled wakes without the adapter, open **Quick Settings → Night Shift on Battery**.
+Keep your Mac plugged in by default. Once Night Shift is set up, open the **Night Shift** submenu in the menu bar to toggle scheduled wakes, **Sleep After Agents Finish**, or **Wake on Battery**:
 
 - **Off** keeps scheduled wakes on AC power only. This is the default, including after an upgrade.
-- **Until I Plug Back In** covers one stretch on battery. Choose it before or after unplugging. It returns to **Off** when Coffinate sees the adapter reconnect or when you quit the app.
+- **Next Time I Unplug** (shown as **Until I Plug Back In** while on battery) covers one stretch on battery. It returns to **Off** when Coffinate sees the adapter reconnect or when you quit the app.
 - **Always** saves the same preference as checking **Also wake on battery** in AI Agents.
+
+The top status block in the menu shows both the next wake time and whether it will also wake on battery—or why an upcoming task won't wake the Mac (for example, unplugged, below your battery limit, or too hot).
 
 Overnight tasks can drain the battery. Coffinate respects **Settings → Sessions → On battery**, including **Never on battery** and the charge limit you choose. It also skips scheduling when the Mac gets hot.
 

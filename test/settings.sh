@@ -89,9 +89,9 @@ has "Night Shift scheduled wake option" "$($d do 'control night_shift')" "Wake f
 has "battery wakes disabled before setup" "$($d do 'control night_shift_on_battery')" "state=0 enabled=0"
 $d do "click night_shift" >/dev/null
 has "battery wakes are opt-in" "$($d do 'control night_shift_on_battery')" "state=0 enabled=1"
-quick="pick Quick Settings/Night Shift on Battery"
-$d do "$quick/Until I Plug Back In" >/dev/null
-has "temporary allowance visible in Settings" "$($d do 'control night_shift_on_battery')" "until I plug back in) state=1 enabled=1"
+night="pick Night Shift"
+$d do "power ac" "$night/Next Time I Unplug" >/dev/null
+has "temporary allowance visible in Settings" "$($d do 'control night_shift_on_battery')" "next time I unplug) state=1 enabled=1"
 is "temporary allowance stays out of saved settings" "$(jq -r .night_shift_on_battery "$dir/home/settings.json")" false
 $d do "click night_shift_on_battery" >/dev/null
 has "Settings can clear temporary allowance" "$($d do menu)" "[x] Off"
@@ -100,10 +100,10 @@ has "Settings enables persistent battery wakes" "$($d do menu)" "[x] Always"
 is "battery preference saved" "$(jq -r .night_shift_on_battery "$dir/home/settings.json")" true
 $d do "tab Sessions" "select battery_mode Never on battery" "tab AI Agents" >/dev/null
 has "Sessions overrides battery wakes" "$($d do 'control night_shift_on_battery')" "blocked by “Never on battery” in Sessions) state=1 enabled=0"
-$d do "pick Quick Settings/Night Shift on Battery (Blocked in Sessions)…" >/dev/null
+$d do "$night/Blocked by “Never on Battery”…" >/dev/null
 has "blocked shortcut opens Sessions" "$($d do tabs)" "selected: Sessions"
-$d do "select battery_mode Stay awake down to 20%" "tab AI Agents" "$quick/Off" >/dev/null
-has "Quick Settings disables battery wakes" "$($d do 'control night_shift_on_battery')" "state=0 enabled=1"
+$d do "select battery_mode Stay awake down to 20%" "tab AI Agents" "$night/Off" >/dev/null
+has "Night Shift menu disables battery wakes" "$($d do 'control night_shift_on_battery')" "state=0 enabled=1"
 has "Smart Sleep is opt-in" "$($d do 'control sleep_after_work')" "state=0 enabled=1"
 $d do "click sleep_after_work" >/dev/null
 is "Smart Sleep preference saved" "$(jq -r .sleep_after_work "$dir/home/settings.json")" true

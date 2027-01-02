@@ -6,7 +6,9 @@ pub fn fill_menu(menu: Obj, items: Vec<core.Item>, target: Obj, mut choices: Vec
     Kit.remove_all_items(menu)
     Kit.set_autoenables(menu, false)
     for i in items {
-        if i.title == "-" {
+        if i.header {
+            Kit.add_item(menu, Kit.section_header(Kit.ns_menu_item(), ns(i.title)))
+        } else if i.title == "-" {
             Kit.add_item(menu, Kit.separator(Kit.ns_menu_item()))
         } else {
             let action: Option<Sel> = if i.choice.is_some() { .Some(Rt.sel(c"pick:")) } else { .None }

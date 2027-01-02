@@ -179,6 +179,7 @@ pub extern service Kit {
     @objc("performActionForItemAtIndex:") fn perform_item(m: Obj, index: i64)
     @objc_class("NSMenuItem") fn ns_menu_item() -> Obj
     @objc("separatorItem") fn separator(c: Obj) -> Obj
+    @objc("sectionHeaderWithTitle:") fn section_header(c: Obj, title: Obj) -> Obj
     @objc("initWithTitle:action:keyEquivalent:") fn init_item(i: Obj, title: Obj, action: Option<Sel>, key: Obj) -> Obj
     @objc("setSubmenu:") fn set_submenu(i: Obj, menu: Obj)
     @objc("setTarget:") fn set_target(i: Obj, target: Obj)

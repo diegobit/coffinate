@@ -48,21 +48,26 @@ menu() { ./drive.sh do menu; }
 menu | grep -F 'T3 Code waiting until'
 check_wake() { ./drive.sh cli status --json | jq -e --argjson target "$1" '.next_wake == $target'; }
 check_wake "$((now+1680))"
-quick="pick Quick Settings/Night Shift on Battery"
-./drive.sh do "$quick/Until I Plug Back In" "power battery" >/dev/null
+night="pick Night Shift"
+./drive.sh do "$night/Next Time I Unplug" "power battery" >/dev/null
 check_wake "$((now+1680))"
+menu | grep -F 'Also wakes on battery (until plugged in)'
 menu | grep -F '[x] Until I Plug Back In'
 ./drive.sh do "power ac" menu | grep -F '[x] Off'
+menu | grep -F 'Wakes only while plugged in'
 check_wake "$((now+1680))"
 ./drive.sh do "power battery" >/dev/null
 check_wake 0
-./drive.sh do "$quick/Until I Plug Back In" >/dev/null
+menu | grep -F 'No wake for '
+menu | grep -F 'not plugged in'
+./drive.sh do "$night/Until I Plug Back In" >/dev/null
 check_wake "$((now+1680))"
-./drive.sh do "$quick/Off" >/dev/null
+./drive.sh do "$night/Off" >/dev/null
 check_wake 0
-./drive.sh do "$quick/Always" >/dev/null
+./drive.sh do "$night/Always" >/dev/null
 check_wake "$((now+1680))"
-./drive.sh do "$quick/Off" "power ac" >/dev/null
+menu | grep -F 'Also wakes on battery'
+./drive.sh do "$night/Off" "power ac" >/dev/null
 check_wake "$((now+1680))"
 echo "ok   one battery interval, early cancellation and persistent battery wakes"
 sqlite3 "$db" "ALTER TABLE automations RENAME TO unavailable"

@@ -169,3 +169,111 @@ test "residual closed-lid protection takes precedence over Watching and idle tit
     assert items[1].title.contains("Hard")
     assert !titles(items).contains("Watching")
 }
+
+test "Night Shift appears as a top-level submenu once ready and shows 2-line wake status" {
+    // 2026-12-30 21:15 Rome (UTC+1), wake 7 h 38 min later at 4:53.
+    let now: i64 = 1798661700
+    let wake = now + 7 * HOUR + 38 * MINUTE
+    let w = World { now, offset: HOUR, battery: .Some(80), plugged: true, scheduled_wake: wake, next_job: wake + WAKE_LEAD }
+    let set = Settings { night_shift: true, t3: false, opencode: false, lid: true }
+
+    // AC only on a laptop
+    let items = menu(State {}, set, w, Extras {})
+    assert items[0].title == "Sleeping normally"
+    assert items[1].title == "   Next wake in 7 h 38 min · 4:53"
+    assert items[2].title == "   Wakes only while plugged in"
+    let quick = [i.clone() for i in items if i.title == "Quick Settings"][0].clone()
+    assert titles(quick.children) == "Allow Display Sleep|Show Time Left|Stay Awake with Lid Closed|-|Set Up Triggers…|Set Up Drive Alive…"
+    let night = [i.clone() for i in items if i.title == "Night Shift"][0].clone()
+    assert titles(night.children) == "Next wake in 7 h 38 min · 4:53|-|Wake for Scheduled Tasks|-|Wake on Battery|Off|Next Time I Unplug|Always|Stops below 10%|-|Sleep After Agents Finish|-|Night Shift Settings…"
+    assert night.children[4].header
+    assert night.children[5].on && night.children[5].choice == .Some(.Edit { pref: .NightShiftOnBattery { on: false } })
+    assert !night.children[6].on && night.children[6].choice == .Some(.NightUntilPluggedIn)
+
+    // Armed one-time battery wake while plugged in
+    let armed_items = menu(State { night_battery: .Armed }, set, w, Extras {})
+    assert armed_items[2].title == "   Also wakes on battery (next unplug)"
+    let armed_night = [i.clone() for i in armed_items if i.title == "Night Shift"][0].clone()
+    assert armed_night.children[6].title == "Next Time I Unplug" && armed_night.children[6].on
+
+    // Active one-time battery wake while unplugged
+    let bat_w = w.clone()
+    bat_w.plugged = false
+    let active_items = menu(State { night_battery: .Active }, set, bat_w, Extras {})
+    assert active_items[2].title == "   Also wakes on battery (until plugged in)"
+    let active_night = [i.clone() for i in active_items if i.title == "Night Shift"][0].clone()
+    assert active_night.children[6].title == "Until I Plug Back In" && active_night.children[6].on
+
+    // Always on battery
+    let always_set = set.clone()
+    always_set.night_shift_on_battery = true
+    let always_items = menu(State {}, always_set, w, Extras {})
+    assert always_items[2].title == "   Also wakes on battery"
+
+    // Desktop Mac (no battery): 1 gray wake line, no battery section in submenu
+    let desk_w = w.clone()
+    desk_w.battery = .None
+    let desk_items = menu(State {}, set, desk_w, Extras {})
+    assert desk_items[1].title == "   Next wake in 7 h 38 min · 4:53"
+    assert desk_items[2].title == "-"
+    let desk_night = [i.clone() for i in desk_items if i.title == "Night Shift"][0].clone()
+    assert titles(desk_night.children) == "Next wake in 7 h 38 min · 4:53|-|Wake for Scheduled Tasks|-|Sleep After Agents Finish|-|Night Shift Settings…"
+}
+
+test "Night Shift warns when a scheduled task won't wake the Mac" {
+    let now: i64 = 1798661700
+    let job = now + 7 * HOUR + 45 * MINUTE
+    let set = Settings { night_shift: true, t3: false, opencode: false, lid: false }
+    let w = World { now, offset: HOUR, battery: .Some(80), plugged: false, next_job: job }
+
+    // Unplugged, AC-only
+    let items = menu(State {}, set, w, Extras {})
+    assert items[0].title == "Sleeping normally"
+    assert items[1].title == "   No wake for 5:00 task · not plugged in"
+    let night = [i.clone() for i in items if i.title == "Night Shift"][0].clone()
+    assert night.children[0].title == "No wake for 5:00 task · not plugged in"
+    assert titles(night.children).contains("Keep lid open · closed-lid mode is off")
+
+    // Below battery floor: headline already states reason, so header doesn't repeat it
+    let low_w = w.clone()
+    low_w.battery = .Some(5)
+    let low_items = menu(State {}, set, low_w, Extras {})
+    assert low_items[0].title == "Sleeping normally: battery below 10%"
+    assert low_items[1].title == "   No wake for 5:00 task"
+    let low_night = [i.clone() for i in low_items if i.title == "Night Shift"][0].clone()
+    assert low_night.children[0].title == "No wake for 5:00 task · battery below 10%"
+
+    // Defiant manual session hides held_back from headline, so header includes reason
+    let st = State {}
+    start(mut st, set, low_w, .Forever)
+    let def_items = menu(st, set, low_w, Extras {})
+    assert def_items[0].title == "Awake until turned off"
+    assert def_items[2].title == "   No wake for 5:00 task · battery below 10%"
+
+    // Too hot
+    let hot_w = w.clone()
+    hot_w.plugged = true
+    hot_w.hot = true
+    let hot_items = menu(State {}, set, hot_w, Extras {})
+    assert hot_items[1].title == "   No wake for 5:00 task · Mac is too hot"
+
+    // Blocked by Sessions "Never on battery" even if night_shift_on_battery is true
+    let never_set = set.clone()
+    never_set.end_when_unplugged = true
+    never_set.night_shift_on_battery = true
+    let plugged_w = World { now, offset: HOUR, battery: .Some(80), plugged: true, scheduled_wake: job - WAKE_LEAD, next_job: job }
+    let never_items = menu(State {}, never_set, plugged_w, Extras {})
+    assert never_items[2].title == "   Wakes only while plugged in"
+    let never_night = [i.clone() for i in never_items if i.title == "Night Shift"][0].clone()
+    assert titles(never_night.children).contains("Wake on Battery|Blocked by “Never on Battery”…")
+}
+
+test "Night Shift stays in the menu once helper is ready even when wakes are off" {
+    let w = World { now: 1798661700, offset: HOUR, battery: .Some(80), plugged: true }
+    let set = Settings { night_shift: false, night_shift_on_battery: true, t3: false, opencode: false }
+    let items = menu(State {}, set, w, Extras { night_ready: true })
+    let night = [i.clone() for i in items if i.title == "Night Shift"][0].clone()
+    assert night.children[0].title == "Scheduled wakes are off"
+    assert night.children[5].title == "Off" && night.children[5].choice.is_none()
+    assert night.children[7].title == "Always" && night.children[7].on && night.children[7].choice.is_none()
+}

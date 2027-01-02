@@ -84,9 +84,54 @@ pub fn next_local_clock(minute: i64, w: World) -> i64 {
     next_clock(minute, change.0 - 1, change.1)
 }
 
-pub fn local_clock(at: i64, w: World) -> str {
-    if w.zone_change is .Some(change) { if at >= change.0 { return clock(at, change.1) } }
-    clock(at, w.offset)
+priv fn offset_at(at: i64, w: World) -> i64 {
+    if w.zone_change is .Some(change) { if at >= change.0 { return change.1 } }
+    w.offset
+}
+
+pub fn local_clock(at: i64, w: World) -> str { clock(at, offset_at(at, w)) }
+
+priv const WEEKDAYS: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+priv const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+/// Civil month (1..=12) and day (1..=31) for days since 1970-01-01 (Howard Hinnant's algorithm).
+priv fn civil_month_day(days: i64) -> (i64, i64) {
+    let z = days + 719468
+    let era = if z >= 0 { z } else { z - 146096 } / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    (m, d)
+}
+
+/// `7:58` within 24 hours, `Mon 7:58` within a week, `Jan 12, 7:58` beyond that.
+pub fn local_wake_clock(at: i64, w: World) -> str {
+    let off = offset_at(at, w)
+    let time = clock(at, off)
+    let delta = at - w.now
+    if delta < DAY { return time }
+    if delta < 7 * DAY {
+        let day = WEEKDAYS[weekday(at, off).to_u64()]
+        return "$day $time"
+    }
+    let local_days = (at + off - wrap(at + off, DAY)) / DAY
+    let (m, d) = civil_month_day(local_days)
+    let month = MONTHS[(m - 1).to_u64()]
+    "$month $d, $time"
+}
+
+/// `2 d 3 h` beyond 24 hours, otherwise `long_left`.
+pub fn wake_left(seconds: i64) -> str {
+    let minutes = minutes_left(seconds)
+    let hours = minutes / 60
+    if hours < 24 { return long_left(seconds) }
+    let days = hours / 24
+    let rest = hours % 24
+    if rest == 0 { return "$days d" }
+    "$days d $rest h"
 }
 
 priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }

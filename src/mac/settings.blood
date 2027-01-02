@@ -573,6 +573,7 @@ pub fn sync_settings(mut win: SettingsWindow, view: SettingsView) needs { Rt, Ki
     Kit.set_state(win.night_chk, if set.night_shift { 1 } else { 0 })
     let temporary = view.st.night_battery != .Off
     let battery_title = if set.end_when_unplugged { "Also wake on battery (blocked by “Never on battery” in Sessions)" }
+        else if temporary && view.w.plugged { "Also wake on battery (next time I unplug)" }
         else if temporary { "Also wake on battery (until I plug back in)" }
         else { "Also wake on battery (may drain it overnight)" }
     Kit.set_title(win.night_battery_chk, ns(battery_title))

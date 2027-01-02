@@ -64,3 +64,14 @@ test "local deadlines follow both Rome clock changes in 2027" {
     fall.now = 1824943200
     assert next_local_clock(150, fall) == 1824946200
 }
+
+test "wake clock includes weekday beyond 24 hours and date beyond a week" {
+    // Wednesday 30 December 2026, 21:15 in Rome (UTC+1).
+    let w = World { now: 1798661700, offset: HOUR }
+    assert local_wake_clock(w.now + 7 * HOUR + 45 * MINUTE, w) == "5:00"
+    assert local_wake_clock(w.now + DAY + 3 * HOUR, w) == "Fri 0:15"
+    assert local_wake_clock(w.now + 8 * DAY, w) == "Jan 7, 21:15"
+    assert wake_left(7 * HOUR + 38 * MINUTE) == "7 h 38 min"
+    assert wake_left(DAY) == "1 d"
+    assert wake_left(2 * DAY + 3 * HOUR + 15 * MINUTE) == "2 d 3 h"
+}

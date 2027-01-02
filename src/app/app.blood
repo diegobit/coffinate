@@ -903,7 +903,7 @@ priv fn reported_state(app: App) -> core.State needs { std.sys.Fs } {
 }
 
 priv fn fill(mut app: App) needs { mac.Rt, mac.Kit, std.sys.Fs } {
-    let items = core.menu(reported_state(app), app.set, app.w, core.Extras { login: mac.opens_at_login(), problems: problems(app) })
+    let items = core.menu(reported_state(app), app.set, app.w, core.Extras { login: mac.opens_at_login(), night_ready: !app.dry && night_ready(), problems: problems(app) })
     let choices: Vec<core.Choice> = []
     mac.fill_menu(app.menu, items, app.target, mut choices)
     app.choices = choices
