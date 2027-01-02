@@ -6,9 +6,9 @@ priv fn night_ready() -> bool needs { std.sys.Fs } {
     (std.sys.Fs.exists(WAKE_TOOL) ?? false) && (std.sys.Fs.exists("/etc/sudoers.d/coffinate-wake") ?? false)
 }
 
-priv fn read_jobs(mut app: App, now: i64, force: bool) needs { Mac } {
+priv fn read_jobs(mut app: App, now: i64, force: bool, need_jobs: bool) needs { Mac } {
     // At a sleep deadline check for nearby jobs even if scheduled waking is off.
-    if !app.set.night_shift && !core.sleep_due(app.st, now) {
+    if !app.set.night_shift && !core.sleep_due(app.st, now) && !need_jobs {
         app.jobs_at = 0
         app.next_job = 0
         app.recent_job = 0

@@ -63,11 +63,14 @@ pub fn ask_trust() needs { Kit, Act } {
     let _ = Act.ask_trust(Kit.dictionary(Kit.ns_dictionary(), yes, ns("AXTrustedCheckOptionPrompt")))
 }
 
-/// Puts the Mac to sleep at once.
-pub fn sleep_now() -> bool needs { Act } {
+/// Puts the Mac to sleep at once, returning the IOKit status (0 on success, -1 without power port).
+pub fn sleep_now_code() -> i32 needs { Act } {
     let connection = Act.find_power(0)
-    if connection == 0 { return false }
-    let ok = Act.sleep(connection) == 0
+    if connection == 0 { return -1 }
+    let rc = Act.sleep(connection)
     let _ = Act.close_power(connection)
-    ok
+    rc
 }
+
+/// Puts the Mac to sleep at once.
+pub fn sleep_now() -> bool needs { Act } { sleep_now_code() == 0 }

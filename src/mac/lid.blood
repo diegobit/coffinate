@@ -37,6 +37,11 @@ pub const EXTERNAL: str = "Another app already keeps the Mac awake with the lid 
 pub const CHECK_LID: str = "Could not verify the system sleep setting"
 pub const RESTORE_LID: str = "Sleep is still disabled. Check closed-lid setup in Settings → Sessions"
 priv const CLEANUP: str = "Sleep restored, but the closed-lid marker could not be removed"
+/// `CLOCK_UPTIME_RAW`: awake monotonic time on Darwin (excludes system sleep).
+priv const CLOCK_UPTIME_RAW: u32 = 8
+
+@derive(Copy, Eq, Show)
+pub enum SleepOutcome { Slept, Retry, Done }
 
 pub struct LidResult {
     pub hard: bool = false
@@ -135,20 +140,15 @@ priv fn Lid.apply_locked(l: Lid, token: str, on: bool) -> LidResult needs { Sock
     let waiting = token.is_empty() || pending
     let marker = if waiting { "pending-$id" } else { generation.clone() }
     if !l.record(marker) { return LidResult { hard: disabled, problem: "The closed lid's state couldn't be saved" } }
-    let start = Sock.monotonic(6) / 1_000_000
+    let start = Sock.monotonic(CLOCK_UPTIME_RAW) / 1_000_000
     let outcome = l.post_guard(start)
-    let elapsed = Sock.monotonic(6) / 1_000_000 - start
+    let elapsed = Sock.monotonic(CLOCK_UPTIME_RAW) / 1_000_000 - start
     // Dynamic NSLog messages are redacted in the unified log. Keep a small
     // history under lid.lock, with no task names, arguments or user data.
-    let path = std.path.join(l.home, "lid-guard.log")
-    let previous = std.sys.Fs.read_text(path) ?? ""
-    let history = if previous.len() < 8192 { previous.clone() } else { "" }
-    let _ = try { std.sys.Fs.write_atomic(path, "${history}${std.sys.Clock.wall().ns / 1_000_000_000} $outcome ${elapsed}ms\n")?; true } catch { _ => false }
+    l.log_event("$outcome ${elapsed}ms")
     if outcome != "ready" {
-        if waiting && outcome != "timeout" {
-            let result = l.clean(false)
-            if result.cleanup { return result }
-        }
+        // Keep the pending marker on every uncertain start failure so a still-starting
+        // guard is never killed by premature cleanup. The `!on` branch removes it safely.
         return LidResult { hard: disabled, problem: "The closed lid's guard didn't start. Check Settings → Sessions" }
     }
     if waiting {
@@ -177,15 +177,31 @@ priv fn Lid.apply_locked(l: Lid, token: str, on: bool) -> LidResult needs { Sock
     }
 }
 
-// One budget for launchctl and xpcproxy together. A wake can take almost
-// a second just to exec the guard. Keep the fast path cheap on a warm Mac.
-priv fn guard_probe(process: Option<(u64, str)>, elapsed: u64, delay: u64) -> (str, u64) {
-    let .Some(pair) = process else { return ("exited", 0) }
-    if pair.0 != 1 { return ("unexpected parent", 0) }
-    if pair.1 == "coffinate" { return ("ready", 0) }
-    if pair.1 != "xpcproxy" { return ("unexpected process", 0) }
-    if elapsed >= 5000 { return ("timeout", 0) }
-    ("waiting", std.num.min(delay, 5000 - elapsed))
+priv fn Lid.log_event(l: Lid, detail: str) needs { std.sys.Clock, std.sys.Fs } {
+    let path = std.path.join(l.home, "lid-guard.log")
+    let previous = std.sys.Fs.read_text(path) ?? ""
+    let history = if previous.len() < 8192 { previous.clone() } else { "" }
+    let _ = try { std.sys.Fs.write_atomic(path, "${history}${std.sys.Clock.wall().ns / 1_000_000_000} $detail\n")?; true } catch { _ => false }
+}
+
+// One awake-time budget for launchctl and xpcproxy together. A wake can take
+// several hundred ms just to exec the guard, and launchd briefly runs xpcproxy
+// as root (EPERM -> Unknown). Check readiness before the deadline.
+priv fn guard_probe(process: ProcProbe, elapsed: u64, delay: u64) -> (str, u64) {
+    match process {
+        .Exited => ("exited", 0)
+        .Identified { ppid, name } => {
+            if ppid != 1 { return ("unexpected parent", 0) }
+            if name == "coffinate" { return ("ready", 0) }
+            if name != "xpcproxy" && name != "launchd" { return ("unexpected process", 0) }
+            if elapsed >= 5000 { return ("timeout", 0) }
+            ("waiting", std.num.min(delay, 5000 - elapsed))
+        }
+        .Unknown => {
+            if elapsed >= 5000 { return ("timeout", 0) }
+            ("waiting", std.num.min(delay, 5000 - elapsed))
+        }
+    }
 }
 
 priv fn Lid.post_guard(l: Lid, start: u64) -> str needs { Sock, Proc, Me, std.sys.Clock, std.sys.Process } {
@@ -199,16 +215,16 @@ priv fn Lid.post_guard(l: Lid, start: u64) -> str needs { Sock, Proc, Me, std.sy
     // the very service a previous, throttled kickstart was waiting for.
     let (ok, said) = run(["/bin/launchctl", "kickstart", "-p", "gui/${Me.uid()}/$LID_AGENT"])
     if !ok {
-        if Sock.monotonic(6) / 1_000_000 - start >= 5000 { return "timeout" }
+        if Sock.monotonic(CLOCK_UPTIME_RAW) / 1_000_000 - start >= 5000 { return "timeout" }
         return "launch failed"
     }
     let words = said.trim().split(" ")
     let pid = number(words[words.len() - 1]) ?? 0
-    if pid <= 1 { return "invalid pid" }
+    if pid <= 1 || pid > 0x7FFF_FFFF { return "invalid pid" }
     let delay: u64 = 10
     loop {
-        let elapsed = Sock.monotonic(6) / 1_000_000 - start
-        let (state, wait) = guard_probe(proc_parent_and_name(pid), elapsed, delay)
+        let elapsed = Sock.monotonic(CLOCK_UPTIME_RAW) / 1_000_000 - start
+        let (state, wait) = guard_probe(probe_process(pid), elapsed, delay)
         if wait == 0 { return state }
         std.sys.Clock.sleep(std.time.Duration { ns: wait.to_i64() * 1_000_000 })
         delay = std.num.min(320, delay * 2)
@@ -216,15 +232,49 @@ priv fn Lid.post_guard(l: Lid, start: u64) -> str needs { Sock, Proc, Me, std.sy
 }
 
 /// Puts the Mac to sleep if its lid is closed: macOS decides that only when the lid moves.
-pub fn Lid.sleep_if_shut(l: Lid) needs { Rt, Kit, Sense, Act, Power, Disk, Sock, std.sys.Fs, std.sys.Process } {
+pub fn Lid.sleep_if_shut(l: Lid) -> SleepOutcome needs { Rt, Kit, Sense, Act, Power, Disk, Sock, std.sys.Clock, std.sys.Fs, std.sys.Process } {
     let fd = exclusive(l.home, "lid.lock")
-    if fd < 0 { return }
-    if l.token().is_empty() && l.disabled() == .Some(false) {
-        if !l.fake.is_empty() {
-            if std.sys.Fs.exists(std.path.join(l.home, "test-lid-closed")) ?? false { let _ = run([l.fake.clone(), "sleep"]) }
-        } else if lid_shut() && sleep_unblocked() { let _ = sleep_now() }
+    if fd < 0 { return .Retry }
+    let out = SleepOutcome.Done
+    if l.token().is_empty() {
+        match l.disabled() {
+            .Some(false) => {
+                if !l.fake.is_empty() {
+                    if std.sys.Fs.exists(std.path.join(l.home, "test-lid-closed")) ?? false {
+                        if run([l.fake.clone(), "sleep"]).0 {
+                            l.log_event("sleep ok")
+                            out = .Slept
+                        } else {
+                            l.log_event("sleep retry")
+                            out = .Retry
+                        }
+                    }
+                } else if lid_shut() {
+                    let blocker = sleep_blocker()
+                    if !blocker.is_empty() {
+                        l.log_event("sleep blocked $blocker")
+                        out = .Retry
+                    } else {
+                        let rc = sleep_now_code()
+                        if rc == 0 {
+                            l.log_event("sleep ok")
+                            out = .Slept
+                        } else {
+                            l.log_event("sleep declined $rc")
+                            out = .Retry
+                        }
+                    }
+                }
+            }
+            .Some(true) => {}
+            .None => {
+                l.log_event("sleep state-unknown")
+                out = .Retry
+            }
+        }
     }
     let _ = Sock.close(fd)
+    out
 }
 
 priv fn lid_command(words: Vec<str>) -> std.sys.Command {

@@ -54,7 +54,7 @@ case $1 in
     if [ -e once ]; then rm once; exit 1; fi
     cat now
     if [ -e delayed ]; then rm delayed; echo 1 >now; fi ;;
-  0) if [ -e slow ]; then sleep 6; fi; [ ! -e deny ] || exit 1
+  0) if [ -e slow ]; then sleep 6; fi; if [ -e slow-release ]; then sleep 2; fi; [ ! -e deny ] || exit 1
      echo 0 >now; if [ -e unreadable ]; then mv unreadable once; fi ;;
   1) if [ -e late ]; then mv late delayed; exit 1; fi
      if [ -e timeout ]; then mv timeout delayed; exec sleep 8; fi
@@ -62,7 +62,10 @@ case $1 in
   guard)
     if [ -e throttle ]; then echo timeout; exit 0; fi
     [ ! -e no-guard ] ;;
-  sleep) touch slept ;;
+  sleep)
+    if [ -e block-sleep ]; then rm block-sleep; exit 1; fi
+    if [ -e deny-sleep ]; then exit 1; fi
+    touch slept ;;
 esac
 TOOL
   chmod +x "$w/tool"; : >"$w/calls"; echo 1 >"$w/now"; : >"$h/lid-awake"; touch "$w/deny"
@@ -93,6 +96,41 @@ TOOL
   rm "$w/throttle"; await_lid '.lid and .problems==[]'
   is "guard timings recorded" "$(awk '/ timeout [0-9]+ms$/{failed=1} / ready [0-9]+ms$/ && failed {print "ok"; exit}' "$h/lid-guard.log")" ok
   is "retry enables only after guard is ready" "$(cut -d- -f1 "$h/lid-awake") $(grep -c ^1 "$w/calls")" "hold 1"
+  # Non-timeout guard failure must also preserve pending without touching pmset.
+  d cli off >/dev/null; await_lid '.lid==false'
+  : >"$w/calls"; touch "$w/no-guard"; d cli on 1h >/dev/null
+  await_lid '.lid==false and (.problems|any(contains("guard")))'
+  is "non-timeout guard failure keeps pending" "$(cut -d- -f1 "$h/lid-awake") $(grep -c ^1 "$w/calls")" "pending 0"
+  echo 1 >"$w/now"; d cli off >/dev/null
+  await_lid '.lid==false and .problems==[]'
+  is "off after failed guard keeps external block" "$(cat "$w/now") $(grep -c ^0 "$w/calls")" "1 0"
+  rm "$w/no-guard"; echo 0 >"$w/now"; d cli on 1h >/dev/null
+  await_lid '.lid and .problems==[]'
+  # A transiently blocked closed-lid sleep must retry until accepted, then stop.
+  : >"$w/calls"; touch "$w/block-sleep"; d cli off >/dev/null
+  await_lid '.lid==false and .problems==[]'
+  for _ in $(seq 160); do [ "$(grep -c ^sleep "$w/calls")" -ge 2 ] && break; sleep 0.1; done
+  is "closed-lid sleep retries after transient block" "$(grep -c ^sleep "$w/calls")" 2
+  is "sleep retry logged" "$(awk '/ sleep retry$/{r=1} / sleep ok$/ && r {print "ok"; exit}' "$h/lid-guard.log")" ok
+  # Reopening or new work cancels pending sleep retries.
+  d cli on 1h >/dev/null; await_lid '.lid'
+  : >"$w/calls"; touch "$w/deny-sleep"; d cli off >/dev/null
+  await_lid '.lid==false and .problems==[]'
+  is "first blocked sleep attempted" "$(grep -c ^sleep "$w/calls")" 1
+  d do "note NSWorkspaceDidWakeNotification" >/dev/null
+  rm "$w/deny-sleep"; sleep 6
+  is "wake cancels pending sleep retry" "$(grep -c ^sleep "$w/calls")" 1
+  # A stale release that finishes after wake must not rearm sleep.
+  d cli on 1h >/dev/null; await_lid '.lid'
+  : >"$w/calls"; touch "$w/slow-release"; d cli off >/dev/null 2>&1 &
+  local off_pid=$!
+  sleep 0.5
+  d do "note NSWorkspaceDidWakeNotification" >/dev/null
+  wait "$off_pid" || true
+  rm -f "$w/slow-release"
+  await_lid '.lid==false and .problems==[]'
+  is "stale release after wake never sleeps" "$(grep -c ^sleep "$w/calls")" 0
+  d cli on 1h >/dev/null; await_lid '.lid'
   : >"$w/calls"
   touch "$w/deny"; d cli off >/dev/null 2>&1
   await_lid '.lid and (.problems|length)>0'

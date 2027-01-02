@@ -1,11 +1,15 @@
 /// The worker owns only a copy of the input. All AppKit and App mutations stay on the main queue.
 namespace coffinate
 
+priv const LID_SLEEP_WINDOW: i64 = 120
+priv const LID_SLEEP_STEP: i64 = 5
+
 priv struct LidJob {
     app: u64
     lid: mac.Lid
     token: str
     on: bool
+    epoch: u64
     result: mac.LidResult = mac.LidResult {}
 }
 
@@ -33,18 +37,29 @@ pub fn lid_done(id: u64) {
             return
         }
         let on = value.on
+        let epoch = value.epoch
         let result = value.result.clone()
         std.hot.box_put<LidJob>(id, move value)
         let _ = std.hot.try_box_drop<LidJob>(id)
         let app = current
-        let _ = handle(mut app, .LidFinished { on, result })
+        let _ = handle(mut app, .LidFinished { on, epoch, result })
         std.hot.box_put<App>(h, move app)
     }
 }
 
+priv fn clear_lid_sleep(mut app: App) {
+    app.lid_sleep_next = 0
+    app.lid_sleep_until = 0
+}
+
+priv fn lid_job_imminent(w: core.World) -> bool {
+    (w.next_job > 0 && w.next_job <= w.now + core.BRIDGE)
+        || (w.recent_job > 0 && w.recent_job + core.START_TIMEOUT > w.now)
+}
+
 /// A change of intent while a tool was running invalidates its decision, but we
 /// still have to reconcile any change it actually made to the global setting.
-priv fn lid_finished(mut app: App, on: bool, result: mac.LidResult) {
+priv fn lid_finished(mut app: App, on: bool, epoch: u64, result: mac.LidResult) {
     app.lid_menu_dirty = true
     app.lid_pending = false
     app.lid_retry = 0
@@ -56,8 +71,13 @@ priv fn lid_finished(mut app: App, on: bool, result: mac.LidResult) {
         return
     }
     app.lid_generation = result.generation.clone()
-    app.lid_released = result.released
+    // Suppress sleep arming from a release started before sleep/wake/user switch.
+    if result.released && epoch == app.lid_epoch {
+        app.lid_sleep_next = app.w.now
+        app.lid_sleep_until = app.w.now + LID_SLEEP_WINDOW
+    }
     if !result.problem.is_empty() || result.stale {
+        if epoch != app.lid_epoch { app.lid_backoff = 1 }
         app.lid_retry = app.w.now + app.lid_backoff
         app.lid_backoff = std.num.min(60, app.lid_backoff * 2)
     } else {
@@ -78,10 +98,19 @@ priv fn reconcile_lid(mut app: App) needs { Mac } {
             app.lid_backoff = 1
         }
     }
-    if app.lid_released {
-        app.lid_released = false
-        if !on && app.w.lid_shut && (!core.wanted(app.st, app.set, app.w).system || !core.lid_safe(app.st, app.set, app.w)) {
-            app.lid.sleep_if_shut()
+    if app.lid_sleep_until > 0 {
+        let unsafe_lid = !core.lid_safe(app.st, app.set, app.w)
+        let allowed = !on && app.w.lid_shut && (unsafe_lid || (!core.wanted(app.st, app.set, app.w).system && !lid_job_imminent(app.w)))
+        if !allowed || app.w.now > app.lid_sleep_until {
+            clear_lid_sleep(mut app)
+        } else if app.w.now >= app.lid_sleep_next {
+            match app.lid.sleep_if_shut() {
+                .Slept | .Done => clear_lid_sleep(mut app)
+                .Retry => {
+                    let next = app.w.now + LID_SLEEP_STEP
+                    if next > app.lid_sleep_until { clear_lid_sleep(mut app) } else { app.lid_sleep_next = next }
+                }
+            }
         }
     }
     if !on && token.is_empty() { return }
@@ -91,7 +120,7 @@ priv fn reconcile_lid(mut app: App) needs { Mac } {
         if !app.lid.fake.is_empty() || mac.sleep_disabled() == .Some(true) { return }
         app.lid_hard = false
     }
-    let job = LidJob { app: app.me, lid: app.lid.clone(), token, on }
+    let job = LidJob { app: app.me, lid: app.lid.clone(), token, on, epoch: app.lid_epoch }
     let .Ok(id) = std.hot.try_box_new_shared(move job) else {
         app.lid_problem = "Could not start closed-lid operation"
         app.lid_retry = app.w.now + 5

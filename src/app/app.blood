@@ -66,7 +66,9 @@ pub struct App {
     lid_hard: bool = false
     lid_generation: str = ""
     lid_pending: bool = false
-    lid_released: bool = false
+    lid_epoch: u64 = 0
+    lid_sleep_next: i64 = 0
+    lid_sleep_until: i64 = 0
     lid_queue: u64 = 0
     lid_retry: i64 = 0
     lid_backoff: i64 = 1
@@ -108,7 +110,7 @@ pub enum Event {
     SettingsFocus
     SuspendHotKey
     ResumeHotKey
-    LidFinished { on: bool, result: mac.LidResult }
+    LidFinished { on: bool, epoch: u64, result: mac.LidResult }
     SetupDone { night: bool, installed: bool }
     HookUpdated { note: str }
     MenuOpens
@@ -150,6 +152,12 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
         app.st.sleep_plan = core.SleepPlan {}
         app.t3_read_at = 0
         app.opencode_read_at = 0
+        app.lid_epoch += 1
+        clear_lid_sleep(mut app)
+        if e is .ResetSleep {
+            app.lid_retry = 0
+            app.lid_backoff = 1
+        }
     }
     if e is .T3Wrote {
         app.t3_wrote = true
@@ -160,10 +168,12 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
         app.opencode_wrote = true
         forget_opencode(mut app)
     }
-    if e is .LidFinished { result, .. } {
-        if result.released { app.t3_read_at = 0; app.opencode_read_at = 0 }
+    let released_lid = if e is .LidFinished { epoch, result, .. } { result.released && epoch == app.lid_epoch } else { false }
+    if released_lid {
+        app.t3_read_at = 0
+        app.opencode_read_at = 0
     }
-    app.w = read_world(mut app, e is .MenuOpens | .SettingsFocus | .ForcedSleep)
+    app.w = read_world(mut app, e is .MenuOpens | .SettingsFocus | .ForcedSleep, released_lid)
     bury(mut app)
     let ask: Option<Ask> = .None
     let played = false
@@ -191,7 +201,7 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
         .ResumeHotKey => {
             bind_key(mut app)
         }
-        .LidFinished { on, result } => lid_finished(mut app, on, result)
+        .LidFinished { on, epoch, result } => lid_finished(mut app, on, epoch, result)
         .SetupDone { night, installed } => {
             // The guard can restore sleep while the authorization prompt is open.
             if !night && !app.lid.marked() { app.st.lid = false }
@@ -230,7 +240,7 @@ priv fn handle(mut app: App, move e: Event) -> Option<Ask> needs { Mac } {
             // The guard covers an operation in flight, a failed release or an abrupt exit.
             if !app.lid_pending && (!app.dry || !app.lid.fake.is_empty()) && app.lid.marked() {
                 let result = app.lid.reconcile(app.lid.token(), false)
-                if result.released { app.lid.sleep_if_shut() }
+                if result.released { let _ = app.lid.sleep_if_shut() }
             }
             return .None
         }
@@ -370,7 +380,7 @@ priv fn preview_sound_clip(app: App, sound: str, start: bool) needs { Mac } {
 /// Answers one AppleScript command.
 pub fn script(mut app: App, name: str, for_: Option<str>) -> core.Said needs { Mac } {
     if name == "end session" { app.t3_read_at = 0 }
-    app.w = read_world(mut app, true)
+    app.w = read_world(mut app, true, false)
     let set = app.set.clone()
     let said = core.run_script(mut app.st, mut set, app.w, name, for_)
     if set != app.set { change(mut app, move set) }
@@ -456,7 +466,7 @@ priv fn change(mut app: App, move to: core.Settings) needs { Mac } {
         app.st.sleep_plan = core.SleepPlan {}
     }
     app.set = to
-    if jobs_changed { app.w = read_world(mut app, true) }
+    if jobs_changed { app.w = read_world(mut app, true, false) }
     if rebind { bind_key(mut app) }
     app.file_problem = save_settings(app.home, app.set)
 }
@@ -472,21 +482,22 @@ priv fn bind_key(mut app: App) needs { mac.Carbon } {
 }
 
 /// `fresh`: someone is about to look at the result.
-priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
+priv fn read_world(mut app: App, fresh: bool, lid_release: bool) -> core.World needs { Mac } {
     let now = std.sys.Clock.wall().ns / 1_000_000_000
     let supply = mac.supply()
     let watch = core.watches(app.st, app.set)
     let checking = app.set.sleep_after_work && core.sleep_due(app.st, now)
+    let lid_sleep_due = lid_release || (app.lid_sleep_until > 0 && now >= app.lid_sleep_next)
     let lid_shut = if app.dry && !app.lid.fake.is_empty() {
         std.sys.Fs.exists(std.path.join(app.home, "test-lid-closed")) ?? false
-    } else { (watch.lid || watch.presence || checking || app.st.lid || app.lid_pending) && mac.lid_shut() }
+    } else { (watch.lid || watch.presence || checking || app.st.lid || app.lid_pending || app.lid_sleep_until > 0 || lid_release) && mac.lid_shut() }
     let closing = lid_shut && !app.w.lid_shut
     // On closure a new agent may still be inside the debounce window. Also
     // recheck before dropping the last closed-lid hold, even without Smart Sleep.
     let ending = app.st.lid && (match core.latest_end(app.st, app.set, app.w, false) {
         .Some(at) => now >= at, .None => false
     })
-    if checking || closing || ending {
+    if checking || closing || ending || lid_sleep_due {
         app.t3_read_at = 0
         app.opencode_read_at = 0
     }
@@ -498,7 +509,7 @@ priv fn read_world(mut app: App, fresh: bool) -> core.World needs { Mac } {
         app.t3_read_at = 0
         app.t3_wrote = false
     }
-    read_jobs(mut app, now, checking || closing || ending || fresh || app.t3_read_at == now)
+    read_jobs(mut app, now, checking || closing || ending || lid_sleep_due || fresh || app.t3_read_at == now, lid_sleep_due)
     let opencode_fallback_poll = false
     if watch.opencode {
         let (running_ai, asserting_ai): (Vec<str>, Vec<str>) = mac.app_assertions([mac.OPENCODE_APP.clone()], app.assertions_fake)
@@ -621,7 +632,7 @@ priv fn hear(app: App, center: mac.Obj, had: bool, want: bool, names: Vec<str>) 
 priv fn fresh_for_off(mut app: App) needs { Mac } {
     if !app.set.t3 { return }
     app.t3_read_at = 0
-    app.w = read_world(mut app, true)
+    app.w = read_world(mut app, true, false)
 }
 
 priv fn t3_due(app: App) -> Option<i64> { core.t3_due(app.w.t3, app.t3_read_at, app.t3_wrote, app.t3_wake.is_some()) }
@@ -673,12 +684,14 @@ priv fn refresh(mut app: App, already_played: bool, manual: bool) needs { Mac } 
     // The event asked for facts that nobody needed before it.
     let want_w = core.watches(app.st, app.set)
     if want_w != app.read_for || (want_w.t3 && app.t3_read_at == 0) || (want_w.opencode && app.opencode_read_at == 0) {
-        app.w = read_world(mut app, false)
+        app.w = read_world(mut app, false, false)
     }
     let actions = core.step(mut app.st, app.set, app.w)
     let old_lid_problem = app.lid_problem.clone()
     let old_hard = app.lid_hard
-    reconcile_wake(mut app, core.wake_target(app.st, app.set, app.w))
+    // On activation, dispatch closed-lid protection before the synchronous wake helper.
+    // On release or idle, schedule wakes first so SleepAfterWork and lid sleep see the latest state.
+    if !app.st.lid { reconcile_wake(mut app, core.wake_target(app.st, app.set, app.w)) }
     let want = core.wanted(app.st, app.set, app.w)
     app.system = keep(app.system, want.system, false, app)
     app.display = keep(app.display, want.display, true, app)
@@ -689,6 +702,7 @@ priv fn refresh(mut app: App, already_played: bool, manual: bool) needs { Mac } 
         } else { "" }
     let notified = perform_all(mut app, move actions)
     reconcile_lid(mut app)
+    if app.st.lid { reconcile_wake(mut app, core.wake_target(app.st, app.set, app.w)) }
     let awake = app.system.is_some() || app.lid_hard
     let flipped = if app.shown is .Some(before) { before.0 != awake } else { false }
     show(mut app, awake)
@@ -819,6 +833,7 @@ priv fn show(mut app: App, open: bool) needs { mac.Kit } {
 priv fn schedule(mut app: App) needs { mac.Rt, mac.Kit, std.sys.Clock } {
     let next = core.next_check(app.st, app.set, app.w)
     if !app.lid_pending && app.lid_retry > 0 { next = .Some(std.num.min(next ?? app.lid_retry, app.lid_retry)) }
+    if app.lid_sleep_until > 0 && app.lid_sleep_next > 0 { next = .Some(std.num.min(next ?? app.lid_sleep_next, app.lid_sleep_next)) }
     if app.lid_hard { next = .Some(std.num.min(next ?? (app.w.now + 10), app.w.now + 10)) }
     if !app.power_problem.is_empty() { next = .Some(std.num.min(next ?? (app.w.now + 5), app.w.now + 5)) }
     if app.showing_countdown { next = .Some(app.w.now + 1) }

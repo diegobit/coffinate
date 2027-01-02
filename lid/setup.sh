@@ -89,11 +89,15 @@ trap 'rm -rf "$tmp"' EXIT
   -c "Add :ProcessType string Background" "$tmp/new.plist"
 plutil -lint "$tmp/new.plist" >/dev/null
 # Repair authorization first without unloading a guard that still owns recovery.
+# A validated pending marker has never touched pmset, so replacing a broken guard is safe.
 was_loaded=0
 if loaded; then
   if [[ -e $marker ]]; then
-    echo "Authorization updated. Finish closed-lid recovery before replacing the guard." >&2
-    exit 0
+    marker_text=$(cat "$marker" 2>/dev/null || true)
+    if [[ ! $marker_text =~ ^pending-[0-9]+-[0-9]+$ ]]; then
+      echo "Authorization updated. Finish closed-lid recovery before replacing the guard." >&2
+      exit 0
+    fi
   fi
   was_loaded=1
 fi

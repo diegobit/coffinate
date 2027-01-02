@@ -226,7 +226,7 @@ priv fn guard() -> u8 needs { Terminal } {
                         .Some(latest) => !latest.ok || (latest.keep_lid ?? latest.status.lid)
                         .None => false
                     }
-                    if !active { l.sleep_if_shut() }
+                    if !active { let _ = l.sleep_if_shut() }
                 }
                 return 0
             }

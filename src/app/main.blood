@@ -122,7 +122,7 @@ priv fn prepare_settings(h: u64, tab: Option<core.SettingsTab>) -> Option<(mac.O
     }
     app.hook_feedback_note = ""
     read_connections(mut app)
-    app.w = read_world(mut app, true)
+    app.w = read_world(mut app, true, false)
     sync_window(mut app)
     let out: Option<(mac.Obj, bool)> = .None
     if app.settings_win is .Some(win) {

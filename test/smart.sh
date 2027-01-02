@@ -214,3 +214,28 @@ sleep 6
 ./drive.sh do headline "tracking 0" | grep 'Sleeping normally'
 test "$(./drive.sh held)" = 'held: none'
 echo "ok   T3 releases at the desk without waiting out the saved minute"
+
+# Closed-lid release checks for imminent local jobs even when Night Shift is off.
+./drive.sh stop
+cat >"$dir/lid-tool" <<'TOOL'
+#!/bin/bash
+cd "$(dirname "$0")" || exit 1
+echo "$1" >>lid-calls
+case $1 in
+  state) cat lid-now ;;
+  0|1) echo "$1" >lid-now ;;
+  guard) ;;
+  sleep) ;;
+esac
+TOOL
+chmod +x "$dir/lid-tool"; echo 0 >"$dir/lid-now"; : >"$dir/lid-calls"
+echo '{"night_shift":false,"sleep_after_work":false,"lid":true,"t3":true,"opencode":false}' >"$dir/home/settings.json"
+touch "$dir/home/test-lid-closed"
+sql "DELETE FROM scheduled_tasks; INSERT INTO scheduled_tasks VALUES(1,datetime('now','+2 minutes'),NULL)"
+./drive.sh start COFFINATE_LID_TOOL="$dir/lid-tool" COFFINATE_T3="$dir/t3" COFFINATE_ASSERTIONS="$dir/apps"
+./drive.sh cli on 1h >/dev/null
+for _ in $(seq 80); do ./drive.sh cli status --json | jq -e '.lid' >/dev/null && break; sleep 0.05; done
+./drive.sh cli off >/dev/null
+for _ in $(seq 80); do ./drive.sh cli status --json | jq -e '.lid==false' >/dev/null && break; sleep 0.05; done
+test "$(grep -c ^sleep "$dir/lid-calls")" = 0
+echo "ok   closed-lid release skips sleep when a local job is imminent even with Night Shift off"

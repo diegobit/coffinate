@@ -3,10 +3,18 @@ namespace mac
 
 pub extern service Proc {
     fn info(pid: i32, flavor: i32, arg: u64, mut into: [u8]) -> i32 = "proc_pidinfo"
+    fn kill(pid: i32, sig: i32) -> i32 fails { std.os.Errno } = "kill"
     fn list_pids(@ptr mut into: [i32], bytes: i32) -> i32 = "proc_listallpids"
     fn proc_name(pid: i32, @ptr mut into: [u8], bytes: u32) -> i32 = "proc_name"
     fn stat_file(path: std.ffi.CStr, @ptr mut into: [u8]) -> i32 = "stat"
     fn access(path: std.ffi.CStr, mode: i32) -> i32 = "access"
+}
+
+@derive(Eq, Show)
+pub enum ProcProbe {
+    Identified { ppid: u64, name: str }
+    Exited
+    Unknown
 }
 
 /// File modification time in seconds since 1970, or `.None` if missing.
@@ -39,6 +47,33 @@ pub fn proc_parent_and_name(pid: u64) -> Option<(u64, str)> needs { Proc } {
     }
     let name = try { b.into_str()? } catch { _ => "" }
     .Some((ppid, name))
+}
+
+/// Distinguishes a confirmed dead/zombie PID from a live process that `proc_pidinfo`
+/// cannot yet inspect (e.g., `EPERM` while launchd's `xpcproxy` is briefly owned by root).
+pub fn probe_process(pid: u64) -> ProcProbe needs { Proc } {
+    if pid <= 1 || pid > 0x7FFF_FFFF { return .Exited }
+    let info: [u8; 136] = [0u8; 136]
+    if Proc.info(pid.to_i32(), 3, 0, mut info) == 136 {
+        if info[4] == 5 { return .Exited }
+        let ppid: u64 = 0
+        for i in 0..4u64 { ppid = ppid * 256 + info[19 - i].to_u64() }
+        let b = std.bytes.Bytes.new()
+        for i in 0..16u64 {
+            let c = info[48 + i]
+            if c == 0 { break }
+            b.push_byte(c)
+        }
+        let name = try { b.into_str()? } catch { _ => "" }
+        return .Identified { ppid, name }
+    }
+    try {
+        let _ = Proc.kill(pid.to_i32(), 0)?
+        .Unknown
+    } catch { std.os.Errno { code } =>
+        // ESRCH (3) confirms the PID is gone; EPERM (1) and transient failures keep waiting.
+        if code == 3 { .Exited } else { .Unknown }
+    }
 }
 
 /// Walks up the process tree from `from_pid` to find an ancestor matching one of `names`, so a

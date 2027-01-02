@@ -74,12 +74,13 @@ priv fn is_sleep_assertion(kind: str, name: str) -> bool {
 }
 
 /// Unlike agent detection, honour media playback and video wake locks too.
-priv fn clear_of_blockers(dict: Obj, own_pid: i64) -> bool needs { Kit } {
+/// Returns empty string when clear, or a privacy-safe assertion type / error tag.
+priv fn first_blocker(dict: Obj, own_pid: i64) -> str needs { Kit } {
     let keys = Kit.all_keys(dict)
     for i in 0..Kit.count(keys) {
         let key = Kit.at(keys, i)
         if Kit.integer(key) == own_pid { continue }
-        let .Some(list) = Kit.value(dict, key) else { return false }
+        let .Some(list) = Kit.value(dict, key) else { return "list-missing" }
         for j in 0..Kit.count(list) {
             let entry = Kit.at(list, j)
             if Kit.value(entry, ns("AssertLevel")) is .Some(level) { if Kit.integer(level) == 0 { continue } }
@@ -87,21 +88,24 @@ priv fn clear_of_blockers(dict: Obj, own_pid: i64) -> bool needs { Kit } {
             // A locked display can still be lit. Only ignore powerd's own display bookkeeping.
             if kind == "PreventUserIdleSystemSleep" && text_of(Kit.value(entry, ns("Process Name"))) == "powerd"
                 && text_of(Kit.value(entry, ns("AssertName"))) == "Powerd - Prevent sleep while display is on" { continue }
-            if kind.is_empty() || prevents_sleep(kind) || kind == "NetworkClientActive"
-                || kind == "SoftwareUpdateTask" || kind == "BackgroundTask" { return false }
+            if kind.is_empty() { return "unknown" }
+            if prevents_sleep(kind) || kind == "NetworkClientActive"
+                || kind == "SoftwareUpdateTask" || kind == "BackgroundTask" { return kind }
         }
     }
-    true
+    ""
 }
 
-pub fn sleep_unblocked() -> bool needs { Rt, Kit, Power, std.sys.Process } {
+pub fn sleep_blocker() -> str needs { Rt, Kit, Power, std.sys.Process } {
     let raw: u64 = 0
-    if Power.assertions_by_process(mut raw) != 0 || raw == 0 { return false }
+    if Power.assertions_by_process(mut raw) != 0 || raw == 0 { return "query-failed" }
     let dict = Obj { raw }
-    let clear = clear_of_blockers(dict, std.sys.Process.pid().to_i64())
+    let blocker = first_blocker(dict, std.sys.Process.pid().to_i64())
     Rt.release(dict)
-    clear
+    blocker
 }
+
+pub fn sleep_unblocked() -> bool needs { Rt, Kit, Power, std.sys.Process } { sleep_blocker().is_empty() }
 
 priv fn dict_pid_asserting(dict: Obj, pid: i64) -> bool needs { Kit } {
     let .Some(list) = Kit.value(dict, Kit.number_from(Kit.ns_number(), pid)) else { return false }

@@ -84,6 +84,13 @@ rm "$work/deny"
 remove
 [[ ! -e $marker && ! -e $agent && ! -e $work/loaded && ! -e $work/coffinate && ! -e $tool && $(cat "$work/now") == 0 ]]
 echo "ok   failed restore retains helpers, repair leaves guard loaded, retry succeeds"
+echo previous >"$agent"; touch "$work/loaded"
+echo "pending-123-456" >"$marker"
+"$script" --guard-only
+[[ $(cat "$agent") != previous && -f $work/loaded ]]
+plutil -lint "$agent"
+rm -f "$marker"
+echo "ok   repair replaces loaded guard when marker is only pending"
 echo 1 >"$work/now"
 touch "$work/coffinate" "$agent" "$work/loaded"
 remove
